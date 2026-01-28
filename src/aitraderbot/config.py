@@ -18,6 +18,7 @@ class RiskConfig:
     lot_size: float
     stop_loss_points: int
     take_profit_points: int
+    time_limit_minutes: int
 
 
 @dataclass(frozen=True)

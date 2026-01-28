@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class TradeGuardResult:
+    passed: bool
+    reason: str
+
+
+def evaluate_trade_guard(
+    atr: float,
+    sl_distance: float,
+    tp_distance: float,
+    spread_pips: float | None,
+) -> TradeGuardResult:
+    if spread_pips is not None and spread_pips > 2.0:
+        return TradeGuardResult(False, "🛡️ SL Guard Active – Spread too high, skipping trade")
+    if atr > 0 and sl_distance < atr * 0.3:
+        return TradeGuardResult(False, "🛡️ SL Guard Active – SL too close to ATR, skipping trade")
+    if sl_distance <= 0 or tp_distance <= 0:
+        return TradeGuardResult(False, "🛡️ SL Guard Active – Invalid TP/SL distances")
+    rr_ratio = tp_distance / sl_distance
+    if rr_ratio < 1.5:
+        return TradeGuardResult(False, "🛡️ SL Guard Active – Risk/Reward too low, skipping trade")
+    return TradeGuardResult(True, "🛡️ SL Guard Active – Passed")

@@ -15,6 +15,7 @@ from .learning import record_trade_result, update_signal_weights
 from .logger import DAILY_REPORT_PATH, log_trade
 from .logging_setup import configure_logging
 from .candle_filter import is_strong_candle_structure
+from .momentum_spike import is_momentum_spike
 from .cooldown_guard import is_cooldown_passed
 from .dynamic_risk import adjust_tp_sl
 from .micro_filter import micro_opportunity_detected
@@ -41,14 +42,19 @@ from .scaler import evaluate_scale_opportunity, log_scaled_trade, mark_scaled
 from .scoring_engine import calculate_total_score
 from .signal_heatmap import finalize_daily_heatmap, record_signal_outcome
 from .signal_backtest import is_signal_backtested
+from .signal_fusion import calculate_combo_bonus, get_combination_score
 from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
 from .strategy import build_order_request, evaluate_strategy
+from .time_weight import load_trade_history
+from .tp_time_simulator import estimate_tp_duration
 from .time_quality import is_good_time_for_trade, log_time_quality
 from .time_analysis import get_hourly_tp_stats, is_current_time_optimal_for_tp
 from .tp_guard import calculate_tp_confidence_score, should_enter_trade
 from .tp_log import log_tp_history
 from .tp_probability import estimate_tp_probability
 from .tp_reachability import is_tp_reachable
+from .trade_guard import TradeGuardResult, evaluate_trade_guard
+from .trend_filter import is_trade_in_trend_direction
 from .trend_strength import calculate_trend_strength
 from .signal_history_checker import is_signal_historically_successful
 
@@ -292,6 +298,7 @@ def run(config_path: str) -> None:
                 recovery_score_threshold() if recovery_state.active else 2.2
             )
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
+            history_df = load_trade_history()
 
             if last_weight_update is None or (
                 datetime.now(timezone.utc) - last_weight_update
@@ -403,6 +410,7 @@ def run(config_path: str) -> None:
                             atr_mean=atr_mean_value,
                             spread_pips=0.0,
                             min_confidence_score=config.filters.min_confidence_score,
+                            history_df=history_df,
                         )
                         trend_strength = calculate_trend_strength(subset)
                         tp_score = estimate_tp_probability(
@@ -499,6 +507,7 @@ def run(config_path: str) -> None:
 
                 profile_features = apply_profile(config.features, active_profile)
                 micro_opportunity = False
+                momentum_spike = False
                 tick = None
                 spread_pips = None
                 current_time = datetime.now(timezone.utc)
@@ -514,6 +523,9 @@ def run(config_path: str) -> None:
                         log_spread(symbol, spread_pips)
                     if profile_features.micro_scalping and tick:
                         micro_opportunity = micro_opportunity_detected(df, tick)
+                    if tick:
+                        momentum_spike = is_momentum_spike(df, tick)
+                        micro_opportunity = micro_opportunity or momentum_spike
                 atr_series = calculate_atr(df)
                 atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
                 decision = evaluate_strategy(
@@ -524,6 +536,7 @@ def run(config_path: str) -> None:
                     atr_mean=atr_mean,
                     spread_pips=spread_pips,
                     min_confidence_score=config.filters.min_confidence_score,
+                    history_df=history_df,
                 )
                 df_for_tp = df
                 if spread_pips is not None:
@@ -606,13 +619,33 @@ def run(config_path: str) -> None:
                         signal_history_ok = False
                         break
                 tp_reachable = True
+                tp_distance = 0.0
+                sl_distance = 0.0
                 if decision.trade_direction in {"long", "short"}:
                     if config.risk.use_atr:
                         tp_distance = atr_value * config.risk.atr_multiplier
+                        sl_distance = atr_value * config.risk.atr_multiplier
                     else:
                         tp_distance = config.risk.take_profit_points * 0.01
+                        sl_distance = config.risk.stop_loss_points * 0.01
                     tp_target = price + tp_distance if decision.trade_direction == "long" else price - tp_distance
                     tp_reachable = is_tp_reachable(price, tp_target, atr_series, tick)
+                trade_guard = evaluate_trade_guard(atr_value, sl_distance, tp_distance, spread_pips)
+                if decision.trade_direction not in {"long", "short"}:
+                    trade_guard = TradeGuardResult(True, "🛡️ SL Guard Active – Waiting")
+                trend_ok = is_trade_in_trend_direction(df, decision.trade_direction)
+                tp_duration_avg = estimate_tp_duration(df, atr_value, tp_distance)
+                tp_speed_ok = tp_duration_avg <= 10
+                tp_speed_safe = tp_duration_avg <= 15
+                signal_flags = {
+                    "fvg": decision.signals.fvg,
+                    "stochastic": decision.signals.stochastic,
+                    "bollinger": decision.signals.bollinger,
+                    "volume": decision.signals.volume,
+                    "breakout": decision.signals.breakout,
+                }
+                combo_score = get_combination_score(signal_flags, history_df)
+                combo_bonus = calculate_combo_bonus(combo_score)
                 score_breakdown = calculate_total_score(
                     signals=decision.signals,
                     tp_score=tp_score,
@@ -622,6 +655,7 @@ def run(config_path: str) -> None:
                     spread_pips=spread_pips,
                     volume_strength=decision.signals.volume_strength,
                 )
+                total_score = min(score_breakdown.total + combo_bonus, 100.0)
 
                 has_any_signal = decision.score > 0
                 if has_any_signal and opportunity_started_at.get(symbol) is None:
@@ -688,7 +722,14 @@ def run(config_path: str) -> None:
                         "backtest_ok": backtest_ok,
                         "signal_history_ok": signal_history_ok,
                         "tp_reachable": tp_reachable,
-                        "total_score": score_breakdown.total,
+                        "combo_score": combo_score,
+                        "combo_bonus": combo_bonus,
+                        "tp_duration_avg": tp_duration_avg,
+                        "tp_speed_ok": tp_speed_ok,
+                        "tp_speed_safe": tp_speed_safe,
+                        "trend_ok": trend_ok,
+                        "trade_guard": trade_guard,
+                        "total_score": total_score,
                     }
                 )
 
@@ -701,6 +742,58 @@ def run(config_path: str) -> None:
                     and item["decision"].confidence_score >= config.filters.min_confidence_score
                 )
                 if should_trade and item["tp_passed"] and item["total_score"] >= 85:
+                    if item.get("combo_score", 100.0) < 75:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Sinyal kombinasyon skoru düşük",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item.get("trend_ok", True):
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Trend uyumu zayıf",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item.get("tp_speed_ok", True):
+                        reason = "TP süresi uzun"
+                        if not item.get("tp_speed_safe", True):
+                            reason = "TP süresi güvensiz"
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": reason,
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    trade_guard = item.get("trade_guard")
+                    if trade_guard and not trade_guard.passed:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": trade_guard.reason,
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
                     if not item["tp_confidence_passed"]:
                         _log_skipped_trade(
                             {
@@ -987,6 +1080,8 @@ def run(config_path: str) -> None:
                         tp_time_hour=display.get("tp_time_hour"),
                         tp_time_success_rate=display.get("tp_time_success_rate"),
                         tp_time_optimal=display.get("tp_time_ok"),
+                        trade_guard_reason=display.get("trade_guard").reason if display.get("trade_guard") else None,
+                        trade_guard_passed=display.get("trade_guard").passed if display.get("trade_guard") else None,
                         last_update=datetime.now(),
                     )
                 )

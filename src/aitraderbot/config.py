@@ -44,14 +44,23 @@ class LoggingConfig:
 
 
 @dataclass(frozen=True)
+class TelegramConfig:
+    enabled: bool
+    token: str
+    chat_id: str
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
     timeframe: str
+    backtest_mode: bool
     risk: RiskConfig
     features: FeaturesConfig
     dashboard: DashboardConfig
     logging: LoggingConfig
+    telegram: TelegramConfig
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -68,12 +77,20 @@ def load_config(path: str) -> BotConfig:
         "cooldown_minutes": 3,
         **data["risk"],
     }
+    telegram_data = data.get("telegram", {}) or {}
+    telegram_config = {
+        "enabled": bool(telegram_data.get("enabled", False)),
+        "token": str(telegram_data.get("token", "")),
+        "chat_id": str(telegram_data.get("chat_id", "")),
+    }
     return BotConfig(
         account=AccountConfig(**data["account"]),
         symbol=data["symbol"],
         timeframe=data["timeframe"],
+        backtest_mode=bool(data.get("backtest_mode", False)),
         risk=RiskConfig(**risk_data),
         features=FeaturesConfig(**data["features"]),
         dashboard=DashboardConfig(**data["dashboard"]),
         logging=LoggingConfig(**data["logging"]),
+        telegram=TelegramConfig(**telegram_config),
     )

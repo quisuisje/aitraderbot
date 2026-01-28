@@ -11,6 +11,10 @@ class IndicatorSignals:
     bollinger: bool
     volume: bool
     atr: float
+    ema_20: float
+    ema_50: float
+    volume_strength: float
+    trend_direction: int
 
 
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
@@ -46,6 +50,10 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     return atr
 
 
+def calculate_ema(df: pd.DataFrame, span: int) -> pd.Series:
+    return df["close"].ewm(span=span, adjust=False).mean()
+
+
 def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
     atr_series = calculate_atr(df)
@@ -61,7 +69,23 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     bollinger_signal = bool(df["close"].iloc[-1] < lower.iloc[-1])
 
     volume_avg = df["tick_volume"].rolling(window=20).mean()
-    volume_signal = bool(df["tick_volume"].iloc[-1] > volume_avg.iloc[-1])
+    volume_value = df["tick_volume"].iloc[-1]
+    volume_avg_value = volume_avg.iloc[-1]
+    volume_signal = bool(volume_value > volume_avg_value)
+    if pd.isna(volume_avg_value) or volume_avg_value == 0:
+        volume_strength = 0.0
+    else:
+        volume_strength = float(volume_value / volume_avg_value)
+
+    ema_20_series = calculate_ema(df, span=20)
+    ema_50_series = calculate_ema(df, span=50)
+    ema_20_value = ema_20_series.iloc[-1]
+    ema_50_value = ema_50_series.iloc[-1]
+    if pd.isna(ema_20_value):
+        ema_20_value = 0.0
+    if pd.isna(ema_50_value):
+        ema_50_value = 0.0
+    trend_direction = 1 if ema_20_value > ema_50_value else -1
 
     return IndicatorSignals(
         fvg=fvg_signal,
@@ -69,6 +93,10 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         bollinger=bollinger_signal,
         volume=volume_signal,
         atr=float(atr_value),
+        ema_20=float(ema_20_value),
+        ema_50=float(ema_50_value),
+        volume_strength=volume_strength,
+        trend_direction=trend_direction,
     )
 
 

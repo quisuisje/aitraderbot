@@ -5,7 +5,7 @@ import pandas as pd
 
 from .config import FeaturesConfig, RiskConfig
 from .indicators import IndicatorSignals, evaluate_indicators
-from .learning import get_dynamic_weights
+from .learning import get_dynamic_weights, get_top_signal_combos
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,8 @@ class StrategyDecision:
     reason: str
     score: float
     signals: IndicatorSignals
+    trade_direction: str
+    trade_power_index: float
 
 
 def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDecision:
@@ -41,14 +43,23 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
         total_score += weights["volume"]
 
     should_trade = total_score >= 2.2
+    trade_direction = _determine_trade_direction(signals)
+    if trade_direction == "none":
+        should_trade = False
     reason = ", ".join(active_signals) if active_signals else "No active signals"
+    combo_reason = _build_combo_reason(active_signals)
+    if combo_reason:
+        reason = f"{reason} | {combo_reason}"
     if should_trade:
         reason = f"{reason} | Score: {total_score:.2f}"
+    trade_power_index = _calculate_trade_power_index(df, signals, total_score, weights)
     return StrategyDecision(
         should_trade=should_trade,
         reason=reason,
         score=total_score,
         signals=signals,
+        trade_direction=trade_direction,
+        trade_power_index=trade_power_index,
     )
 
 
@@ -57,24 +68,65 @@ def build_order_request(
     price: float,
     risk: RiskConfig,
     atr: float,
+    direction: str,
     deviation: int = 20,
 ) -> dict:
+    is_long = direction == "long"
     if risk.use_atr:
         sl_distance = atr * risk.atr_multiplier
         tp_distance = atr * risk.atr_multiplier
     else:
         sl_distance = risk.stop_loss_points * 0.01
         tp_distance = risk.take_profit_points * 0.01
+    order_type = mt5.ORDER_TYPE_BUY if is_long else mt5.ORDER_TYPE_SELL
+    sl = price - sl_distance if is_long else price + sl_distance
+    tp = price + tp_distance if is_long else price - tp_distance
     return {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
         "volume": risk.lot_size,
-        "type": mt5.ORDER_TYPE_BUY,
+        "type": order_type,
         "price": price,
-        "sl": price - sl_distance,
-        "tp": price + tp_distance,
+        "sl": sl,
+        "tp": tp,
         "deviation": deviation,
         "comment": "ai-traderbot",
         "type_time": mt5.ORDER_TIME_GTC,
         "type_filling": mt5.ORDER_FILLING_IOC,
     }
+
+
+def _determine_trade_direction(signals: IndicatorSignals) -> str:
+    if signals.ema_20 == 0.0 and signals.ema_50 == 0.0:
+        return "none"
+    return "long" if signals.ema_20 > signals.ema_50 else "short"
+
+
+def _build_combo_reason(active_signals: list[str]) -> str:
+    if not active_signals:
+        return ""
+    active_set = {signal.lower() for signal in active_signals}
+    for combo in get_top_signal_combos():
+        combo_signals = set(combo["combo"].split("+"))
+        if combo_signals.issubset(active_set):
+            win_rate = combo["win_rate"] * 100
+            return f"Top Combo: {combo['combo']} ({win_rate:.1f}% TP)"
+    return ""
+
+
+def _calculate_trade_power_index(
+    df: pd.DataFrame,
+    signals: IndicatorSignals,
+    score: float,
+    weights: dict[str, float],
+) -> float:
+    max_score = sum(weights.values()) or 1.0
+    signal_norm = min(score / max_score, 1.0)
+    price = df["close"].iloc[-1]
+    atr_norm = 0.0
+    if price > 0:
+        atr_norm = min(signals.atr / (price * 0.005), 1.0)
+    volume_norm = min(signals.volume_strength / 2.0, 1.0) if signals.volume_strength > 0 else 0.0
+    trend_norm = 1.0 if signals.trend_direction in {1, -1} else 0.0
+    power_index = (0.4 * signal_norm + 0.2 * atr_norm + 0.2 * trend_norm + 0.2 * volume_norm) * 10
+    return max(0.0, min(power_index, 10.0))

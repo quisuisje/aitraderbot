@@ -61,11 +61,18 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 def load_config(path: str) -> BotConfig:
     data = _read_yaml(Path(path))
+    risk_data = {
+        "use_atr": True,
+        "atr_multiplier": 1.2,
+        "time_limit_minutes": 10,
+        "cooldown_minutes": 3,
+        **data["risk"],
+    }
     return BotConfig(
         account=AccountConfig(**data["account"]),
         symbol=data["symbol"],
         timeframe=data["timeframe"],
-        risk=RiskConfig(**data["risk"]),
+        risk=RiskConfig(**risk_data),
         features=FeaturesConfig(**data["features"]),
         dashboard=DashboardConfig(**data["dashboard"]),
         logging=LoggingConfig(**data["logging"]),

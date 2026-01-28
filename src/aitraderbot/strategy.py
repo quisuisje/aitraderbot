@@ -5,6 +5,7 @@ import pandas as pd
 
 from .config import FeaturesConfig, RiskConfig
 from .indicators import IndicatorSignals, evaluate_indicators
+from .learning import get_dynamic_weights
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class StrategyDecision:
 
 def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDecision:
     signals = evaluate_indicators(df)
+    weights = get_dynamic_weights()
     active_signals = []
 
     if features.use_fvg and signals.fvg:
@@ -30,13 +32,13 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
 
     total_score = 0.0
     if features.use_fvg and signals.fvg:
-        total_score += 1.0
+        total_score += weights["fvg"]
     if features.use_stochastic and signals.stochastic:
-        total_score += 0.8
+        total_score += weights["stochastic"]
     if features.use_bollinger and signals.bollinger:
-        total_score += 0.7
+        total_score += weights["bollinger"]
     if features.use_volume and signals.volume:
-        total_score += 0.5
+        total_score += weights["volume"]
 
     should_trade = total_score >= 2.2
     reason = ", ".join(active_signals) if active_signals else "No active signals"

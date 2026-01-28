@@ -56,6 +56,18 @@ class TelegramConfig:
 
 
 @dataclass(frozen=True)
+class EmailConfig:
+    enabled: bool
+    smtp_host: str
+    smtp_port: int
+    username: str
+    password: str
+    from_address: str
+    to_address: str
+    use_tls: bool = True
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
@@ -67,6 +79,7 @@ class BotConfig:
     dashboard: DashboardConfig
     logging: LoggingConfig
     telegram: TelegramConfig
+    email: EmailConfig
     strategy_profiles: dict[str, dict[str, Any]]
 
 
@@ -98,6 +111,17 @@ def load_config(path: str) -> BotConfig:
         "token": str(telegram_data.get("token", "")),
         "chat_id": str(telegram_data.get("chat_id", "")),
     }
+    email_data = data.get("email", {}) or {}
+    email_config = {
+        "enabled": bool(email_data.get("enabled", False)),
+        "smtp_host": str(email_data.get("smtp_host", "")),
+        "smtp_port": int(email_data.get("smtp_port", 587)),
+        "username": str(email_data.get("username", "")),
+        "password": str(email_data.get("password", "")),
+        "from_address": str(email_data.get("from_address", "")),
+        "to_address": str(email_data.get("to_address", "")),
+        "use_tls": bool(email_data.get("use_tls", True)),
+    }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(
         account=AccountConfig(**data["account"]),
@@ -110,5 +134,6 @@ def load_config(path: str) -> BotConfig:
         dashboard=DashboardConfig(**data["dashboard"]),
         logging=LoggingConfig(**data["logging"]),
         telegram=TelegramConfig(**telegram_config),
+        email=EmailConfig(**email_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )

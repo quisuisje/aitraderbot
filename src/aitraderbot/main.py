@@ -2,7 +2,7 @@ import csv
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
@@ -12,7 +12,7 @@ from .config import load_config
 from .dashboard import DashboardState, render_dashboard
 from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
-from .logger import log_trade
+from .logger import DAILY_REPORT_PATH, log_trade
 from .logging_setup import configure_logging
 from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
@@ -24,10 +24,20 @@ from .mt5_client import (
     send_order,
     shutdown,
 )
+from .notifier import build_daily_report_message, build_trade_message, send_email, send_telegram
 from .risk import adjust_trailing_stop, calculate_dynamic_lot
+from .risk_heat import adjust_lot_for_risk, calculate_risk_score
+from .recovery import (
+    recovery_lot_multiplier,
+    recovery_score_threshold,
+    refresh_recovery_state,
+    update_recovery_state,
+)
 from .schedule import apply_profile, select_strategy_profile
+from .scaler import evaluate_scale_opportunity, log_scaled_trade, mark_scaled
+from .signal_heatmap import finalize_daily_heatmap, record_signal_outcome
+from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
 from .strategy import build_order_request, evaluate_strategy
-from .telegram_bot import send_trade_notification
 
 logger = logging.getLogger(__name__)
 
@@ -182,9 +192,16 @@ def run(config_path: str) -> None:
     active_timeframes = {symbol: config.timeframe for symbol in config.symbols}
     last_backtest_time = _load_last_backtest_time()
     data_check_seconds = config.dashboard.refresh_seconds or DATA_CHECK_SECONDS
+    last_report_date: date | None = None
 
     try:
         while True:
+            recovery_state = refresh_recovery_state()
+            score_threshold = (
+                recovery_score_threshold() if recovery_state.active else 2.2
+            )
+            lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
+
             if last_weight_update is None or (
                 datetime.now(timezone.utc) - last_weight_update
             ).total_seconds() >= 3600:
@@ -220,6 +237,11 @@ def run(config_path: str) -> None:
                         if duration_min >= config.risk.time_limit_minutes:
                             logger.info("Trade expired without TP for %s", symbol)
                             if trade.get("signals"):
+                                signal_names = [
+                                    name
+                                    for name, active in trade.get("signals", {}).items()
+                                    if active
+                                ]
                                 record_trade_result(
                                     signals=trade["signals"],
                                     score=trade.get("score", 0.0),
@@ -228,6 +250,14 @@ def run(config_path: str) -> None:
                                     timestamp=datetime.now(timezone.utc),
                                     open_time=opened_at or datetime.now(timezone.utc),
                                 )
+                                close_message = (
+                                    f"📉 Trade Closed - {symbol}\n"
+                                    f"Result: TIMEOUT\n"
+                                    f"Signals: {', '.join(signal_names) if signal_names else 'N/A'}\n"
+                                    f"Duration: {duration_min:.1f} min"
+                                )
+                                send_telegram(config.telegram, close_message)
+                                send_email(config.email, f"Trade Closed {symbol}", close_message)
                                 log_trade(
                                     {
                                         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -259,7 +289,12 @@ def run(config_path: str) -> None:
                             continue
                         subset = df.iloc[: idx + 1]
                         profile_features = apply_profile(config.features, active_profile)
-                        simulated_decision = evaluate_strategy(subset, profile_features)
+                        simulated_decision = evaluate_strategy(
+                            subset,
+                            profile_features,
+                            timestamp=bar_time,
+                            score_threshold=score_threshold,
+                        )
                         if not simulated_decision.should_trade:
                             continue
                         result, duration, pip_change = _simulate_trade_outcome(
@@ -313,6 +348,8 @@ def run(config_path: str) -> None:
                                 "pip_change": pip_change,
                             }
                         )
+                        record_signal_outcome(signals_list, result, bar_time)
+                        update_recovery_state(result)
                         last_backtest_time = bar_time
 
             candidates = []
@@ -324,9 +361,15 @@ def run(config_path: str) -> None:
                     continue
 
                 profile_features = apply_profile(config.features, active_profile)
-                decision = evaluate_strategy(df, profile_features)
+                decision = evaluate_strategy(
+                    df,
+                    profile_features,
+                    timestamp=datetime.now(timezone.utc),
+                    score_threshold=score_threshold,
+                )
                 micro_opportunity = False
                 tick = None
+                spread_pips = None
                 if config.backtest_mode:
                     price = df["close"].iloc[-1]
                     spread = 0.0
@@ -334,9 +377,26 @@ def run(config_path: str) -> None:
                     tick = get_tick(symbol)
                     price = tick.ask if tick else df["close"].iloc[-1]
                     spread = (tick.ask - tick.bid) if tick else 0.0
+                    if tick:
+                        spread_pips = calculate_spread_pips(symbol, tick)
+                        log_spread(symbol, spread_pips)
                     if profile_features.micro_scalping and tick:
                         micro_opportunity = micro_opportunity_detected(df, tick)
                 atr_value = decision.signals.atr
+                atr_series = calculate_atr(df)
+                atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
+                volume_mean_series = df["tick_volume"].rolling(window=20).mean()
+                volume_mean = float(volume_mean_series.iloc[-1]) if not volume_mean_series.empty else 0.0
+                tick_volume = float(df["tick_volume"].iloc[-1])
+                risk_score = calculate_risk_score(
+                    atr_value=atr_value,
+                    atr_mean=atr_mean,
+                    spread_pips=spread_pips or 0.0,
+                    tick_volume=tick_volume,
+                    volume_mean=volume_mean,
+                    news_expected=False,
+                    timestamp=datetime.now(timezone.utc),
+                )
 
                 has_any_signal = decision.score > 0
                 if has_any_signal and opportunity_started_at.get(symbol) is None:
@@ -350,6 +410,33 @@ def run(config_path: str) -> None:
                     if new_sl is not None:
                         logger.info("Trailing stop updated for %s: %.5f", symbol, new_sl)
                         _save_open_trades(open_trades)
+                    scale_decision = evaluate_scale_opportunity(open_trade, price)
+                    if scale_decision.should_scale:
+                        open_positions = get_open_positions_total()
+                        if open_positions < config.risk.max_positions:
+                            base_lot = calculate_dynamic_lot(atr_value, spread, config.risk)
+                            if base_lot is not None:
+                                base_lot *= lot_multiplier
+                                base_lot = adjust_lot_for_risk(base_lot, risk_score)
+                                scale_request = build_order_request(
+                                    symbol,
+                                    price,
+                                    config.risk,
+                                    atr_value,
+                                    open_trade.get("type", decision.trade_direction),
+                                    lot_size=base_lot,
+                                )
+                                logger.info("Scaling trade for %s: %s", symbol, scale_request)
+                                send_order(scale_request)
+                                log_scaled_trade(
+                                    symbol,
+                                    open_trade.get("type", decision.trade_direction),
+                                    open_trade.get("open_price", price),
+                                    price,
+                                    scale_decision.progress,
+                                )
+                                mark_scaled(open_trade)
+                                _save_open_trades(open_trades)
 
                 candidates.append(
                     {
@@ -359,7 +446,9 @@ def run(config_path: str) -> None:
                         "micro_opportunity": micro_opportunity,
                         "price": price,
                         "spread": spread,
+                        "spread_pips": spread_pips,
                         "atr_value": atr_value,
+                        "risk_score": risk_score,
                         "timeframe": active_timeframes[symbol],
                     }
                 )
@@ -379,6 +468,8 @@ def run(config_path: str) -> None:
                 price = candidate["price"]
                 atr_value = candidate["atr_value"]
                 spread = candidate["spread"]
+                spread_pips = candidate["spread_pips"]
+                risk_score = candidate["risk_score"]
                 micro_opportunity = candidate["micro_opportunity"]
                 open_trade = open_trades.get(symbol)
 
@@ -395,7 +486,13 @@ def run(config_path: str) -> None:
                         lot_size = calculate_dynamic_lot(atr_value, spread, config.risk)
                         if lot_size is None:
                             logger.info("Spread too high for %s, skipping trade", symbol)
+                        elif risk_score.mode == "block":
+                            logger.info("Risk score too high for %s (%.1f), skipping trade", symbol, risk_score.score)
+                        elif spread_pips is not None and not is_spread_allowed(spread_pips):
+                            logger.info("Spread above 2 pip for %s (%.2f), skipping trade", symbol, spread_pips)
                         else:
+                            lot_size *= lot_multiplier
+                            lot_size = adjust_lot_for_risk(lot_size, risk_score)
                             request = build_order_request(
                                 symbol,
                                 price,
@@ -409,25 +506,28 @@ def run(config_path: str) -> None:
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             logger.info("Order request: %s", request)
                             send_order(request)
-                            send_trade_notification(
-                                config.telegram,
+                            signal_list = [
+                                name
+                                for name, active in {
+                                    "FVG": decision.signals.fvg,
+                                    "Stochastic": decision.signals.stochastic,
+                                    "Bollinger": decision.signals.bollinger,
+                                    "Volume": decision.signals.volume,
+                                    "Breakout": decision.signals.breakout,
+                                }.items()
+                                if active
+                            ]
+                            message = build_trade_message(
                                 symbol,
                                 decision.trade_direction.upper(),
-                                [
-                                    name
-                                    for name, active in {
-                                        "FVG": decision.signals.fvg,
-                                        "Stochastic": decision.signals.stochastic,
-                                        "Bollinger": decision.signals.bollinger,
-                                        "Volume": decision.signals.volume,
-                                        "Breakout": decision.signals.breakout,
-                                    }.items()
-                                    if active
-                                ],
+                                signal_list,
                                 decision.score,
                                 request["tp"],
                                 request["sl"],
+                                risk_score.score,
                             )
+                            send_telegram(config.telegram, message)
+                            send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
                             last_trade_attempt[symbol] = datetime.now()
                             opportunity_started_at[symbol] = None
                             record_trade_result(
@@ -454,6 +554,7 @@ def run(config_path: str) -> None:
                                 "tp": request["tp"],
                                 "sl": request["sl"],
                                 "atr": atr_value,
+                                "scaled": False,
                             }
                             open_trades[symbol] = open_trade_payload
                             _save_open_trades(open_trades)
@@ -474,6 +575,10 @@ def run(config_path: str) -> None:
                 trade_status = "Trade in progress" if open_trades.get(display["symbol"]) else "Waiting"
                 if config.backtest_mode:
                     trade_status = "Backtest mode"
+                position_metrics = _calculate_position_metrics(
+                    open_trades.get(display["symbol"]),
+                    display["price"],
+                )
                 render_dashboard(
                     DashboardState(
                         symbol=display["symbol"],
@@ -484,12 +589,69 @@ def run(config_path: str) -> None:
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],
                         position_duration_minutes=position_duration_minutes_by_symbol.get(display["symbol"]),
+                        tp_remaining_pct=position_metrics.tp_remaining_pct,
+                        sl_remaining_pct=position_metrics.sl_remaining_pct,
+                        tp_sl_progress=position_metrics.progress,
+                        risk_score=display["risk_score"].score if display.get("risk_score") else None,
+                        spread_pips=display.get("spread_pips"),
                         last_update=datetime.now(),
                     )
                 )
+                current_date = datetime.now(timezone.utc).date()
+                if last_report_date and current_date != last_report_date:
+                    finalize_daily_heatmap(last_report_date)
+                    report_text = DAILY_REPORT_PATH.read_text(encoding="utf-8") if DAILY_REPORT_PATH.exists() else ""
+                    report_message = build_daily_report_message(
+                        report_text or "Veri bulunamadı.",
+                        display["risk_score"].score if display.get("risk_score") else None,
+                    )
+                    send_telegram(config.telegram, report_message)
+                    send_email(config.email, "Gün Sonu Raporu", report_message)
+                last_report_date = current_date
             time.sleep(data_check_seconds)
     finally:
         shutdown()
+
+
+class PositionMetrics:
+    def __init__(
+        self,
+        tp_remaining_pct: float | None,
+        sl_remaining_pct: float | None,
+        progress: float | None,
+    ) -> None:
+        self.tp_remaining_pct = tp_remaining_pct
+        self.sl_remaining_pct = sl_remaining_pct
+        self.progress = progress
+
+
+def _calculate_position_metrics(open_trade: dict | None, current_price: float) -> PositionMetrics:
+    if not open_trade:
+        return PositionMetrics(None, None, None)
+
+    trade_type = open_trade.get("type")
+    open_price = open_trade.get("open_price")
+    tp = open_trade.get("tp")
+    sl = open_trade.get("sl")
+    if trade_type not in {"long", "short"}:
+        return PositionMetrics(None, None, None)
+    if not all(isinstance(value, (int, float)) for value in (open_price, tp, sl, current_price)):
+        return PositionMetrics(None, None, None)
+
+    is_long = trade_type == "long"
+    tp_distance = tp - open_price if is_long else open_price - tp
+    sl_distance = open_price - sl if is_long else sl - open_price
+    if tp_distance <= 0 or sl_distance <= 0:
+        return PositionMetrics(None, None, None)
+
+    tp_remaining = tp - current_price if is_long else current_price - tp
+    sl_remaining = current_price - sl if is_long else sl - current_price
+
+    tp_remaining_pct = max(0.0, min(tp_remaining / tp_distance, 1.0)) * 100
+    sl_remaining_pct = max(0.0, min(sl_remaining / sl_distance, 1.0)) * 100
+    progress = 1.0 - max(0.0, min(tp_remaining / tp_distance, 1.0))
+
+    return PositionMetrics(tp_remaining_pct, sl_remaining_pct, progress)
 
 
 if __name__ == "__main__":

@@ -52,3 +52,13 @@ telegram:
   enabled: true
   token: "BOT_TOKEN"
   chat_id: "CHAT_ID"
+
+email:
+  enabled: false
+  smtp_host: "smtp.example.com"
+  smtp_port: 587
+  username: "user@example.com"
+  password: "CHANGE_ME"
+  from_address: "bot@example.com"
+  to_address: "you@example.com"
+  use_tls: true

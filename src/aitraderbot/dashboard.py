@@ -31,7 +31,7 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Price", f"{state.price:.2f}")
     table.add_row("Decision", "Trade" if state.decision.should_trade else "Hold")
     table.add_row("Reason", state.decision.reason)
-    table.add_row("Total Signal Score", f"{state.decision.total_score:.2f}")
+    table.add_row("Total Signal Score", f"{state.decision.score:.2f}")
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row("Status", state.trade_status)
     if state.position_duration_minutes is not None:

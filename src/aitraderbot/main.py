@@ -80,7 +80,7 @@ def run(config_path: str) -> None:
             price = tick.ask if tick else df["close"].iloc[-1]
             atr_value = decision.signals.atr
 
-            has_any_signal = decision.confidence_score > 0
+            has_any_signal = decision.score > 0
             if has_any_signal and opportunity_started_at is None:
                 opportunity_started_at = datetime.now()
             if not has_any_signal:

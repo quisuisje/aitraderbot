@@ -70,6 +70,7 @@ class EmailConfig:
 @dataclass(frozen=True)
 class FiltersConfig:
     min_confidence_score: int = 85
+    min_tp_score: float = 85.0
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ def load_config(path: str) -> BotConfig:
     filters_data = data.get("filters", {}) or {}
     filters_config = {
         "min_confidence_score": int(filters_data.get("min_confidence_score", 85)),
+        "min_tp_score": float(filters_data.get("min_tp_score", 85.0)),
     }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(

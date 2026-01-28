@@ -50,6 +50,7 @@ logging:
 
 filters:
   min_confidence_score: 85
+  min_tp_score: 85.0
 
 telegram:
   enabled: true

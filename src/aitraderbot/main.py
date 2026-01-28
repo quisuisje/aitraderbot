@@ -38,6 +38,7 @@ from .scaler import evaluate_scale_opportunity, log_scaled_trade, mark_scaled
 from .signal_heatmap import finalize_daily_heatmap, record_signal_outcome
 from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
 from .strategy import build_order_request, evaluate_strategy
+from .tp_filter import estimate_tp_probability, is_high_confidence_trade
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +305,15 @@ def run(config_path: str) -> None:
                             spread_pips=0.0,
                             min_confidence_score=config.filters.min_confidence_score,
                         )
+                        tp_score = estimate_tp_probability(
+                            subset,
+                            simulated_decision.signals,
+                            simulated_decision.signals.atr,
+                            simulated_decision.market_regime.ema_distance,
+                        )
+                        if not is_high_confidence_trade(tp_score, config.filters.min_tp_score):
+                            logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
+                            continue
                         if not simulated_decision.should_trade:
                             continue
                         result, duration, pip_change = _simulate_trade_outcome(
@@ -397,6 +407,19 @@ def run(config_path: str) -> None:
                     spread_pips=spread_pips,
                     min_confidence_score=config.filters.min_confidence_score,
                 )
+                df_for_tp = df
+                if spread_pips is not None:
+                    df_for_tp = df.copy()
+                    df_for_tp["spread_pips"] = spread_pips
+                tp_score = estimate_tp_probability(
+                    df_for_tp,
+                    decision.signals,
+                    decision.signals.atr,
+                    decision.market_regime.ema_distance,
+                )
+                tp_passed = is_high_confidence_trade(tp_score, config.filters.min_tp_score)
+                if not tp_passed:
+                    logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
                 if decision.score >= score_threshold and decision.confidence_score < config.filters.min_confidence_score:
                     logger.info(
                         "Low confidence for %s (%.0f < %s), skipping",
@@ -470,6 +493,8 @@ def run(config_path: str) -> None:
                         "atr_value": atr_value,
                         "risk_score": risk_score,
                         "timeframe": active_timeframes[symbol],
+                        "tp_score": tp_score,
+                        "tp_passed": tp_passed,
                     }
                 )
 
@@ -481,7 +506,7 @@ def run(config_path: str) -> None:
                     item["micro_opportunity"]
                     and item["decision"].confidence_score >= config.filters.min_confidence_score
                 )
-                if should_trade:
+                if should_trade and item["tp_passed"]:
                     candidate = item
                     break
 
@@ -618,6 +643,9 @@ def run(config_path: str) -> None:
                         decision=display["decision"],
                         atr_value=display["atr_value"],
                         min_confidence_score=config.filters.min_confidence_score,
+                        min_tp_score=config.filters.min_tp_score,
+                        tp_probability=display.get("tp_score"),
+                        tp_passed=display.get("tp_passed", False),
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],
                         position_duration_minutes=position_duration_minutes_by_symbol.get(display["symbol"]),

@@ -36,6 +36,8 @@ class DashboardState:
     tp_time_hour: int | None
     tp_time_success_rate: float | None
     tp_time_optimal: bool | None
+    trade_guard_reason: str | None
+    trade_guard_passed: bool | None
     last_update: datetime
 
 
@@ -100,6 +102,11 @@ def render_dashboard(state: DashboardState) -> None:
         )
     else:
         table.add_row("TP Time Success", "-")
+    if state.trade_guard_reason is not None:
+        guard_icon = "✅" if state.trade_guard_passed else "❌"
+        table.add_row("Trade Guard", f"{state.trade_guard_reason} {guard_icon}")
+    else:
+        table.add_row("Trade Guard", "-")
     table.add_row("Status", state.trade_status)
     table.add_row(
         "Micro Signal",

@@ -4,12 +4,14 @@ from datetime import datetime
 import MetaTrader5 as mt5
 import pandas as pd
 
+from .candle_match import is_candle_pattern_matching
 from .confidence_engine import calculate_confidence_score
 from .config import FeaturesConfig, RiskConfig
 from .indicators import IndicatorSignals, calculate_atr, evaluate_indicators
 from .learning import get_dynamic_weights, get_top_signal_combos
 from .regime import MarketRegime, detect_market_regime
 from .signal_heatmap import adjust_score_with_heatmap
+from .time_weight import get_time_weight_adjustment
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ def evaluate_strategy(
     atr_mean: float | None = None,
     spread_pips: float | None = None,
     min_confidence_score: int = 85,
+    history_df: pd.DataFrame | None = None,
 ) -> StrategyDecision:
     signals = evaluate_indicators(df)
     weights = get_dynamic_weights()
@@ -73,6 +76,18 @@ def evaluate_strategy(
 
     heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
     total_score = heatmap_adjustment.adjusted_score
+    signal_flags = {
+        "fvg": signals.fvg,
+        "stochastic": signals.stochastic,
+        "bollinger": signals.bollinger,
+        "volume": signals.volume,
+        "breakout": signals.breakout,
+    }
+    time_adjustment = get_time_weight_adjustment(signal_flags, history_df, timestamp)
+    total_score *= time_adjustment.multiplier
+    candle_match = is_candle_pattern_matching(signal_flags, df)
+    if candle_match:
+        total_score += 0.3
 
     should_trade = total_score >= score_threshold
     trade_direction = _determine_trade_direction(signals)
@@ -96,13 +111,17 @@ def evaluate_strategy(
         reason = f"{reason} | {combo_reason}"
     if heatmap_adjustment.reason:
         reason = f"{reason} | {heatmap_adjustment.reason}"
+    if time_adjustment.reason:
+        reason = f"{reason} | {time_adjustment.reason}"
+    if active_signals and not candle_match:
+        reason = f"{reason} | Candle mismatch"
     if confidence.score < min_confidence_score:
         reason = f"{reason} | Confidence: {confidence.score:.0f}/100 below {min_confidence_score}"
     else:
         reason = f"{reason} | Confidence: {confidence.score:.0f}/100"
     if should_trade:
         reason = f"{reason} | Score: {total_score:.2f}"
-    if confidence.score < min_confidence_score:
+    if confidence.score < min_confidence_score or (active_signals and not candle_match):
         should_trade = False
     trade_power_index = _calculate_trade_power_index(df, signals, total_score, weights)
     return StrategyDecision(

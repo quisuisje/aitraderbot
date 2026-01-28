@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 
 import MetaTrader5 as mt5
 import pandas as pd
@@ -6,6 +7,8 @@ import pandas as pd
 from .config import FeaturesConfig, RiskConfig
 from .indicators import IndicatorSignals, evaluate_indicators
 from .learning import get_dynamic_weights, get_top_signal_combos
+from .regime import MarketRegime, detect_market_regime
+from .signal_heatmap import adjust_score_with_heatmap
 
 
 @dataclass(frozen=True)
@@ -16,37 +19,57 @@ class StrategyDecision:
     signals: IndicatorSignals
     trade_direction: str
     trade_power_index: float
+    market_regime: MarketRegime
 
 
-def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDecision:
+def evaluate_strategy(
+    df: pd.DataFrame,
+    features: FeaturesConfig,
+    timestamp: datetime | None = None,
+    score_threshold: float = 2.2,
+) -> StrategyDecision:
     signals = evaluate_indicators(df)
     weights = get_dynamic_weights()
+    regime = detect_market_regime(df)
     active_signals = []
 
-    if features.use_fvg and signals.fvg:
-        active_signals.append("FVG")
-    if features.use_stochastic and signals.stochastic:
-        active_signals.append("Stochastic")
-    if features.use_bollinger and signals.bollinger:
-        active_signals.append("Bollinger")
-    if features.use_volume and signals.volume:
-        active_signals.append("Volume")
-    if features.use_breakout and signals.breakout:
-        active_signals.append("Breakout")
-
     total_score = 0.0
-    if features.use_fvg and signals.fvg:
-        total_score += weights["fvg"]
-    if features.use_stochastic and signals.stochastic:
-        total_score += weights["stochastic"]
-    if features.use_bollinger and signals.bollinger:
-        total_score += weights["bollinger"]
-    if features.use_volume and signals.volume:
-        total_score += weights["volume"]
-    if features.use_breakout and signals.breakout:
-        total_score += weights["breakout"]
 
-    should_trade = total_score >= 2.2
+    if regime.is_trending:
+        if features.use_fvg and signals.fvg:
+            active_signals.append("FVG")
+            total_score += weights["fvg"]
+        if signals.ema_20 and signals.ema_50:
+            active_signals.append("EMA Trend")
+            total_score += 0.4
+    elif regime.is_range:
+        if features.use_bollinger and signals.bollinger:
+            active_signals.append("Bollinger")
+            total_score += weights["bollinger"]
+        if features.use_stochastic and signals.stochastic:
+            active_signals.append("Stochastic")
+            total_score += weights["stochastic"]
+    else:
+        if features.use_fvg and signals.fvg:
+            active_signals.append("FVG")
+            total_score += weights["fvg"]
+        if features.use_stochastic and signals.stochastic:
+            active_signals.append("Stochastic")
+            total_score += weights["stochastic"]
+        if features.use_bollinger and signals.bollinger:
+            active_signals.append("Bollinger")
+            total_score += weights["bollinger"]
+        if features.use_volume and signals.volume:
+            active_signals.append("Volume")
+            total_score += weights["volume"]
+        if features.use_breakout and signals.breakout:
+            active_signals.append("Breakout")
+            total_score += weights["breakout"]
+
+    heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
+    total_score = heatmap_adjustment.adjusted_score
+
+    should_trade = total_score >= score_threshold
     trade_direction = _determine_trade_direction(signals)
     if trade_direction == "none":
         should_trade = False
@@ -54,6 +77,8 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
     combo_reason = _build_combo_reason(active_signals)
     if combo_reason:
         reason = f"{reason} | {combo_reason}"
+    if heatmap_adjustment.reason:
+        reason = f"{reason} | {heatmap_adjustment.reason}"
     if should_trade:
         reason = f"{reason} | Score: {total_score:.2f}"
     trade_power_index = _calculate_trade_power_index(df, signals, total_score, weights)
@@ -64,6 +89,7 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
         signals=signals,
         trade_direction=trade_direction,
         trade_power_index=trade_power_index,
+        market_regime=regime,
     )
 
 

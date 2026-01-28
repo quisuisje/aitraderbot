@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import csv
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .mt5_client import TickData
+
+SPREAD_LOG_PATH = Path("spread.csv")
+SPREAD_HEADERS = ["timestamp", "symbol", "spread_pips"]
+MAX_SPREAD_PIPS = 2.0
+
+
+def calculate_spread_pips(symbol: str, tick: TickData) -> float:
+    pip_value = _pip_value(symbol)
+    spread = tick.ask - tick.bid
+    return spread / pip_value if pip_value else 0.0
+
+
+def is_spread_allowed(spread_pips: float, max_pips: float = MAX_SPREAD_PIPS) -> bool:
+    return spread_pips <= max_pips
+
+
+def log_spread(symbol: str, spread_pips: float, timestamp: datetime | None = None) -> None:
+    SPREAD_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    file_exists = SPREAD_LOG_PATH.exists()
+    with SPREAD_LOG_PATH.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SPREAD_HEADERS)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(
+            {
+                "timestamp": (timestamp or datetime.now(timezone.utc)).isoformat(),
+                "symbol": symbol,
+                "spread_pips": f"{spread_pips:.2f}",
+            }
+        )
+
+
+def _pip_value(symbol: str) -> float:
+    return 0.01 if "JPY" in symbol.upper() else 0.0001

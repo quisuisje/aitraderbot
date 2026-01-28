@@ -19,6 +19,11 @@ class DashboardState:
     trade_status: str
     micro_opportunity: bool
     position_duration_minutes: float | None
+    tp_remaining_pct: float | None
+    sl_remaining_pct: float | None
+    tp_sl_progress: float | None
+    risk_score: float | None
+    spread_pips: float | None
     last_update: datetime
 
 
@@ -36,6 +41,15 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Total Signal Score", f"{state.decision.score:.2f}")
     table.add_row("Trade Power Index", _render_trade_power_bar(state.decision.trade_power_index))
     table.add_row("ATR", f"{state.atr_value:.5f}")
+    table.add_row("Market Regime", f"{state.decision.market_regime.name.title()} ({state.decision.market_regime.reason})")
+    if state.risk_score is not None:
+        table.add_row("Risk Score", f"🔥{state.risk_score:.1f}/10")
+    else:
+        table.add_row("Risk Score", "-")
+    if state.spread_pips is not None:
+        table.add_row("Spread", f"{state.spread_pips:.2f} pip")
+    else:
+        table.add_row("Spread", "-")
     table.add_row("Status", state.trade_status)
     table.add_row(
         "Micro Signal",
@@ -45,12 +59,27 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Position Duration", f"{state.position_duration_minutes:.1f} min")
     else:
         table.add_row("Position Duration", "-")
+    if state.tp_remaining_pct is not None:
+        table.add_row("TP Remaining", f"{state.tp_remaining_pct:.1f}%")
+    else:
+        table.add_row("TP Remaining", "-")
+    if state.sl_remaining_pct is not None:
+        table.add_row("SL Remaining", f"{state.sl_remaining_pct:.1f}%")
+    else:
+        table.add_row("SL Remaining", "-")
+    if state.tp_sl_progress is not None:
+        table.add_row("TP/SL Bar", _render_progress_bar(state.tp_sl_progress))
+    else:
+        table.add_row("TP/SL Bar", "-")
     table.add_row("FVG", str(state.decision.signals.fvg))
     table.add_row("Stochastic", str(state.decision.signals.stochastic))
     table.add_row("Bollinger", str(state.decision.signals.bollinger))
     table.add_row("Volume", str(state.decision.signals.volume))
     table.add_row("Breakout", str(state.decision.signals.breakout))
-    table.add_row("Trend", "Long" if state.decision.trade_direction == "long" else "Short")
+    if state.decision.trade_direction == "none":
+        table.add_row("Trend", "-")
+    else:
+        table.add_row("Trend", "Long" if state.decision.trade_direction == "long" else "Short")
     table.add_row("Updated", state.last_update.strftime("%Y-%m-%d %H:%M:%S"))
 
     console.clear()
@@ -70,3 +99,17 @@ def _render_trade_power_bar(power: float) -> Text:
     bar = "█" * filled + "░" * empty
     text = Text(f"{bar} {normalized:.1f}/10", style=color)
     return text
+
+
+def _render_progress_bar(progress: float) -> Text:
+    normalized = max(0.0, min(progress, 1.0))
+    filled = int(round(normalized * 10))
+    empty = 10 - filled
+    if normalized >= 0.7:
+        color = "green"
+    elif normalized >= 0.4:
+        color = "yellow"
+    else:
+        color = "red"
+    bar = "█" * filled + "░" * empty
+    return Text(f"{bar} {normalized * 100:.0f}%", style=color)

@@ -65,7 +65,7 @@ def render_dashboard(state: DashboardState) -> None:
         tp_suffix = "" if state.tp_passed else " (Skipped)"
         table.add_row(
             "TP Score",
-            f"{state.tp_probability:.0f}% {tp_icon}{tp_suffix}",
+            f"{state.tp_probability:.1f} {tp_icon}{tp_suffix}",
         )
     else:
         table.add_row("TP Score", "-")

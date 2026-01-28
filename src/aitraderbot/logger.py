@@ -23,6 +23,8 @@ TRADE_HEADERS = [
     "score",
     "confidence_score",
     "atr",
+    "tp_score",
+    "tp_distance",
     "pip_change",
     "commentary",
 ]

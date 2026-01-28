@@ -21,6 +21,8 @@ class DashboardState:
     tp_passed: bool
     tp_confidence_score: float | None
     tp_confidence_passed: bool
+    tp_lock_score: float | None
+    tp_lock_active: bool | None
     dynamic_score: float | None
     atr_value: float
     trade_status: str
@@ -75,6 +77,19 @@ def render_dashboard(state: DashboardState) -> None:
         )
     else:
         table.add_row("TP Confidence", "-")
+    if state.tp_lock_score is not None:
+        tp_lock_icon = "✅" if state.tp_lock_active else "❌"
+        table.add_row(
+            "TP Lock Score",
+            f"{state.tp_lock_score:.0f} {tp_lock_icon}",
+        )
+        table.add_row(
+            "TP Lock Active",
+            "True" if state.tp_lock_active else "False",
+        )
+    else:
+        table.add_row("TP Lock Score", "-")
+        table.add_row("TP Lock Active", "-")
     if state.dynamic_score is not None:
         dynamic_icon = "✅" if state.dynamic_score >= 85 else "❌"
         table.add_row(

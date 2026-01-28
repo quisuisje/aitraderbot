@@ -50,6 +50,7 @@ from .tp_time_simulator import estimate_tp_duration
 from .time_quality import is_good_time_for_trade, log_time_quality
 from .time_analysis import get_hourly_tp_stats, is_current_time_optimal_for_tp
 from .tp_guard import calculate_tp_confidence_score, should_enter_trade
+from .tp_lock import evaluate_tp_lock, log_tp_lock_decision
 from .tp_log import log_tp_history
 from .tp_probability import estimate_tp_probability
 from .tp_reachability import is_tp_reachable
@@ -422,6 +423,17 @@ def run(config_path: str) -> None:
                         if tp_score < config.filters.min_tp_score:
                             logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
                             continue
+                        tp_lock_result = evaluate_tp_lock(
+                            subset,
+                            simulated_decision.signals,
+                            simulated_decision.signals.atr,
+                            None,
+                            config,
+                        )
+                        log_tp_lock_decision(symbol, tp_lock_result, timestamp=bar_time)
+                        if not tp_lock_result.passed:
+                            logger.info("TP lock skoru düşük (%.1f), işlem atlandı", tp_lock_result.score)
+                            continue
                         if not simulated_decision.should_trade:
                             continue
                         result, duration, pip_change = _simulate_trade_outcome(
@@ -576,6 +588,17 @@ def run(config_path: str) -> None:
                     tick,
                     config,
                 )
+                tp_lock_result = evaluate_tp_lock(
+                    df_for_tp,
+                    decision.signals,
+                    decision.signals.atr,
+                    tick,
+                    config,
+                )
+                log_tp_lock_decision(symbol, tp_lock_result)
+                tp_lock_passed = tp_lock_result.passed
+                if not tp_lock_passed:
+                    logger.info("TP lock skoru düşük (%.1f), işlem atlandı", tp_lock_result.score)
                 if decision.score >= score_threshold and decision.confidence_score < config.filters.min_confidence_score:
                     logger.info(
                         "Low confidence for %s (%.0f < %s), skipping",
@@ -713,6 +736,8 @@ def run(config_path: str) -> None:
                         "tp_passed": tp_passed,
                         "tp_confidence_score": tp_confidence_score,
                         "tp_confidence_passed": tp_confidence_passed,
+                        "tp_lock_score": tp_lock_result.score,
+                        "tp_lock_passed": tp_lock_passed,
                         "trend_strength": trend_strength,
                         "time_ok": time_ok,
                         "tp_time_ok": tp_time_ok,
@@ -802,6 +827,18 @@ def run(config_path: str) -> None:
                                 "signals": _summarize_signals(item["decision"].signals),
                                 "reason": "TP güven skoru düşük",
                                 "tp_score": f"{item['tp_confidence_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item.get("tp_lock_passed", True):
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "TP lock skoru düşük",
+                                "tp_score": f"{item.get('tp_lock_score', 0.0):.1f}",
                                 "total_score": f"{item['total_score']:.1f}",
                             }
                         )
@@ -1066,6 +1103,8 @@ def run(config_path: str) -> None:
                         tp_passed=display.get("tp_passed", False),
                         tp_confidence_score=display.get("tp_confidence_score"),
                         tp_confidence_passed=display.get("tp_confidence_passed", False),
+                        tp_lock_score=display.get("tp_lock_score"),
+                        tp_lock_active=display.get("tp_lock_passed"),
                         dynamic_score=display.get("total_score"),
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],

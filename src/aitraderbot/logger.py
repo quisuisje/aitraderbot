@@ -20,6 +20,7 @@ TRADE_HEADERS = [
     "duration_minutes",
     "signals",
     "score",
+    "confidence_score",
     "atr",
     "pip_change",
     "commentary",
@@ -54,6 +55,7 @@ def update_daily_report(report_date: date) -> None:
     tp_sl_ratio = _format_tp_sl_ratio(tp_count, sl_count)
     avg_gain = _average_pip_gain(trades)
     strongest_signal = _find_strongest_signal(trades)
+    last_tp_confidence = _find_last_tp_confidence_score(trades)
 
     report_lines = [
         f"Tarih: {report_date.isoformat()}",
@@ -61,6 +63,7 @@ def update_daily_report(report_date: date) -> None:
         f"TP/SL oranı: {tp_sl_ratio}",
         f"Ortalama kazanç: {avg_gain:.2f} pip",
         f"En güçlü sinyal: {strongest_signal}",
+        f"Son TP confidence skoru: {last_tp_confidence}",
     ]
     DAILY_REPORT_PATH.write_text("\n".join(report_lines), encoding="utf-8")
 
@@ -142,3 +145,20 @@ def _find_strongest_signal(trades: list[dict]) -> str:
     if not counts:
         return "N/A"
     return max(counts.items(), key=lambda item: item[1])[0]
+
+
+def _find_last_tp_confidence_score(trades: list[dict]) -> str:
+    tp_trades = [
+        trade
+        for trade in trades
+        if str(trade.get("tp_sl_result")).lower() == "tp"
+    ]
+    if not tp_trades:
+        return "N/A"
+    tp_trades.sort(key=lambda trade: trade.get("timestamp") or "")
+    last_trade = tp_trades[-1]
+    try:
+        score = float(last_trade.get("confidence_score", 0))
+    except (TypeError, ValueError):
+        return "N/A"
+    return f"{score:.0f}/100"

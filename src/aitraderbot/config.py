@@ -68,6 +68,11 @@ class EmailConfig:
 
 
 @dataclass(frozen=True)
+class FiltersConfig:
+    min_confidence_score: int = 85
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
@@ -80,6 +85,7 @@ class BotConfig:
     logging: LoggingConfig
     telegram: TelegramConfig
     email: EmailConfig
+    filters: FiltersConfig
     strategy_profiles: dict[str, dict[str, Any]]
 
 
@@ -122,6 +128,10 @@ def load_config(path: str) -> BotConfig:
         "to_address": str(email_data.get("to_address", "")),
         "use_tls": bool(email_data.get("use_tls", True)),
     }
+    filters_data = data.get("filters", {}) or {}
+    filters_config = {
+        "min_confidence_score": int(filters_data.get("min_confidence_score", 85)),
+    }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(
         account=AccountConfig(**data["account"]),
@@ -135,5 +145,6 @@ def load_config(path: str) -> BotConfig:
         logging=LoggingConfig(**data["logging"]),
         telegram=TelegramConfig(**telegram_config),
         email=EmailConfig(**email_config),
+        filters=FiltersConfig(**filters_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )

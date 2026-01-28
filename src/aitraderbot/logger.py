@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .commentary import generate_trade_comment
+from .tp_lock import TP_DECISION_LOG_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,9 @@ def update_daily_report(report_date: date) -> None:
     avg_gain = _average_pip_gain(trades)
     strongest_signal = _find_strongest_signal(trades)
     last_tp_confidence = _find_last_tp_confidence_score(trades)
+    tp_lock_decisions = _load_tp_lock_decisions(report_date)
+    avg_tp_lock_score = _average_tp_lock_score(tp_lock_decisions)
+    tp_lock_skip_summary = _format_tp_lock_skips(tp_lock_decisions)
 
     report_lines = [
         f"Tarih: {report_date.isoformat()}",
@@ -64,6 +68,8 @@ def update_daily_report(report_date: date) -> None:
         f"Ortalama kazanç: {avg_gain:.2f} pip",
         f"En güçlü sinyal: {strongest_signal}",
         f"Son TP confidence skoru: {last_tp_confidence}",
+        f"TP Lock ortalama skoru: {avg_tp_lock_score}",
+        f"TP Lock açılmayan işlemler: {tp_lock_skip_summary}",
     ]
     DAILY_REPORT_PATH.write_text("\n".join(report_lines), encoding="utf-8")
 
@@ -162,3 +168,65 @@ def _find_last_tp_confidence_score(trades: list[dict]) -> str:
     except (TypeError, ValueError):
         return "N/A"
     return f"{score:.0f}/100"
+
+
+def _load_tp_lock_decisions(report_date: date) -> list[dict]:
+    if not TP_DECISION_LOG_PATH.exists():
+        return []
+    try:
+        with TP_DECISION_LOG_PATH.open("r", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error) as exc:
+        logger.warning("Failed to read TP lock decisions file: %s", exc)
+        return []
+    filtered = []
+    for row in rows:
+        timestamp = row.get("timestamp")
+        if not timestamp:
+            continue
+        try:
+            row_date = datetime.fromisoformat(timestamp).date()
+        except ValueError:
+            continue
+        if row_date == report_date:
+            filtered.append(row)
+    return filtered
+
+
+def _average_tp_lock_score(decisions: list[dict]) -> str:
+    if not decisions:
+        return "N/A"
+    scores: list[float] = []
+    for decision in decisions:
+        try:
+            scores.append(float(decision.get("score", 0)))
+        except (TypeError, ValueError):
+            continue
+    if not scores:
+        return "N/A"
+    return f"{sum(scores) / len(scores):.1f}/100"
+
+
+def _format_tp_lock_skips(decisions: list[dict]) -> str:
+    skipped = []
+    for decision in decisions:
+        passed = str(decision.get("passed", "")).lower()
+        if passed == "true":
+            continue
+        skipped.append(decision)
+    if not skipped:
+        return "0"
+    formatted = []
+    for decision in skipped:
+        timestamp = decision.get("timestamp", "")
+        symbol = decision.get("symbol", "")
+        score = decision.get("score", "")
+        reason = decision.get("reasons", "")
+        time_label = timestamp
+        if timestamp:
+            try:
+                time_label = datetime.fromisoformat(timestamp).strftime("%H:%M")
+            except ValueError:
+                time_label = timestamp
+        formatted.append(f"{time_label} {symbol} ({score}) {reason}".strip())
+    return "; ".join(formatted)

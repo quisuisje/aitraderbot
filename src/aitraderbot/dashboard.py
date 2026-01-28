@@ -19,6 +19,7 @@ class DashboardState:
     min_tp_score: float
     tp_probability: float | None
     tp_passed: bool
+    dynamic_score: float | None
     atr_value: float
     trade_status: str
     micro_opportunity: bool
@@ -26,6 +27,8 @@ class DashboardState:
     tp_remaining_pct: float | None
     sl_remaining_pct: float | None
     tp_sl_progress: float | None
+    volume_trend: str | None
+    candles_remaining: int | None
     risk_score: float | None
     spread_pips: float | None
     last_update: datetime
@@ -52,11 +55,19 @@ def render_dashboard(state: DashboardState) -> None:
         tp_icon = "✅" if state.tp_passed else "❌"
         tp_suffix = "" if state.tp_passed else " (Skipped)"
         table.add_row(
-            "TP Probability",
+            "TP Score",
             f"{state.tp_probability:.0f}% {tp_icon}{tp_suffix}",
         )
     else:
-        table.add_row("TP Probability", "-")
+        table.add_row("TP Score", "-")
+    if state.dynamic_score is not None:
+        dynamic_icon = "✅" if state.dynamic_score >= 85 else "❌"
+        table.add_row(
+            "Dynamic Score",
+            f"{state.dynamic_score:.0f}/100 {dynamic_icon}",
+        )
+    else:
+        table.add_row("Dynamic Score", "-")
     table.add_row("Trade Power Index", _render_trade_power_bar(state.decision.trade_power_index))
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row("Market Regime", f"{state.decision.market_regime.name.title()} ({state.decision.market_regime.reason})")
@@ -89,6 +100,14 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("TP/SL Bar", _render_progress_bar(state.tp_sl_progress))
     else:
         table.add_row("TP/SL Bar", "-")
+    if state.volume_trend is not None:
+        table.add_row("Volume Trend", state.volume_trend)
+    else:
+        table.add_row("Volume Trend", "-")
+    if state.candles_remaining is not None:
+        table.add_row("Candles Remaining", f"{state.candles_remaining} bars")
+    else:
+        table.add_row("Candles Remaining", "-")
     table.add_row("FVG", str(state.decision.signals.fvg))
     table.add_row("Stochastic", str(state.decision.signals.stochastic))
     table.add_row("Bollinger", str(state.decision.signals.bollinger))

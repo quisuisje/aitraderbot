@@ -14,6 +14,9 @@ from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
 from .logger import DAILY_REPORT_PATH, log_trade
 from .logging_setup import configure_logging
+from .candle_filter import is_strong_candle_structure
+from .cooldown_guard import is_cooldown_passed
+from .dynamic_risk import adjust_tp_sl
 from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
     ensure_symbol,
@@ -35,10 +38,14 @@ from .recovery import (
 )
 from .schedule import apply_profile, select_strategy_profile
 from .scaler import evaluate_scale_opportunity, log_scaled_trade, mark_scaled
+from .scoring_engine import calculate_total_score
 from .signal_heatmap import finalize_daily_heatmap, record_signal_outcome
+from .signal_backtest import is_signal_backtested
 from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
 from .strategy import build_order_request, evaluate_strategy
-from .tp_filter import estimate_tp_probability, is_high_confidence_trade
+from .time_quality import is_good_time_for_trade, log_time_quality
+from .tp_probability import estimate_tp_probability
+from .trend_strength import calculate_trend_strength
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +60,10 @@ DATA_CHECK_SECONDS = 60
 OPEN_TRADES_PATH = Path("open_trades.json")
 BACKTEST_PATH = Path("logs/backtest.csv")
 BACKTEST_HEADERS = ["time", "signals", "score", "action", "TP/SL", "duration"]
+SKIPPED_TRADES_PATH = Path("logs/atlananlar.csv")
+SKIPPED_TRADES_HEADERS = ["time", "symbol", "signals", "reason", "tp_score", "total_score"]
+SKIPPED_REVIEW_PATH = Path("logs/atlananlar_review.csv")
+SKIPPED_REVIEW_HEADERS = ["time", "symbol", "result", "reason"]
 TIMEFRAME_MINUTES = {
     "M1": 1,
     "M5": 5,
@@ -119,6 +130,80 @@ def _log_backtest_entry(entry: dict[str, str]) -> None:
         if not file_exists:
             writer.writeheader()
         writer.writerow(entry)
+
+
+def _log_skipped_trade(entry: dict[str, str]) -> None:
+    SKIPPED_TRADES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    file_exists = SKIPPED_TRADES_PATH.exists()
+    with SKIPPED_TRADES_PATH.open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=SKIPPED_TRADES_HEADERS)
+        if not file_exists:
+            writer.writeheader()
+        writer.writerow(entry)
+
+
+def _review_skipped_trades(df: pd.DataFrame, timeframe_minutes: int, review_date: date, symbol: str) -> None:
+    if not SKIPPED_TRADES_PATH.exists():
+        return
+    try:
+        with SKIPPED_TRADES_PATH.open("r", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error) as exc:
+        logger.warning("Failed to read skipped trades file: %s", exc)
+        return
+
+    reviews = []
+    for row in rows:
+        if row.get("symbol") != symbol:
+            continue
+        row_time = row.get("time")
+        if not row_time:
+            continue
+        try:
+            timestamp = datetime.fromisoformat(row_time)
+        except ValueError:
+            continue
+        if timestamp.tzinfo is not None:
+            timestamp = timestamp.replace(tzinfo=None)
+        if timestamp.date() != review_date:
+            continue
+        if timestamp not in df.index:
+            continue
+        start_index = df.index.get_loc(timestamp)
+        atr_series = calculate_atr(df)
+        atr_value = float(atr_series.iloc[start_index]) if not pd.isna(atr_series.iloc[start_index]) else 0.0
+        tp_distance = atr_value if atr_value > 0 else float((df["high"] - df["low"]).iloc[start_index])
+        if tp_distance <= 0:
+            continue
+        direction_long = bool(df["close"].iloc[start_index] >= df["close"].iloc[max(start_index - 1, 0)])
+        lookahead = max(1, int(20 / timeframe_minutes))
+        end_index = min(start_index + lookahead, len(df) - 1)
+        result = "missed"
+        for idx in range(start_index + 1, end_index + 1):
+            bar = df.iloc[idx]
+            if direction_long and float(bar["high"]) - float(df["close"].iloc[start_index]) >= tp_distance:
+                result = "tp"
+                break
+            if not direction_long and float(df["close"].iloc[start_index]) - float(bar["low"]) >= tp_distance:
+                result = "tp"
+                break
+        reviews.append(
+            {
+                "time": timestamp.isoformat(),
+                "symbol": symbol,
+                "result": result,
+                "reason": row.get("reason", ""),
+            }
+        )
+
+    if reviews:
+        SKIPPED_REVIEW_PATH.parent.mkdir(parents=True, exist_ok=True)
+        file_exists = SKIPPED_REVIEW_PATH.exists()
+        with SKIPPED_REVIEW_PATH.open("a", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=SKIPPED_REVIEW_HEADERS)
+            if not file_exists:
+                writer.writeheader()
+            writer.writerows(reviews)
 
 
 def evaluate_best_timeframe(symbol: str, features, timeframes: dict[str, int]) -> str:
@@ -305,13 +390,14 @@ def run(config_path: str) -> None:
                             spread_pips=0.0,
                             min_confidence_score=config.filters.min_confidence_score,
                         )
+                        trend_strength = calculate_trend_strength(subset)
                         tp_score = estimate_tp_probability(
                             subset,
                             simulated_decision.signals,
                             simulated_decision.signals.atr,
-                            simulated_decision.market_regime.ema_distance,
+                            trend_strength,
                         )
-                        if not is_high_confidence_trade(tp_score, config.filters.min_tp_score):
+                        if tp_score < config.filters.min_tp_score:
                             logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
                             continue
                         if not simulated_decision.should_trade:
@@ -369,6 +455,7 @@ def run(config_path: str) -> None:
                             }
                         )
                         record_signal_outcome(signals_list, result, bar_time)
+                        log_time_quality(bar_time, result)
                         update_recovery_state(result)
                         last_backtest_time = bar_time
 
@@ -411,15 +498,26 @@ def run(config_path: str) -> None:
                 if spread_pips is not None:
                     df_for_tp = df.copy()
                     df_for_tp["spread_pips"] = spread_pips
+                trend_strength = calculate_trend_strength(df)
                 tp_score = estimate_tp_probability(
                     df_for_tp,
                     decision.signals,
                     decision.signals.atr,
-                    decision.market_regime.ema_distance,
+                    trend_strength,
                 )
-                tp_passed = is_high_confidence_trade(tp_score, config.filters.min_tp_score)
+                tp_passed = tp_score >= config.filters.min_tp_score
                 if not tp_passed:
                     logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                            "signals": _summarize_signals(decision.signals),
+                            "reason": "Düşük TP skoru",
+                            "tp_score": f"{tp_score:.1f}",
+                            "total_score": "0.0",
+                        }
+                    )
                 if decision.score >= score_threshold and decision.confidence_score < config.filters.min_confidence_score:
                     logger.info(
                         "Low confidence for %s (%.0f < %s), skipping",
@@ -439,6 +537,19 @@ def run(config_path: str) -> None:
                     volume_mean=volume_mean,
                     news_expected=False,
                     timestamp=datetime.now(timezone.utc),
+                )
+                time_ok = is_good_time_for_trade(datetime.now(timezone.utc).hour)
+                candle_ok = is_strong_candle_structure(df)
+                primary_signal = _select_primary_signal(decision.signals)
+                backtest_ok = True if primary_signal is None else is_signal_backtested(df, primary_signal)
+                score_breakdown = calculate_total_score(
+                    signals=decision.signals,
+                    tp_score=tp_score,
+                    trend_strength=trend_strength,
+                    time_quality_ok=time_ok,
+                    candle_ok=candle_ok,
+                    spread_pips=spread_pips,
+                    volume_strength=decision.signals.volume_strength,
                 )
 
                 has_any_signal = decision.score > 0
@@ -495,20 +606,72 @@ def run(config_path: str) -> None:
                         "timeframe": active_timeframes[symbol],
                         "tp_score": tp_score,
                         "tp_passed": tp_passed,
+                        "trend_strength": trend_strength,
+                        "time_ok": time_ok,
+                        "candle_ok": candle_ok,
+                        "backtest_ok": backtest_ok,
+                        "total_score": score_breakdown.total,
                     }
                 )
 
             candidate = None
-            for item in sorted(candidates, key=lambda entry: entry["decision"].score, reverse=True):
+            for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
                 if item["decision"].trade_direction == "none":
                     continue
                 should_trade = item["decision"].should_trade or (
                     item["micro_opportunity"]
                     and item["decision"].confidence_score >= config.filters.min_confidence_score
                 )
-                if should_trade and item["tp_passed"]:
+                if should_trade and item["tp_passed"] and item["total_score"] >= 85:
+                    if not item["time_ok"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Zaman filtresi zayıf",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item["candle_ok"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Mum yapısı zayıf",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item["backtest_ok"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Backtest başarısız",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
                     candidate = item
                     break
+                if should_trade and item["tp_passed"] and item["total_score"] < 85:
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": "Toplam skor düşük",
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
 
             if candidate and not config.backtest_mode:
                 symbol = candidate["symbol"]
@@ -521,13 +684,24 @@ def run(config_path: str) -> None:
                 micro_opportunity = candidate["micro_opportunity"]
                 open_trade = open_trades.get(symbol)
 
-                cooldown_elapsed = True
                 last_attempt = last_trade_attempt.get(symbol)
+                cooldown_elapsed = is_cooldown_passed(last_attempt, datetime.now())
+                config_cooldown_elapsed = True
                 if last_attempt:
                     elapsed = (datetime.now() - last_attempt).total_seconds() / 60
-                    cooldown_elapsed = elapsed >= config.risk.cooldown_minutes
-                if not cooldown_elapsed:
+                    config_cooldown_elapsed = elapsed >= config.risk.cooldown_minutes
+                if not cooldown_elapsed or not config_cooldown_elapsed:
                     logger.info("Cooldown active for %s, skipping trade", symbol)
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                            "signals": _summarize_signals(decision.signals),
+                            "reason": "Cooldown aktif",
+                            "tp_score": f"{candidate['tp_score']:.1f}",
+                            "total_score": f"{candidate['total_score']:.1f}",
+                        }
+                    )
                 else:
                     open_positions = get_open_positions_total()
                     if open_positions < config.risk.max_positions and open_trade is None:
@@ -556,6 +730,15 @@ def run(config_path: str) -> None:
                                 decision.trade_direction,
                                 lot_size=lot_size,
                             )
+                            volatility_level = _calculate_volatility_level(df)
+                            tp_distance, sl_distance = adjust_tp_sl(price, atr_value, volatility_level)
+                            if tp_distance > 0 and sl_distance > 0 and config.risk.use_atr:
+                                if decision.trade_direction == "long":
+                                    request["tp"] = price + tp_distance
+                                    request["sl"] = price - sl_distance
+                                else:
+                                    request["tp"] = price - tp_distance
+                                    request["sl"] = price + sl_distance
                             if micro_opportunity and not decision.should_trade:
                                 logger.info("Micro opportunity detected; overriding low score.")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
@@ -635,6 +818,12 @@ def run(config_path: str) -> None:
                     open_trades.get(display["symbol"]),
                     display["price"],
                 )
+                volume_trend = _calculate_volume_trend(display["df"])
+                candles_remaining = _calculate_candles_remaining(
+                    position_duration_minutes_by_symbol.get(display["symbol"]),
+                    TIMEFRAME_MINUTES.get(display["timeframe"], 1),
+                    config.risk.time_limit_minutes,
+                )
                 render_dashboard(
                     DashboardState(
                         symbol=display["symbol"],
@@ -646,12 +835,15 @@ def run(config_path: str) -> None:
                         min_tp_score=config.filters.min_tp_score,
                         tp_probability=display.get("tp_score"),
                         tp_passed=display.get("tp_passed", False),
+                        dynamic_score=display.get("total_score"),
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],
                         position_duration_minutes=position_duration_minutes_by_symbol.get(display["symbol"]),
                         tp_remaining_pct=position_metrics.tp_remaining_pct,
                         sl_remaining_pct=position_metrics.sl_remaining_pct,
                         tp_sl_progress=position_metrics.progress,
+                        volume_trend=volume_trend,
+                        candles_remaining=candles_remaining,
                         risk_score=display["risk_score"].score if display.get("risk_score") else None,
                         spread_pips=display.get("spread_pips"),
                         last_update=datetime.now(),
@@ -660,6 +852,13 @@ def run(config_path: str) -> None:
                 current_date = datetime.now(timezone.utc).date()
                 if last_report_date and current_date != last_report_date:
                     finalize_daily_heatmap(last_report_date)
+                    for symbol in config.symbols:
+                        rates = get_rates(symbol, TIMEFRAMES[active_timeframes[symbol]])
+                        df = normalize_rates(rates)
+                        if df.empty:
+                            continue
+                        timeframe_minutes = TIMEFRAME_MINUTES.get(active_timeframes[symbol], 1)
+                        _review_skipped_trades(df, timeframe_minutes, last_report_date, symbol)
                     report_text = DAILY_REPORT_PATH.read_text(encoding="utf-8") if DAILY_REPORT_PATH.exists() else ""
                     report_message = build_daily_report_message(
                         report_text or "Veri bulunamadı.",
@@ -712,6 +911,74 @@ def _calculate_position_metrics(open_trade: dict | None, current_price: float) -
     progress = 1.0 - max(0.0, min(tp_remaining / tp_distance, 1.0))
 
     return PositionMetrics(tp_remaining_pct, sl_remaining_pct, progress)
+
+
+def _calculate_volume_trend(df: pd.DataFrame) -> str | None:
+    if df.empty or "tick_volume" not in df.columns:
+        return None
+    recent = df["tick_volume"].tail(5)
+    baseline = df["tick_volume"].rolling(window=20).mean().iloc[-1]
+    if pd.isna(baseline) or baseline == 0:
+        return None
+    recent_mean = float(recent.mean())
+    if recent_mean >= baseline * 1.2:
+        return "📈 Rising"
+    if recent_mean <= baseline * 0.8:
+        return "📉 Falling"
+    return "➖ Stable"
+
+
+def _calculate_candles_remaining(
+    position_duration_minutes: float | None,
+    timeframe_minutes: int,
+    time_limit_minutes: int,
+) -> int | None:
+    if position_duration_minutes is None:
+        return None
+    remaining_minutes = max(0.0, time_limit_minutes - position_duration_minutes)
+    if timeframe_minutes <= 0:
+        return None
+    return int(round(remaining_minutes / timeframe_minutes))
+
+
+def _calculate_volatility_level(df: pd.DataFrame) -> float:
+    atr_series = calculate_atr(df)
+    recent = atr_series.tail(20).dropna()
+    if recent.empty:
+        return 1.0
+    mean_atr = float(recent.mean())
+    if mean_atr <= 0:
+        return 1.0
+    return float(recent.std() / mean_atr + 1.0)
+
+
+def _select_primary_signal(signals) -> str | None:
+    priority = [
+        ("fvg", signals.fvg),
+        ("breakout", signals.breakout),
+        ("stochastic", signals.stochastic),
+        ("bollinger", signals.bollinger),
+        ("volume", signals.volume),
+    ]
+    for name, active in priority:
+        if active:
+            return name
+    return None
+
+
+def _summarize_signals(signals) -> str:
+    signal_names = [
+        name
+        for name, active in {
+            "FVG": signals.fvg,
+            "Stochastic": signals.stochastic,
+            "Bollinger": signals.bollinger,
+            "Volume": signals.volume,
+            "Breakout": signals.breakout,
+        }.items()
+        if active
+    ]
+    return ", ".join(signal_names) if signal_names else "-"
 
 
 if __name__ == "__main__":

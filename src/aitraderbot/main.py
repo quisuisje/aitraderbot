@@ -44,8 +44,13 @@ from .signal_backtest import is_signal_backtested
 from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
 from .strategy import build_order_request, evaluate_strategy
 from .time_quality import is_good_time_for_trade, log_time_quality
+from .time_analysis import get_hourly_tp_stats, is_current_time_optimal_for_tp
+from .tp_guard import calculate_tp_confidence_score, should_enter_trade
+from .tp_log import log_tp_history
 from .tp_probability import estimate_tp_probability
+from .tp_reachability import is_tp_reachable
 from .trend_strength import calculate_trend_strength
+from .signal_history_checker import is_signal_historically_successful
 
 logger = logging.getLogger(__name__)
 
@@ -359,6 +364,15 @@ def run(config_path: str) -> None:
                                         "pip_change": 0.0,
                                     }
                                 )
+                                log_tp_history(
+                                    timestamp=datetime.now(timezone.utc),
+                                    signals=signal_names,
+                                    atr=float(trade.get("atr", 0.0)),
+                                    tp_minutes=None,
+                                    tp_score=float(trade.get("tp_confidence_score", 0.0)),
+                                    confidence_score=float(trade.get("confidence_score", 0.0)),
+                                    result="timeout",
+                                )
                             _clear_open_trade(open_trades, symbol)
 
             if config.backtest_mode:
@@ -454,6 +468,22 @@ def run(config_path: str) -> None:
                                 "pip_change": pip_change,
                             }
                         )
+                        tp_confidence_score = calculate_tp_confidence_score(
+                            subset,
+                            simulated_decision.signals,
+                            simulated_decision.signals.atr,
+                            None,
+                            config,
+                        )
+                        log_tp_history(
+                            timestamp=bar_time,
+                            signals=signals_list,
+                            atr=float(atr_series.iloc[idx]) if not pd.isna(atr_series.iloc[idx]) else 0.0,
+                            tp_minutes=duration if result == "tp" else None,
+                            tp_score=tp_confidence_score,
+                            confidence_score=simulated_decision.confidence_score,
+                            result=result,
+                        )
                         record_signal_outcome(signals_list, result, bar_time)
                         log_time_quality(bar_time, result)
                         update_recovery_state(result)
@@ -471,6 +501,7 @@ def run(config_path: str) -> None:
                 micro_opportunity = False
                 tick = None
                 spread_pips = None
+                current_time = datetime.now(timezone.utc)
                 if config.backtest_mode:
                     price = df["close"].iloc[-1]
                     spread = 0.0
@@ -488,7 +519,7 @@ def run(config_path: str) -> None:
                 decision = evaluate_strategy(
                     df,
                     profile_features,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=current_time,
                     score_threshold=score_threshold,
                     atr_mean=atr_mean,
                     spread_pips=spread_pips,
@@ -518,6 +549,20 @@ def run(config_path: str) -> None:
                             "total_score": "0.0",
                         }
                     )
+                tp_confidence_score = calculate_tp_confidence_score(
+                    df_for_tp,
+                    decision.signals,
+                    decision.signals.atr,
+                    tick,
+                    config,
+                )
+                tp_confidence_passed = should_enter_trade(
+                    df_for_tp,
+                    decision.signals,
+                    decision.signals.atr,
+                    tick,
+                    config,
+                )
                 if decision.score >= score_threshold and decision.confidence_score < config.filters.min_confidence_score:
                     logger.info(
                         "Low confidence for %s (%.0f < %s), skipping",
@@ -536,12 +581,38 @@ def run(config_path: str) -> None:
                     tick_volume=tick_volume,
                     volume_mean=volume_mean,
                     news_expected=False,
-                    timestamp=datetime.now(timezone.utc),
+                    timestamp=current_time,
                 )
-                time_ok = is_good_time_for_trade(datetime.now(timezone.utc).hour)
+                time_ok = is_good_time_for_trade(current_time.hour)
+                tp_time_ok = is_current_time_optimal_for_tp(current_time.hour)
+                tp_time_stats = get_hourly_tp_stats(current_time.hour)
                 candle_ok = is_strong_candle_structure(df)
                 primary_signal = _select_primary_signal(decision.signals)
                 backtest_ok = True if primary_signal is None else is_signal_backtested(df, primary_signal)
+                signal_history_ok = True
+                active_signal_names = [
+                    name
+                    for name, active in {
+                        "fvg": decision.signals.fvg,
+                        "stochastic": decision.signals.stochastic,
+                        "bollinger": decision.signals.bollinger,
+                        "volume": decision.signals.volume,
+                        "breakout": decision.signals.breakout,
+                    }.items()
+                    if active
+                ]
+                for signal_name in active_signal_names:
+                    if not is_signal_historically_successful(df, signal_name):
+                        signal_history_ok = False
+                        break
+                tp_reachable = True
+                if decision.trade_direction in {"long", "short"}:
+                    if config.risk.use_atr:
+                        tp_distance = atr_value * config.risk.atr_multiplier
+                    else:
+                        tp_distance = config.risk.take_profit_points * 0.01
+                    tp_target = price + tp_distance if decision.trade_direction == "long" else price - tp_distance
+                    tp_reachable = is_tp_reachable(price, tp_target, atr_series, tick)
                 score_breakdown = calculate_total_score(
                     signals=decision.signals,
                     tp_score=tp_score,
@@ -606,10 +677,17 @@ def run(config_path: str) -> None:
                         "timeframe": active_timeframes[symbol],
                         "tp_score": tp_score,
                         "tp_passed": tp_passed,
+                        "tp_confidence_score": tp_confidence_score,
+                        "tp_confidence_passed": tp_confidence_passed,
                         "trend_strength": trend_strength,
                         "time_ok": time_ok,
+                        "tp_time_ok": tp_time_ok,
+                        "tp_time_success_rate": tp_time_stats.success_rate * 100 if tp_time_stats else None,
+                        "tp_time_hour": tp_time_stats.hour if tp_time_stats else None,
                         "candle_ok": candle_ok,
                         "backtest_ok": backtest_ok,
+                        "signal_history_ok": signal_history_ok,
+                        "tp_reachable": tp_reachable,
                         "total_score": score_breakdown.total,
                     }
                 )
@@ -623,6 +701,54 @@ def run(config_path: str) -> None:
                     and item["decision"].confidence_score >= config.filters.min_confidence_score
                 )
                 if should_trade and item["tp_passed"] and item["total_score"] >= 85:
+                    if not item["tp_confidence_passed"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "TP güven skoru düşük",
+                                "tp_score": f"{item['tp_confidence_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item["signal_history_ok"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Sinyal geçmişi zayıf",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item["tp_time_ok"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Saat TP başarısı düşük",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+                    if not item["tp_reachable"]:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "TP hedefi ulaşılmaz",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
                     if not item["time_ok"]:
                         _log_skipped_trade(
                             {
@@ -775,6 +901,15 @@ def run(config_path: str) -> None:
                                 duration_min=0.0,
                                 open_time=datetime.now(timezone.utc),
                             )
+                            log_tp_history(
+                                timestamp=datetime.now(timezone.utc),
+                                signals=signal_list,
+                                atr=atr_value,
+                                tp_minutes=None,
+                                tp_score=float(candidate.get("tp_confidence_score", 0.0)),
+                                confidence_score=decision.confidence_score,
+                                result="open",
+                            )
                             open_trade_payload = {
                                 "ticket": int(datetime.now().timestamp()),
                                 "open_time": datetime.now(timezone.utc).isoformat(),
@@ -789,6 +924,7 @@ def run(config_path: str) -> None:
                                 },
                                 "score": decision.score,
                                 "confidence_score": decision.confidence_score,
+                                "tp_confidence_score": float(candidate.get("tp_confidence_score", 0.0)),
                                 "open_price": price,
                                 "tp": request["tp"],
                                 "sl": request["sl"],
@@ -835,6 +971,8 @@ def run(config_path: str) -> None:
                         min_tp_score=config.filters.min_tp_score,
                         tp_probability=display.get("tp_score"),
                         tp_passed=display.get("tp_passed", False),
+                        tp_confidence_score=display.get("tp_confidence_score"),
+                        tp_confidence_passed=display.get("tp_confidence_passed", False),
                         dynamic_score=display.get("total_score"),
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],
@@ -846,6 +984,9 @@ def run(config_path: str) -> None:
                         candles_remaining=candles_remaining,
                         risk_score=display["risk_score"].score if display.get("risk_score") else None,
                         spread_pips=display.get("spread_pips"),
+                        tp_time_hour=display.get("tp_time_hour"),
+                        tp_time_success_rate=display.get("tp_time_success_rate"),
+                        tp_time_optimal=display.get("tp_time_ok"),
                         last_update=datetime.now(),
                     )
                 )

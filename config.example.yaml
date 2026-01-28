@@ -22,6 +22,7 @@ features:
   use_stochastic: true
   use_bollinger: true
   use_volume: true
+  micro_scalping: true
 
 dashboard:
   refresh_seconds: 60

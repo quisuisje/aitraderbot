@@ -30,6 +30,7 @@ class FeaturesConfig:
     use_stochastic: bool
     use_bollinger: bool
     use_volume: bool
+    micro_scalping: bool
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,10 @@ def load_config(path: str) -> BotConfig:
         "cooldown_minutes": 3,
         **data["risk"],
     }
+    features_data = {
+        "micro_scalping": False,
+        **data["features"],
+    }
     telegram_data = data.get("telegram", {}) or {}
     telegram_config = {
         "enabled": bool(telegram_data.get("enabled", False)),
@@ -89,7 +94,7 @@ def load_config(path: str) -> BotConfig:
         timeframe=data["timeframe"],
         backtest_mode=bool(data.get("backtest_mode", False)),
         risk=RiskConfig(**risk_data),
-        features=FeaturesConfig(**data["features"]),
+        features=FeaturesConfig(**features_data),
         dashboard=DashboardConfig(**data["dashboard"]),
         logging=LoggingConfig(**data["logging"]),
         telegram=TelegramConfig(**telegram_config),

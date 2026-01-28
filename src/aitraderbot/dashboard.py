@@ -28,6 +28,7 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Price", f"{state.price:.2f}")
     table.add_row("Decision", "Trade" if state.decision.should_trade else "Hold")
     table.add_row("Reason", state.decision.reason)
+    table.add_row("Confidence Score", f"{state.decision.confidence_score:.2f}")
     table.add_row("FVG", str(state.decision.signals.fvg))
     table.add_row("Stochastic", str(state.decision.signals.stochastic))
     table.add_row("Bollinger", str(state.decision.signals.bollinger))

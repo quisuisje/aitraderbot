@@ -49,3 +49,21 @@ def ensure_symbol(symbol: str) -> None:
     if not info.visible:
         if not mt5.symbol_select(symbol, True):
             raise RuntimeError(f"Failed to select symbol {symbol}")
+
+
+def get_open_positions_count(symbol: str) -> int:
+    positions = mt5.positions_get(symbol=symbol)
+    if positions is None:
+        logger.warning("No positions data returned for %s", symbol)
+        return 0
+    return len(positions)
+
+
+def send_order(request: dict) -> mt5.OrderSendResult | None:
+    result = mt5.order_send(request)
+    if result is None:
+        logger.error("Order send failed: %s", mt5.last_error())
+        return None
+    if result.retcode != mt5.TRADE_RETCODE_DONE:
+        logger.error("Order rejected: %s", result)
+    return result

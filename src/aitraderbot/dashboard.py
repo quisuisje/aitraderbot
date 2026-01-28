@@ -19,6 +19,8 @@ class DashboardState:
     min_tp_score: float
     tp_probability: float | None
     tp_passed: bool
+    tp_confidence_score: float | None
+    tp_confidence_passed: bool
     dynamic_score: float | None
     atr_value: float
     trade_status: str
@@ -31,6 +33,9 @@ class DashboardState:
     candles_remaining: int | None
     risk_score: float | None
     spread_pips: float | None
+    tp_time_hour: int | None
+    tp_time_success_rate: float | None
+    tp_time_optimal: bool | None
     last_update: datetime
 
 
@@ -60,6 +65,14 @@ def render_dashboard(state: DashboardState) -> None:
         )
     else:
         table.add_row("TP Score", "-")
+    if state.tp_confidence_score is not None:
+        tp_confidence_icon = "✅" if state.tp_confidence_passed else "❌"
+        table.add_row(
+            "TP Confidence",
+            f"{state.tp_confidence_score:.0f} {tp_confidence_icon}",
+        )
+    else:
+        table.add_row("TP Confidence", "-")
     if state.dynamic_score is not None:
         dynamic_icon = "✅" if state.dynamic_score >= 85 else "❌"
         table.add_row(
@@ -79,6 +92,14 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Spread", f"{state.spread_pips:.2f} pip")
     else:
         table.add_row("Spread", "-")
+    if state.tp_time_hour is not None and state.tp_time_success_rate is not None:
+        time_icon = "✅" if state.tp_time_optimal else "❌"
+        table.add_row(
+            "TP Time Success",
+            f"{state.tp_time_hour:02d}:00 UTC → {state.tp_time_success_rate:.0f}% {time_icon}",
+        )
+    else:
+        table.add_row("TP Time Success", "-")
     table.add_row("Status", state.trade_status)
     table.add_row(
         "Micro Signal",

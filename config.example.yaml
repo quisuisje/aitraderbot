@@ -1,0 +1,27 @@
+account:
+  login: 12345678
+  password: "CHANGE_ME"
+  server: "XMGlobal-Real"
+
+symbol: "XAUUSD"
+
+timeframe: "M5"
+
+risk:
+  max_positions: 1
+  lot_size: 0.1
+  stop_loss_points: 200
+  take_profit_points: 300
+
+features:
+  use_fvg: true
+  use_stochastic: true
+  use_bollinger: true
+  use_volume: true
+
+dashboard:
+  refresh_seconds: 5
+
+logging:
+  file: "logs/bot.log"
+  level: "INFO"

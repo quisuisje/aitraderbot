@@ -4,8 +4,9 @@ from datetime import datetime
 import MetaTrader5 as mt5
 import pandas as pd
 
+from .confidence_engine import calculate_confidence_score
 from .config import FeaturesConfig, RiskConfig
-from .indicators import IndicatorSignals, evaluate_indicators
+from .indicators import IndicatorSignals, calculate_atr, evaluate_indicators
 from .learning import get_dynamic_weights, get_top_signal_combos
 from .regime import MarketRegime, detect_market_regime
 from .signal_heatmap import adjust_score_with_heatmap
@@ -16,6 +17,7 @@ class StrategyDecision:
     should_trade: bool
     reason: str
     score: float
+    confidence_score: float
     signals: IndicatorSignals
     trade_direction: str
     trade_power_index: float
@@ -27,6 +29,9 @@ def evaluate_strategy(
     features: FeaturesConfig,
     timestamp: datetime | None = None,
     score_threshold: float = 2.2,
+    atr_mean: float | None = None,
+    spread_pips: float | None = None,
+    min_confidence_score: int = 85,
 ) -> StrategyDecision:
     signals = evaluate_indicators(df)
     weights = get_dynamic_weights()
@@ -71,6 +76,18 @@ def evaluate_strategy(
 
     should_trade = total_score >= score_threshold
     trade_direction = _determine_trade_direction(signals)
+    if atr_mean is None:
+        atr_series = calculate_atr(df)
+        atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
+    confidence = calculate_confidence_score(
+        signals=signals,
+        atr_value=signals.atr,
+        atr_mean=atr_mean,
+        spread_pips=spread_pips,
+        trade_direction=trade_direction,
+        timestamp=timestamp,
+        min_confidence_score=min_confidence_score,
+    )
     if trade_direction == "none":
         should_trade = False
     reason = ", ".join(active_signals) if active_signals else "No active signals"
@@ -79,13 +96,20 @@ def evaluate_strategy(
         reason = f"{reason} | {combo_reason}"
     if heatmap_adjustment.reason:
         reason = f"{reason} | {heatmap_adjustment.reason}"
+    if confidence.score < min_confidence_score:
+        reason = f"{reason} | Confidence: {confidence.score:.0f}/100 below {min_confidence_score}"
+    else:
+        reason = f"{reason} | Confidence: {confidence.score:.0f}/100"
     if should_trade:
         reason = f"{reason} | Score: {total_score:.2f}"
+    if confidence.score < min_confidence_score:
+        should_trade = False
     trade_power_index = _calculate_trade_power_index(df, signals, total_score, weights)
     return StrategyDecision(
         should_trade=should_trade,
         reason=reason,
         score=total_score,
+        confidence_score=confidence.score,
         signals=signals,
         trade_direction=trade_direction,
         trade_power_index=trade_power_index,

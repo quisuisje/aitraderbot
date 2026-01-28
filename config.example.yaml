@@ -48,6 +48,9 @@ logging:
   file: "logs/bot.log"
   level: "INFO"
 
+filters:
+  min_confidence_score: 85
+
 telegram:
   enabled: true
   token: "BOT_TOKEN"

@@ -268,6 +268,7 @@ def run(config_path: str) -> None:
                                         "duration_minutes": duration_min,
                                         "signals": trade.get("signals"),
                                         "score": trade.get("score", 0.0),
+                                        "confidence_score": trade.get("confidence_score", 0.0),
                                         "atr": trade.get("atr", 0.0),
                                         "pip_change": 0.0,
                                     }
@@ -289,11 +290,19 @@ def run(config_path: str) -> None:
                             continue
                         subset = df.iloc[: idx + 1]
                         profile_features = apply_profile(config.features, active_profile)
+                        atr_mean_value = (
+                            float(atr_series.iloc[: idx + 1].rolling(window=50).mean().iloc[-1])
+                            if not atr_series.empty
+                            else 0.0
+                        )
                         simulated_decision = evaluate_strategy(
                             subset,
                             profile_features,
                             timestamp=bar_time,
                             score_threshold=score_threshold,
+                            atr_mean=atr_mean_value,
+                            spread_pips=0.0,
+                            min_confidence_score=config.filters.min_confidence_score,
                         )
                         if not simulated_decision.should_trade:
                             continue
@@ -344,6 +353,7 @@ def run(config_path: str) -> None:
                                 "duration_minutes": duration,
                                 "signals": signals_list,
                                 "score": simulated_decision.score,
+                                "confidence_score": simulated_decision.confidence_score,
                                 "atr": float(atr_series.iloc[idx]) if not pd.isna(atr_series.iloc[idx]) else 0.0,
                                 "pip_change": pip_change,
                             }
@@ -361,12 +371,6 @@ def run(config_path: str) -> None:
                     continue
 
                 profile_features = apply_profile(config.features, active_profile)
-                decision = evaluate_strategy(
-                    df,
-                    profile_features,
-                    timestamp=datetime.now(timezone.utc),
-                    score_threshold=score_threshold,
-                )
                 micro_opportunity = False
                 tick = None
                 spread_pips = None
@@ -382,9 +386,25 @@ def run(config_path: str) -> None:
                         log_spread(symbol, spread_pips)
                     if profile_features.micro_scalping and tick:
                         micro_opportunity = micro_opportunity_detected(df, tick)
-                atr_value = decision.signals.atr
                 atr_series = calculate_atr(df)
                 atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
+                decision = evaluate_strategy(
+                    df,
+                    profile_features,
+                    timestamp=datetime.now(timezone.utc),
+                    score_threshold=score_threshold,
+                    atr_mean=atr_mean,
+                    spread_pips=spread_pips,
+                    min_confidence_score=config.filters.min_confidence_score,
+                )
+                if decision.score >= score_threshold and decision.confidence_score < config.filters.min_confidence_score:
+                    logger.info(
+                        "Low confidence for %s (%.0f < %s), skipping",
+                        symbol,
+                        decision.confidence_score,
+                        config.filters.min_confidence_score,
+                    )
+                atr_value = decision.signals.atr
                 volume_mean_series = df["tick_volume"].rolling(window=20).mean()
                 volume_mean = float(volume_mean_series.iloc[-1]) if not volume_mean_series.empty else 0.0
                 tick_volume = float(df["tick_volume"].iloc[-1])
@@ -457,7 +477,10 @@ def run(config_path: str) -> None:
             for item in sorted(candidates, key=lambda entry: entry["decision"].score, reverse=True):
                 if item["decision"].trade_direction == "none":
                     continue
-                should_trade = item["decision"].should_trade or item["micro_opportunity"]
+                should_trade = item["decision"].should_trade or (
+                    item["micro_opportunity"]
+                    and item["decision"].confidence_score >= config.filters.min_confidence_score
+                )
                 if should_trade:
                     candidate = item
                     break
@@ -490,6 +513,13 @@ def run(config_path: str) -> None:
                             logger.info("Risk score too high for %s (%.1f), skipping trade", symbol, risk_score.score)
                         elif spread_pips is not None and not is_spread_allowed(spread_pips):
                             logger.info("Spread above 2 pip for %s (%.2f), skipping trade", symbol, spread_pips)
+                        elif decision.confidence_score < config.filters.min_confidence_score:
+                            logger.info(
+                                "Low confidence for %s (%.0f < %s), skipping trade",
+                                symbol,
+                                decision.confidence_score,
+                                config.filters.min_confidence_score,
+                            )
                         else:
                             lot_size *= lot_multiplier
                             lot_size = adjust_lot_for_risk(lot_size, risk_score)
@@ -550,6 +580,7 @@ def run(config_path: str) -> None:
                                     "breakout": decision.signals.breakout,
                                 },
                                 "score": decision.score,
+                                "confidence_score": decision.confidence_score,
                                 "open_price": price,
                                 "tp": request["tp"],
                                 "sl": request["sl"],
@@ -586,6 +617,7 @@ def run(config_path: str) -> None:
                         price=display["price"],
                         decision=display["decision"],
                         atr_value=display["atr_value"],
+                        min_confidence_score=config.filters.min_confidence_score,
                         trade_status=trade_status,
                         micro_opportunity=display["micro_opportunity"],
                         position_duration_minutes=position_duration_minutes_by_symbol.get(display["symbol"]),

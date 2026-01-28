@@ -15,6 +15,7 @@ class DashboardState:
     timeframe: str
     price: float
     decision: StrategyDecision
+    min_confidence_score: int
     atr_value: float
     trade_status: str
     micro_opportunity: bool
@@ -39,6 +40,11 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Decision", "Trade" if state.decision.should_trade else "Hold")
     table.add_row("Reason", state.decision.reason)
     table.add_row("Total Signal Score", f"{state.decision.score:.2f}")
+    confidence_icon = "✅" if state.decision.confidence_score >= state.min_confidence_score else "❌"
+    table.add_row(
+        "Confidence Score",
+        f"{state.decision.confidence_score:.0f}/100 {confidence_icon}",
+    )
     table.add_row("Trade Power Index", _render_trade_power_bar(state.decision.trade_power_index))
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row("Market Regime", f"{state.decision.market_regime.name.title()} ({state.decision.market_regime.reason})")

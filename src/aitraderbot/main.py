@@ -52,8 +52,8 @@ from .time_analysis import get_hourly_tp_stats, is_current_time_optimal_for_tp
 from .tp_guard import calculate_tp_confidence_score, should_enter_trade
 from .tp_lock import evaluate_tp_lock, log_tp_lock_decision
 from .tp_log import log_tp_history
-from .tp_probability import estimate_tp_probability
 from .tp_reachability import is_tp_reachable
+from .tp_scorer import score_tp_feasibility
 from .trade_guard import TradeGuardResult, evaluate_trade_guard
 from .trend_filter import is_trade_in_trend_direction
 from .trend_strength import calculate_trend_strength
@@ -83,6 +83,12 @@ TIMEFRAME_MINUTES = {
     "H1": 60,
     "H4": 240,
 }
+
+
+def _calculate_tp_distance(atr_value: float, risk_config) -> float:
+    if risk_config.use_atr:
+        return atr_value * risk_config.atr_multiplier
+    return risk_config.take_profit_points * 0.01
 
 
 def _load_open_trades() -> dict[str, dict]:
@@ -369,6 +375,8 @@ def run(config_path: str) -> None:
                                         "score": trade.get("score", 0.0),
                                         "confidence_score": trade.get("confidence_score", 0.0),
                                         "atr": trade.get("atr", 0.0),
+                                        "tp_score": trade.get("tp_score", 0.0),
+                                        "tp_distance": trade.get("tp_distance", 0.0),
                                         "pip_change": 0.0,
                                     }
                                 )
@@ -414,14 +422,18 @@ def run(config_path: str) -> None:
                             history_df=history_df,
                         )
                         trend_strength = calculate_trend_strength(subset)
-                        tp_score = estimate_tp_probability(
+                        tp_distance = _calculate_tp_distance(simulated_decision.signals.atr, config.risk)
+                        tp_result = score_tp_feasibility(
                             subset,
-                            simulated_decision.signals,
                             simulated_decision.signals.atr,
+                            tp_distance,
+                            simulated_decision.signals,
+                            bar_time.hour,
                             trend_strength,
                         )
+                        tp_score = float(tp_result["tp_score"])
                         if tp_score < config.filters.min_tp_score:
-                            logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
+                            logger.info("TP score below threshold, skipped (%.1f)", tp_score)
                             continue
                         tp_lock_result = evaluate_tp_lock(
                             subset,
@@ -485,6 +497,8 @@ def run(config_path: str) -> None:
                                 "score": simulated_decision.score,
                                 "confidence_score": simulated_decision.confidence_score,
                                 "atr": float(atr_series.iloc[idx]) if not pd.isna(atr_series.iloc[idx]) else 0.0,
+                                "tp_score": tp_score,
+                                "tp_distance": tp_distance,
                                 "pip_change": pip_change,
                             }
                         )
@@ -555,21 +569,25 @@ def run(config_path: str) -> None:
                     df_for_tp = df.copy()
                     df_for_tp["spread_pips"] = spread_pips
                 trend_strength = calculate_trend_strength(df)
-                tp_score = estimate_tp_probability(
+                tp_distance = _calculate_tp_distance(decision.signals.atr, config.risk)
+                tp_result = score_tp_feasibility(
                     df_for_tp,
-                    decision.signals,
                     decision.signals.atr,
+                    tp_distance,
+                    decision.signals,
+                    current_time.hour,
                     trend_strength,
                 )
+                tp_score = float(tp_result["tp_score"])
                 tp_passed = tp_score >= config.filters.min_tp_score
                 if not tp_passed:
-                    logger.info("TP olasılığı düşük (%.1f), işlem atlandı", tp_score)
+                    logger.info("TP score below threshold, skipped (%.1f)", tp_score)
                     _log_skipped_trade(
                         {
                             "time": datetime.now(timezone.utc).isoformat(),
                             "symbol": symbol,
                             "signals": _summarize_signals(decision.signals),
-                            "reason": "Düşük TP skoru",
+                            "reason": "TP score below threshold, skipped",
                             "tp_score": f"{tp_score:.1f}",
                             "total_score": "0.0",
                         }
@@ -642,15 +660,9 @@ def run(config_path: str) -> None:
                         signal_history_ok = False
                         break
                 tp_reachable = True
-                tp_distance = 0.0
-                sl_distance = 0.0
+                tp_distance = _calculate_tp_distance(atr_value, config.risk)
+                sl_distance = atr_value * config.risk.atr_multiplier if config.risk.use_atr else config.risk.stop_loss_points * 0.01
                 if decision.trade_direction in {"long", "short"}:
-                    if config.risk.use_atr:
-                        tp_distance = atr_value * config.risk.atr_multiplier
-                        sl_distance = atr_value * config.risk.atr_multiplier
-                    else:
-                        tp_distance = config.risk.take_profit_points * 0.01
-                        sl_distance = config.risk.stop_loss_points * 0.01
                     tp_target = price + tp_distance if decision.trade_direction == "long" else price - tp_distance
                     tp_reachable = is_tp_reachable(price, tp_target, atr_series, tick)
                 trade_guard = evaluate_trade_guard(atr_value, sl_distance, tp_distance, spread_pips)
@@ -730,6 +742,7 @@ def run(config_path: str) -> None:
                         "spread": spread,
                         "spread_pips": spread_pips,
                         "atr_value": atr_value,
+                        "tp_distance": tp_distance,
                         "risk_score": risk_score,
                         "timeframe": active_timeframes[symbol],
                         "tp_score": tp_score,
@@ -1055,10 +1068,12 @@ def run(config_path: str) -> None:
                                 "score": decision.score,
                                 "confidence_score": decision.confidence_score,
                                 "tp_confidence_score": float(candidate.get("tp_confidence_score", 0.0)),
+                                "tp_score": float(candidate.get("tp_score", 0.0)),
                                 "open_price": price,
                                 "tp": request["tp"],
                                 "sl": request["sl"],
                                 "atr": atr_value,
+                                "tp_distance": float(candidate.get("tp_distance", 0.0)),
                                 "scaled": False,
                             }
                             open_trades[symbol] = open_trade_payload

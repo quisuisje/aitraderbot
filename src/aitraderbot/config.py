@@ -16,9 +16,12 @@ class AccountConfig:
 class RiskConfig:
     max_positions: int
     lot_size: float
-    stop_loss_points: int
-    take_profit_points: int
-    time_limit_minutes: int
+    use_atr: bool = True
+    atr_multiplier: float = 1.2
+    time_limit_minutes: int = 10
+    cooldown_minutes: int = 3
+    stop_loss_points: int = 200
+    take_profit_points: int = 300
 
 
 @dataclass(frozen=True)

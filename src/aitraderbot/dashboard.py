@@ -49,6 +49,7 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Stochastic", str(state.decision.signals.stochastic))
     table.add_row("Bollinger", str(state.decision.signals.bollinger))
     table.add_row("Volume", str(state.decision.signals.volume))
+    table.add_row("Breakout", str(state.decision.signals.breakout))
     table.add_row("Trend", "Long" if state.decision.trade_direction == "long" else "Short")
     table.add_row("Updated", state.last_update.strftime("%Y-%m-%d %H:%M:%S"))
 

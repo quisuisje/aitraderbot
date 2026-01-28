@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .liquidity import evaluate_breakout
 
 @dataclass(frozen=True)
 class IndicatorSignals:
@@ -10,6 +11,7 @@ class IndicatorSignals:
     stochastic: bool
     bollinger: bool
     volume: bool
+    breakout: bool
     atr: float
     ema_20: float
     ema_50: float
@@ -77,6 +79,8 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     else:
         volume_strength = float(volume_value / volume_avg_value)
 
+    breakout_status = evaluate_breakout(df)
+
     ema_20_series = calculate_ema(df, span=20)
     ema_50_series = calculate_ema(df, span=50)
     ema_20_value = ema_20_series.iloc[-1]
@@ -92,6 +96,7 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         stochastic=stochastic_signal,
         bollinger=bollinger_signal,
         volume=volume_signal,
+        breakout=breakout_status.breakout,
         atr=float(atr_value),
         ema_20=float(ema_20_value),
         ema_50=float(ema_50_value),

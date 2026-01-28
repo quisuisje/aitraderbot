@@ -31,6 +31,8 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
         active_signals.append("Bollinger")
     if features.use_volume and signals.volume:
         active_signals.append("Volume")
+    if features.use_breakout and signals.breakout:
+        active_signals.append("Breakout")
 
     total_score = 0.0
     if features.use_fvg and signals.fvg:
@@ -41,6 +43,8 @@ def evaluate_strategy(df: pd.DataFrame, features: FeaturesConfig) -> StrategyDec
         total_score += weights["bollinger"]
     if features.use_volume and signals.volume:
         total_score += weights["volume"]
+    if features.use_breakout and signals.breakout:
+        total_score += weights["breakout"]
 
     should_trade = total_score >= 2.2
     trade_direction = _determine_trade_direction(signals)
@@ -69,6 +73,7 @@ def build_order_request(
     risk: RiskConfig,
     atr: float,
     direction: str,
+    lot_size: float | None = None,
     deviation: int = 20,
 ) -> dict:
     is_long = direction == "long"
@@ -84,7 +89,7 @@ def build_order_request(
     return {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
-        "volume": risk.lot_size,
+        "volume": lot_size if lot_size is not None else risk.lot_size,
         "type": order_type,
         "price": price,
         "sl": sl,

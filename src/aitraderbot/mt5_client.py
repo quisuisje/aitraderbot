@@ -59,6 +59,14 @@ def get_open_positions_count(symbol: str) -> int:
     return len(positions)
 
 
+def get_open_positions_total() -> int:
+    positions = mt5.positions_get()
+    if positions is None:
+        logger.warning("No positions data returned")
+        return 0
+    return len(positions)
+
+
 def send_order(request: dict) -> mt5.OrderSendResult | None:
     # Gerçek işlem gönderimi kapalı: sadece loglanır.
     logger.info("Trade execution disabled. Request logged only: %s", request)

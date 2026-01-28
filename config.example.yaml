@@ -4,6 +4,7 @@ account:
   server: "XMGlobal-Real"
 
 symbol: "XAUUSD"
+symbols: ["XAUUSD", "US100", "GBPUSD"]
 
 timeframe: "M5"
 
@@ -16,6 +17,9 @@ risk:
   atr_multiplier: 1.2
   time_limit_minutes: 10
   cooldown_minutes: 3
+  atr_high_threshold: 2.0
+  atr_lot_reduction: 0.5
+  spread_max: 0.3
 
 features:
   use_fvg: true
@@ -23,6 +27,19 @@ features:
   use_bollinger: true
   use_volume: true
   micro_scalping: true
+  use_breakout: true
+
+strategy_profiles:
+  london:
+    start: "08:00"
+    end: "12:00"
+    use_fvg: true
+    use_stochastic: true
+  ny:
+    start: "14:00"
+    end: "18:00"
+    use_bollinger: true
+    use_volume: true
 
 dashboard:
   refresh_seconds: 60

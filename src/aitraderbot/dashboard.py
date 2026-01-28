@@ -38,6 +38,8 @@ class DashboardState:
     tp_time_hour: int | None
     tp_time_success_rate: float | None
     tp_time_optimal: bool | None
+    tp_estimated_minutes: float | None
+    max_tp_minutes: int
     trade_guard_reason: str | None
     trade_guard_passed: bool | None
     last_update: datetime
@@ -117,6 +119,14 @@ def render_dashboard(state: DashboardState) -> None:
         )
     else:
         table.add_row("TP Time Success", "-")
+    if state.tp_estimated_minutes is not None:
+        time_icon = "✅" if state.tp_estimated_minutes <= state.max_tp_minutes else "❌"
+        table.add_row(
+            "Estimated TP Time",
+            f"{state.tp_estimated_minutes:.1f} min {time_icon}",
+        )
+    else:
+        table.add_row("Estimated TP Time", "-")
     if state.trade_guard_reason is not None:
         guard_icon = "✅" if state.trade_guard_passed else "❌"
         table.add_row("Trade Guard", f"{state.trade_guard_reason} {guard_icon}")

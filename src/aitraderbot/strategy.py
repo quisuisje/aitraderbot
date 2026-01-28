@@ -12,6 +12,7 @@ from .learning import get_dynamic_weights, get_top_signal_combos
 from .regime import MarketRegime, detect_market_regime
 from .signal_heatmap import adjust_score_with_heatmap
 from .time_weight import get_time_weight_adjustment
+from .tp_time_predictor import is_fast_tp_possible
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,15 @@ def evaluate_strategy(
         trade_power_index=trade_power_index,
         market_regime=regime,
     )
+
+
+def is_tp_duration_fast(
+    df: pd.DataFrame,
+    tp_distance: float,
+    atr: float,
+    config,
+) -> bool:
+    return is_fast_tp_possible(df, tp_distance, atr, config)
 
 
 def build_order_request(

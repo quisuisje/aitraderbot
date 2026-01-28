@@ -51,6 +51,7 @@ logging:
 filters:
   min_confidence_score: 85
   min_tp_score: 85.0
+  max_tp_minutes: 10
 
 telegram:
   enabled: true

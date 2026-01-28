@@ -44,9 +44,9 @@ from .signal_heatmap import finalize_daily_heatmap, record_signal_outcome
 from .signal_backtest import is_signal_backtested
 from .signal_fusion import calculate_combo_bonus, get_combination_score
 from .spread_filter import calculate_spread_pips, is_spread_allowed, log_spread
-from .strategy import build_order_request, evaluate_strategy
+from .strategy import build_order_request, evaluate_strategy, is_tp_duration_fast
 from .time_weight import load_trade_history
-from .tp_time_simulator import estimate_tp_duration
+from .tp_time_predictor import estimate_tp_duration
 from .time_quality import is_good_time_for_trade, log_time_quality
 from .time_analysis import get_hourly_tp_stats, is_current_time_optimal_for_tp
 from .tp_guard import calculate_tp_confidence_score, should_enter_trade
@@ -669,9 +669,9 @@ def run(config_path: str) -> None:
                 if decision.trade_direction not in {"long", "short"}:
                     trade_guard = TradeGuardResult(True, "🛡️ SL Guard Active – Waiting")
                 trend_ok = is_trade_in_trend_direction(df, decision.trade_direction)
-                tp_duration_avg = estimate_tp_duration(df, atr_value, tp_distance)
-                tp_speed_ok = tp_duration_avg <= 10
-                tp_speed_safe = tp_duration_avg <= 15
+                tp_duration_avg = estimate_tp_duration(df, tp_distance, atr_value)
+                tp_speed_ok = is_tp_duration_fast(df, tp_distance, atr_value, config)
+                tp_speed_safe = tp_duration_avg <= config.filters.max_tp_minutes * 1.5
                 signal_flags = {
                     "fvg": decision.signals.fvg,
                     "stochastic": decision.signals.stochastic,
@@ -1134,6 +1134,8 @@ def run(config_path: str) -> None:
                         tp_time_hour=display.get("tp_time_hour"),
                         tp_time_success_rate=display.get("tp_time_success_rate"),
                         tp_time_optimal=display.get("tp_time_ok"),
+                        tp_estimated_minutes=display.get("tp_duration_avg"),
+                        max_tp_minutes=config.filters.max_tp_minutes,
                         trade_guard_reason=display.get("trade_guard").reason if display.get("trade_guard") else None,
                         trade_guard_passed=display.get("trade_guard").passed if display.get("trade_guard") else None,
                         last_update=datetime.now(),

@@ -1,6 +1,8 @@
+import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 
 import MetaTrader5 as mt5
 
@@ -17,7 +19,7 @@ from .mt5_client import (
     send_order,
     shutdown,
 )
-from .strategy import build_order_request, calculate_atr, evaluate_strategy
+from .strategy import build_order_request, evaluate_strategy
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,29 @@ TIMEFRAMES = {
     "H4": mt5.TIMEFRAME_H4,
 }
 DATA_CHECK_SECONDS = 60
+OPEN_TRADES_PATH = Path("open_trades.json")
+
+
+def _load_open_trade() -> dict | None:
+    if not OPEN_TRADES_PATH.exists():
+        return None
+    try:
+        with OPEN_TRADES_PATH.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("Failed to read open trades file: %s", exc)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_open_trade(trade: dict) -> None:
+    with OPEN_TRADES_PATH.open("w", encoding="utf-8") as handle:
+        json.dump(trade, handle, ensure_ascii=False, indent=2)
+
+
+def _clear_open_trade() -> None:
+    if OPEN_TRADES_PATH.exists():
+        OPEN_TRADES_PATH.unlink()
 
 
 def run(config_path: str) -> None:
@@ -39,6 +64,7 @@ def run(config_path: str) -> None:
     ensure_symbol(config.symbol)
 
     opportunity_started_at: datetime | None = None
+    last_trade_attempt: datetime | None = None
 
     try:
         while True:
@@ -52,7 +78,7 @@ def run(config_path: str) -> None:
             decision = evaluate_strategy(df, config.features)
             tick = get_tick(config.symbol)
             price = tick.ask if tick else df["close"].iloc[-1]
-            atr_value = calculate_atr(df)
+            atr_value = decision.signals.atr
 
             has_any_signal = decision.confidence_score > 0
             if has_any_signal and opportunity_started_at is None:
@@ -60,16 +86,50 @@ def run(config_path: str) -> None:
             if not has_any_signal:
                 opportunity_started_at = None
 
+            open_trade = _load_open_trade()
+            position_duration_minutes = None
+            if open_trade and open_trade.get("open_time"):
+                try:
+                    opened_at = datetime.fromisoformat(open_trade["open_time"])
+                    if opened_at.tzinfo is None:
+                        opened_at = opened_at.replace(tzinfo=timezone.utc)
+                    position_duration_minutes = (datetime.now(timezone.utc) - opened_at).total_seconds() / 60
+                except ValueError:
+                    logger.warning("Invalid open_time in open trade file")
+            if position_duration_minutes is not None and position_duration_minutes >= config.risk.time_limit_minutes:
+                logger.info("Trade expired without TP")
+                _clear_open_trade()
+                open_trade = None
+                position_duration_minutes = None
+
             if decision.should_trade:
-                open_positions = get_open_positions_count(config.symbol)
-                if open_positions < config.risk.max_positions:
-                    request = build_order_request(config.symbol, price, config.risk, atr_value)
-                    logger.info("Trade signal: %s", decision.reason)
-                    logger.info("Order request: %s", request)
-                    send_order(request)
-                    opportunity_started_at = None
+                cooldown_elapsed = True
+                if last_trade_attempt:
+                    elapsed = (datetime.now() - last_trade_attempt).total_seconds() / 60
+                    cooldown_elapsed = elapsed >= config.risk.cooldown_minutes
+                if not cooldown_elapsed:
+                    logger.info("Cooldown active, skipping trade")
                 else:
-                    logger.info("Max positions reached (%s), skipping trade", config.risk.max_positions)
+                    open_positions = get_open_positions_count(config.symbol)
+                    if open_positions < config.risk.max_positions and open_trade is None:
+                        request = build_order_request(config.symbol, price, config.risk, atr_value)
+                        logger.info("Trade signal: %s", decision.reason)
+                        logger.info("Order request: %s", request)
+                        send_order(request)
+                        last_trade_attempt = datetime.now()
+                        opportunity_started_at = None
+                        open_trade_payload = {
+                            "ticket": int(datetime.now().timestamp()),
+                            "open_time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": config.symbol,
+                            "type": "buy",
+                        }
+                        _save_open_trade(open_trade_payload)
+                        open_trade = open_trade_payload
+                    elif open_trade is not None:
+                        logger.info("Trade already in progress, skipping new entry")
+                    else:
+                        logger.info("Max positions reached (%s), skipping trade", config.risk.max_positions)
 
             if opportunity_started_at:
                 elapsed_minutes = (datetime.now() - opportunity_started_at).total_seconds() / 60
@@ -77,12 +137,16 @@ def run(config_path: str) -> None:
                     logger.info("Trade expired after %.1f minutes", elapsed_minutes)
                     opportunity_started_at = None
 
+            trade_status = "Trade in progress" if open_trade else "Waiting"
             render_dashboard(
                 DashboardState(
                     symbol=config.symbol,
                     timeframe=config.timeframe,
                     price=price,
                     decision=decision,
+                    atr_value=atr_value,
+                    trade_status=trade_status,
+                    position_duration_minutes=position_duration_minutes,
                     last_update=datetime.now(),
                 )
             )

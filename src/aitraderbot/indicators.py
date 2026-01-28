@@ -10,6 +10,7 @@ class IndicatorSignals:
     stochastic: bool
     bollinger: bool
     volume: bool
+    atr: float
 
 
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
@@ -36,7 +37,31 @@ def detect_fvg(df: pd.DataFrame, lookback: int = 3) -> pd.Series:
     return gap_up | gap_down
 
 
+def calculate_atr(df: pd.DataFrame, window: int = 14) -> float:
+    if len(df) < window + 1:
+        return 0.0
+    high = df["high"]
+    low = df["low"]
+    close = df["close"]
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [
+            (high - low),
+            (high - prev_close).abs(),
+            (low - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    atr = tr.rolling(window=window).mean()
+    latest_atr = atr.iloc[-1]
+    if pd.isna(latest_atr):
+        return 0.0
+    return float(latest_atr)
+
+
 def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
+    # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
+    atr_value = calculate_atr(df)
     fvg_signal = bool(detect_fvg(df).iloc[-1])
 
     k_percent, d_percent = calculate_stochastic(df)
@@ -53,6 +78,7 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         stochastic=stochastic_signal,
         bollinger=bollinger_signal,
         volume=volume_signal,
+        atr=atr_value,
     )
 
 

@@ -60,10 +60,6 @@ def get_open_positions_count(symbol: str) -> int:
 
 
 def send_order(request: dict) -> mt5.OrderSendResult | None:
-    result = mt5.order_send(request)
-    if result is None:
-        logger.error("Order send failed: %s", mt5.last_error())
-        return None
-    if result.retcode != mt5.TRADE_RETCODE_DONE:
-        logger.error("Order rejected: %s", result)
-    return result
+    # Gerçek işlem gönderimi kapalı: sadece loglanır.
+    logger.info("Trade execution disabled. Request logged only: %s", request)
+    return None

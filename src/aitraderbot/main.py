@@ -13,6 +13,7 @@ from .dashboard import DashboardState, render_dashboard
 from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
 from .logging_setup import configure_logging
+from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
     ensure_symbol,
     get_open_positions_count,
@@ -169,7 +170,7 @@ def run(config_path: str) -> None:
     last_timeframe_evaluation: datetime | None = None
     active_timeframe = config.timeframe
     last_backtest_time = _load_last_backtest_time()
-    data_check_seconds = config.dashboard.refresh_seconds
+    data_check_seconds = DATA_CHECK_SECONDS
 
     try:
         while True:
@@ -194,11 +195,15 @@ def run(config_path: str) -> None:
                 continue
 
             decision = evaluate_strategy(df, config.features)
+            micro_opportunity = False
+            tick = None
             if config.backtest_mode:
                 price = df["close"].iloc[-1]
             else:
                 tick = get_tick(config.symbol)
                 price = tick.ask if tick else df["close"].iloc[-1]
+                if config.features.micro_scalping and tick:
+                    micro_opportunity = micro_opportunity_detected(df, tick)
             atr_value = decision.signals.atr
 
             has_any_signal = decision.score > 0
@@ -285,7 +290,10 @@ def run(config_path: str) -> None:
                     )
                     last_backtest_time = bar_time
 
-            if decision.should_trade and not config.backtest_mode:
+            should_trade = decision.should_trade or micro_opportunity
+            if decision.trade_direction == "none":
+                should_trade = False
+            if should_trade and not config.backtest_mode:
                 cooldown_elapsed = True
                 if last_trade_attempt:
                     elapsed = (datetime.now() - last_trade_attempt).total_seconds() / 60
@@ -302,6 +310,8 @@ def run(config_path: str) -> None:
                             atr_value,
                             decision.trade_direction,
                         )
+                        if micro_opportunity and not decision.should_trade:
+                            logger.info("Micro opportunity detected; overriding low score.")
                         logger.info("Trade signal: %s", decision.reason)
                         logger.info("Order request: %s", request)
                         if not config.backtest_mode:
@@ -370,6 +380,7 @@ def run(config_path: str) -> None:
                     decision=decision,
                     atr_value=atr_value,
                     trade_status=trade_status,
+                    micro_opportunity=micro_opportunity,
                     position_duration_minutes=position_duration_minutes,
                     last_update=datetime.now(),
                 )

@@ -17,6 +17,7 @@ class DashboardState:
     decision: StrategyDecision
     atr_value: float
     trade_status: str
+    micro_opportunity: bool
     position_duration_minutes: float | None
     last_update: datetime
 
@@ -36,6 +37,10 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Trade Power Index", _render_trade_power_bar(state.decision.trade_power_index))
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row("Status", state.trade_status)
+    table.add_row(
+        "Micro Signal",
+        "🎯 Mikro Fırsat Algılandı" if state.micro_opportunity else "-",
+    )
     if state.position_duration_minutes is not None:
         table.add_row("Position Duration", f"{state.position_duration_minutes:.1f} min")
     else:

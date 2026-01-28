@@ -16,6 +16,9 @@ class DashboardState:
     price: float
     decision: StrategyDecision
     min_confidence_score: int
+    min_tp_score: float
+    tp_probability: float | None
+    tp_passed: bool
     atr_value: float
     trade_status: str
     micro_opportunity: bool
@@ -45,6 +48,15 @@ def render_dashboard(state: DashboardState) -> None:
         "Confidence Score",
         f"{state.decision.confidence_score:.0f}/100 {confidence_icon}",
     )
+    if state.tp_probability is not None:
+        tp_icon = "✅" if state.tp_passed else "❌"
+        tp_suffix = "" if state.tp_passed else " (Skipped)"
+        table.add_row(
+            "TP Probability",
+            f"{state.tp_probability:.0f}% {tp_icon}{tp_suffix}",
+        )
+    else:
+        table.add_row("TP Probability", "-")
     table.add_row("Trade Power Index", _render_trade_power_bar(state.decision.trade_power_index))
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row("Market Regime", f"{state.decision.market_regime.name.title()} ({state.decision.market_regime.reason})")

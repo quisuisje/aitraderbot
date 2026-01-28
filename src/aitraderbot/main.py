@@ -12,17 +12,20 @@ from .config import load_config
 from .dashboard import DashboardState, render_dashboard
 from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
+from .logger import log_trade
 from .logging_setup import configure_logging
 from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
     ensure_symbol,
-    get_open_positions_count,
+    get_open_positions_total,
     get_rates,
     get_tick,
     initialize,
     send_order,
     shutdown,
 )
+from .risk import adjust_trailing_stop, calculate_dynamic_lot
+from .schedule import apply_profile, select_strategy_profile
 from .strategy import build_order_request, evaluate_strategy
 from .telegram_bot import send_trade_notification
 
@@ -48,25 +51,32 @@ TIMEFRAME_MINUTES = {
 }
 
 
-def _load_open_trade() -> dict | None:
+def _load_open_trades() -> dict[str, dict]:
     if not OPEN_TRADES_PATH.exists():
-        return None
+        return {}
     try:
         with OPEN_TRADES_PATH.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to read open trades file: %s", exc)
-        return None
-    return data if isinstance(data, dict) else None
+        return {}
+    if isinstance(data, dict) and "symbol" in data:
+        return {str(data["symbol"]): data}
+    if isinstance(data, dict):
+        return {str(key): value for key, value in data.items() if isinstance(value, dict)}
+    return {}
 
 
-def _save_open_trade(trade: dict) -> None:
+def _save_open_trades(trades: dict[str, dict]) -> None:
     with OPEN_TRADES_PATH.open("w", encoding="utf-8") as handle:
-        json.dump(trade, handle, ensure_ascii=False, indent=2)
+        json.dump(trades, handle, ensure_ascii=False, indent=2)
 
 
-def _clear_open_trade() -> None:
-    if OPEN_TRADES_PATH.exists():
+def _clear_open_trade(trades: dict[str, dict], symbol: str) -> None:
+    trades.pop(symbol, None)
+    if trades:
+        _save_open_trades(trades)
+    elif OPEN_TRADES_PATH.exists():
         OPEN_TRADES_PATH.unlink()
 
 
@@ -122,7 +132,7 @@ def _simulate_trade_outcome(
     risk,
     timeframe_minutes: int,
     atr_series,
-) -> tuple[str, float]:
+) -> tuple[str, float, float]:
     price = df["close"].iloc[start_index]
     atr_value = atr_series.iloc[start_index]
     if risk.use_atr and atr_value and not pd.isna(atr_value):
@@ -142,19 +152,19 @@ def _simulate_trade_outcome(
         if is_long:
             if bar_low <= sl:
                 duration = (idx - start_index) * timeframe_minutes
-                return "sl", duration
+                return "sl", duration, -(price - sl)
             if bar_high >= tp:
                 duration = (idx - start_index) * timeframe_minutes
-                return "tp", duration
+                return "tp", duration, tp - price
         else:
             if bar_high >= sl:
                 duration = (idx - start_index) * timeframe_minutes
-                return "sl", duration
+                return "sl", duration, -(sl - price)
             if bar_low <= tp:
                 duration = (idx - start_index) * timeframe_minutes
-                return "tp", duration
+                return "tp", duration, price - tp
     duration = (end_index - start_index) * timeframe_minutes
-    return "timeout", duration
+    return "timeout", duration, 0.0
 
 
 def run(config_path: str) -> None:
@@ -162,15 +172,16 @@ def run(config_path: str) -> None:
     configure_logging(config.logging)
 
     initialize(config.account)
-    ensure_symbol(config.symbol)
+    for symbol in config.symbols:
+        ensure_symbol(symbol)
 
-    opportunity_started_at: datetime | None = None
-    last_trade_attempt: datetime | None = None
+    opportunity_started_at: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}
+    last_trade_attempt: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}
     last_weight_update: datetime | None = None
-    last_timeframe_evaluation: datetime | None = None
-    active_timeframe = config.timeframe
+    last_timeframe_evaluation: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}
+    active_timeframes = {symbol: config.timeframe for symbol in config.symbols}
     last_backtest_time = _load_last_backtest_time()
-    data_check_seconds = DATA_CHECK_SECONDS
+    data_check_seconds = config.dashboard.refresh_seconds or DATA_CHECK_SECONDS
 
     try:
         while True:
@@ -180,145 +191,227 @@ def run(config_path: str) -> None:
                 update_signal_weights()
                 last_weight_update = datetime.now(timezone.utc)
 
-            if last_timeframe_evaluation is None or (
-                datetime.now(timezone.utc) - last_timeframe_evaluation
-            ).total_seconds() >= 1800:
-                active_timeframe = evaluate_best_timeframe(config.symbol, config.features, TIMEFRAMES)
-                last_timeframe_evaluation = datetime.now(timezone.utc)
-                logger.info("Active timeframe selected: %s", active_timeframe)
+            for symbol in config.symbols:
+                last_eval = last_timeframe_evaluation.get(symbol)
+                if last_eval is None or (datetime.now(timezone.utc) - last_eval).total_seconds() >= 1800:
+                    active_timeframes[symbol] = evaluate_best_timeframe(symbol, config.features, TIMEFRAMES)
+                    last_timeframe_evaluation[symbol] = datetime.now(timezone.utc)
+                    logger.info("Active timeframe selected for %s: %s", symbol, active_timeframes[symbol])
 
-            rates = get_rates(config.symbol, TIMEFRAMES[active_timeframe])
-            df = normalize_rates(rates)
-            if df.empty:
-                logger.warning("No data received, sleeping")
-                time.sleep(data_check_seconds)
-                continue
+            active_profile_name, active_profile = select_strategy_profile(config.strategy_profiles)
+            if active_profile_name:
+                logger.info("Active strategy profile: %s", active_profile_name)
 
-            decision = evaluate_strategy(df, config.features)
-            micro_opportunity = False
-            tick = None
-            if config.backtest_mode:
-                price = df["close"].iloc[-1]
-            else:
-                tick = get_tick(config.symbol)
-                price = tick.ask if tick else df["close"].iloc[-1]
-                if config.features.micro_scalping and tick:
-                    micro_opportunity = micro_opportunity_detected(df, tick)
-            atr_value = decision.signals.atr
-
-            has_any_signal = decision.score > 0
-            if has_any_signal and opportunity_started_at is None:
-                opportunity_started_at = datetime.now()
-            if not has_any_signal:
-                opportunity_started_at = None
-
-            open_trade = None
-            position_duration_minutes = None
+            open_trades: dict[str, dict] = {}
+            position_duration_minutes_by_symbol: dict[str, float] = {}
             if not config.backtest_mode:
-                open_trade = _load_open_trade()
-                opened_at: datetime | None = None
-                if open_trade and open_trade.get("open_time"):
+                open_trades = _load_open_trades()
+                for symbol, trade in list(open_trades.items()):
+                    opened_at: datetime | None = None
                     try:
-                        opened_at = datetime.fromisoformat(open_trade["open_time"])
+                        opened_at = datetime.fromisoformat(trade.get("open_time"))
                         if opened_at.tzinfo is None:
                             opened_at = opened_at.replace(tzinfo=timezone.utc)
-                        position_duration_minutes = (datetime.now(timezone.utc) - opened_at).total_seconds() / 60
-                    except ValueError:
+                    except (TypeError, ValueError):
                         logger.warning("Invalid open_time in open trade file")
-                if position_duration_minutes is not None and position_duration_minutes >= config.risk.time_limit_minutes:
-                    logger.info("Trade expired without TP")
-                    if open_trade and open_trade.get("signals"):
-                        record_trade_result(
-                            signals=open_trade["signals"],
-                            score=open_trade.get("score", 0.0),
-                            result="timeout",
-                            duration_min=position_duration_minutes,
-                            timestamp=datetime.now(timezone.utc),
-                            open_time=opened_at or datetime.now(timezone.utc),
-                        )
-                    _clear_open_trade()
-                    open_trade = None
-                    position_duration_minutes = None
+                    if opened_at:
+                        duration_min = (datetime.now(timezone.utc) - opened_at).total_seconds() / 60
+                        position_duration_minutes_by_symbol[symbol] = duration_min
+                        if duration_min >= config.risk.time_limit_minutes:
+                            logger.info("Trade expired without TP for %s", symbol)
+                            if trade.get("signals"):
+                                record_trade_result(
+                                    signals=trade["signals"],
+                                    score=trade.get("score", 0.0),
+                                    result="timeout",
+                                    duration_min=duration_min,
+                                    timestamp=datetime.now(timezone.utc),
+                                    open_time=opened_at or datetime.now(timezone.utc),
+                                )
+                                log_trade(
+                                    {
+                                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                                        "symbol": symbol,
+                                        "trade_type": trade.get("type"),
+                                        "price": trade.get("open_price"),
+                                        "tp_sl_result": "timeout",
+                                        "duration_minutes": duration_min,
+                                        "signals": trade.get("signals"),
+                                        "score": trade.get("score", 0.0),
+                                        "atr": trade.get("atr", 0.0),
+                                        "pip_change": 0.0,
+                                    }
+                                )
+                            _clear_open_trade(open_trades, symbol)
 
             if config.backtest_mode:
-                atr_series = calculate_atr(df)
-                timeframe_minutes = TIMEFRAME_MINUTES.get(active_timeframe, 1)
-                last_index = len(df) - 2
-                for idx in range(last_index):
-                    bar_time = df.index[idx].to_pydatetime()
-                    if last_backtest_time and bar_time <= last_backtest_time:
+                for symbol in config.symbols:
+                    rates = get_rates(symbol, TIMEFRAMES[active_timeframes[symbol]])
+                    df = normalize_rates(rates)
+                    if df.empty:
                         continue
-                    subset = df.iloc[: idx + 1]
-                    simulated_decision = evaluate_strategy(subset, config.features)
-                    if not simulated_decision.should_trade:
-                        continue
-                    result, duration = _simulate_trade_outcome(
-                        df,
-                        idx,
-                        simulated_decision.trade_direction,
-                        config.risk,
-                        timeframe_minutes,
-                        atr_series,
-                    )
-                    signals_list = [
-                        name
-                        for name, active in {
-                            "FVG": simulated_decision.signals.fvg,
-                            "Stochastic": simulated_decision.signals.stochastic,
-                            "Bollinger": simulated_decision.signals.bollinger,
-                            "Volume": simulated_decision.signals.volume,
-                        }.items()
-                        if active
-                    ]
-                    _log_backtest_entry(
-                        {
-                            "time": bar_time.isoformat(),
-                            "signals": ", ".join(signals_list),
-                            "score": f"{simulated_decision.score:.2f}",
-                            "action": simulated_decision.trade_direction.upper(),
-                            "TP/SL": result.upper(),
-                            "duration": f"{duration:.1f}",
-                        }
-                    )
-                    record_trade_result(
-                        signals=simulated_decision.signals,
-                        score=simulated_decision.score,
-                        result=result,
-                        duration_min=duration,
-                        timestamp=bar_time,
-                        open_time=bar_time,
-                    )
-                    last_backtest_time = bar_time
+                    atr_series = calculate_atr(df)
+                    timeframe_minutes = TIMEFRAME_MINUTES.get(active_timeframes[symbol], 1)
+                    last_index = len(df) - 2
+                    for idx in range(last_index):
+                        bar_time = df.index[idx].to_pydatetime()
+                        if last_backtest_time and bar_time <= last_backtest_time:
+                            continue
+                        subset = df.iloc[: idx + 1]
+                        profile_features = apply_profile(config.features, active_profile)
+                        simulated_decision = evaluate_strategy(subset, profile_features)
+                        if not simulated_decision.should_trade:
+                            continue
+                        result, duration, pip_change = _simulate_trade_outcome(
+                            df,
+                            idx,
+                            simulated_decision.trade_direction,
+                            config.risk,
+                            timeframe_minutes,
+                            atr_series,
+                        )
+                        signals_list = [
+                            name
+                            for name, active in {
+                                "FVG": simulated_decision.signals.fvg,
+                                "Stochastic": simulated_decision.signals.stochastic,
+                                "Bollinger": simulated_decision.signals.bollinger,
+                                "Volume": simulated_decision.signals.volume,
+                                "Breakout": simulated_decision.signals.breakout,
+                            }.items()
+                            if active
+                        ]
+                        _log_backtest_entry(
+                            {
+                                "time": bar_time.isoformat(),
+                                "signals": ", ".join(signals_list),
+                                "score": f"{simulated_decision.score:.2f}",
+                                "action": simulated_decision.trade_direction.upper(),
+                                "TP/SL": result.upper(),
+                                "duration": f"{duration:.1f}",
+                            }
+                        )
+                        record_trade_result(
+                            signals=simulated_decision.signals,
+                            score=simulated_decision.score,
+                            result=result,
+                            duration_min=duration,
+                            timestamp=bar_time,
+                            open_time=bar_time,
+                        )
+                        log_trade(
+                            {
+                                "timestamp": bar_time.isoformat(),
+                                "symbol": symbol,
+                                "trade_type": simulated_decision.trade_direction,
+                                "price": float(df["close"].iloc[idx]),
+                                "tp_sl_result": result,
+                                "duration_minutes": duration,
+                                "signals": signals_list,
+                                "score": simulated_decision.score,
+                                "atr": float(atr_series.iloc[idx]) if not pd.isna(atr_series.iloc[idx]) else 0.0,
+                                "pip_change": pip_change,
+                            }
+                        )
+                        last_backtest_time = bar_time
 
-            should_trade = decision.should_trade or micro_opportunity
-            if decision.trade_direction == "none":
-                should_trade = False
-            if should_trade and not config.backtest_mode:
+            candidates = []
+            for symbol in config.symbols:
+                rates = get_rates(symbol, TIMEFRAMES[active_timeframes[symbol]])
+                df = normalize_rates(rates)
+                if df.empty:
+                    logger.warning("No data received for %s, skipping", symbol)
+                    continue
+
+                profile_features = apply_profile(config.features, active_profile)
+                decision = evaluate_strategy(df, profile_features)
+                micro_opportunity = False
+                tick = None
+                if config.backtest_mode:
+                    price = df["close"].iloc[-1]
+                    spread = 0.0
+                else:
+                    tick = get_tick(symbol)
+                    price = tick.ask if tick else df["close"].iloc[-1]
+                    spread = (tick.ask - tick.bid) if tick else 0.0
+                    if profile_features.micro_scalping and tick:
+                        micro_opportunity = micro_opportunity_detected(df, tick)
+                atr_value = decision.signals.atr
+
+                has_any_signal = decision.score > 0
+                if has_any_signal and opportunity_started_at.get(symbol) is None:
+                    opportunity_started_at[symbol] = datetime.now()
+                if not has_any_signal:
+                    opportunity_started_at[symbol] = None
+
+                open_trade = open_trades.get(symbol)
+                if open_trade and tick:
+                    new_sl = adjust_trailing_stop(open_trade, price)
+                    if new_sl is not None:
+                        logger.info("Trailing stop updated for %s: %.5f", symbol, new_sl)
+                        _save_open_trades(open_trades)
+
+                candidates.append(
+                    {
+                        "symbol": symbol,
+                        "df": df,
+                        "decision": decision,
+                        "micro_opportunity": micro_opportunity,
+                        "price": price,
+                        "spread": spread,
+                        "atr_value": atr_value,
+                        "timeframe": active_timeframes[symbol],
+                    }
+                )
+
+            candidate = None
+            for item in sorted(candidates, key=lambda entry: entry["decision"].score, reverse=True):
+                if item["decision"].trade_direction == "none":
+                    continue
+                should_trade = item["decision"].should_trade or item["micro_opportunity"]
+                if should_trade:
+                    candidate = item
+                    break
+
+            if candidate and not config.backtest_mode:
+                symbol = candidate["symbol"]
+                decision = candidate["decision"]
+                price = candidate["price"]
+                atr_value = candidate["atr_value"]
+                spread = candidate["spread"]
+                micro_opportunity = candidate["micro_opportunity"]
+                open_trade = open_trades.get(symbol)
+
                 cooldown_elapsed = True
-                if last_trade_attempt:
-                    elapsed = (datetime.now() - last_trade_attempt).total_seconds() / 60
+                last_attempt = last_trade_attempt.get(symbol)
+                if last_attempt:
+                    elapsed = (datetime.now() - last_attempt).total_seconds() / 60
                     cooldown_elapsed = elapsed >= config.risk.cooldown_minutes
                 if not cooldown_elapsed:
-                    logger.info("Cooldown active, skipping trade")
+                    logger.info("Cooldown active for %s, skipping trade", symbol)
                 else:
-                    open_positions = get_open_positions_count(config.symbol)
+                    open_positions = get_open_positions_total()
                     if open_positions < config.risk.max_positions and open_trade is None:
-                        request = build_order_request(
-                            config.symbol,
-                            price,
-                            config.risk,
-                            atr_value,
-                            decision.trade_direction,
-                        )
-                        if micro_opportunity and not decision.should_trade:
-                            logger.info("Micro opportunity detected; overriding low score.")
-                        logger.info("Trade signal: %s", decision.reason)
-                        logger.info("Order request: %s", request)
-                        if not config.backtest_mode:
+                        lot_size = calculate_dynamic_lot(atr_value, spread, config.risk)
+                        if lot_size is None:
+                            logger.info("Spread too high for %s, skipping trade", symbol)
+                        else:
+                            request = build_order_request(
+                                symbol,
+                                price,
+                                config.risk,
+                                atr_value,
+                                decision.trade_direction,
+                                lot_size=lot_size,
+                            )
+                            if micro_opportunity and not decision.should_trade:
+                                logger.info("Micro opportunity detected; overriding low score.")
+                            logger.info("Trade signal (%s): %s", symbol, decision.reason)
+                            logger.info("Order request: %s", request)
                             send_order(request)
                             send_trade_notification(
                                 config.telegram,
-                                config.symbol,
+                                symbol,
                                 decision.trade_direction.upper(),
                                 [
                                     name
@@ -327,6 +420,7 @@ def run(config_path: str) -> None:
                                         "Stochastic": decision.signals.stochastic,
                                         "Bollinger": decision.signals.bollinger,
                                         "Volume": decision.signals.volume,
+                                        "Breakout": decision.signals.breakout,
                                     }.items()
                                     if active
                                 ],
@@ -334,57 +428,65 @@ def run(config_path: str) -> None:
                                 request["tp"],
                                 request["sl"],
                             )
-                        last_trade_attempt = datetime.now()
-                        opportunity_started_at = None
-                        record_trade_result(
-                            signals=decision.signals,
-                            score=decision.score,
-                            result="open",
-                            duration_min=0.0,
-                            open_time=datetime.now(timezone.utc),
-                        )
-                        open_trade_payload = {
-                            "ticket": int(datetime.now().timestamp()),
-                            "open_time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": config.symbol,
-                            "type": decision.trade_direction,
-                            "signals": {
-                                "fvg": decision.signals.fvg,
-                                "stochastic": decision.signals.stochastic,
-                                "bollinger": decision.signals.bollinger,
-                                "volume": decision.signals.volume,
-                            },
-                            "score": decision.score,
-                        }
-                        _save_open_trade(open_trade_payload)
-                        open_trade = open_trade_payload
+                            last_trade_attempt[symbol] = datetime.now()
+                            opportunity_started_at[symbol] = None
+                            record_trade_result(
+                                signals=decision.signals,
+                                score=decision.score,
+                                result="open",
+                                duration_min=0.0,
+                                open_time=datetime.now(timezone.utc),
+                            )
+                            open_trade_payload = {
+                                "ticket": int(datetime.now().timestamp()),
+                                "open_time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": symbol,
+                                "type": decision.trade_direction,
+                                "signals": {
+                                    "fvg": decision.signals.fvg,
+                                    "stochastic": decision.signals.stochastic,
+                                    "bollinger": decision.signals.bollinger,
+                                    "volume": decision.signals.volume,
+                                    "breakout": decision.signals.breakout,
+                                },
+                                "score": decision.score,
+                                "open_price": price,
+                                "tp": request["tp"],
+                                "sl": request["sl"],
+                                "atr": atr_value,
+                            }
+                            open_trades[symbol] = open_trade_payload
+                            _save_open_trades(open_trades)
                     elif open_trade is not None:
-                        logger.info("Trade already in progress, skipping new entry")
+                        logger.info("Trade already in progress for %s, skipping new entry", symbol)
                     else:
                         logger.info("Max positions reached (%s), skipping trade", config.risk.max_positions)
 
-            if opportunity_started_at:
-                elapsed_minutes = (datetime.now() - opportunity_started_at).total_seconds() / 60
-                if elapsed_minutes >= config.risk.time_limit_minutes:
-                    logger.info("Trade expired after %.1f minutes", elapsed_minutes)
-                    opportunity_started_at = None
+            for symbol, started_at in opportunity_started_at.items():
+                if started_at:
+                    elapsed_minutes = (datetime.now() - started_at).total_seconds() / 60
+                    if elapsed_minutes >= config.risk.time_limit_minutes:
+                        logger.info("Trade expired after %.1f minutes for %s", elapsed_minutes, symbol)
+                        opportunity_started_at[symbol] = None
 
-            trade_status = "Trade in progress" if open_trade else "Waiting"
-            if config.backtest_mode:
-                trade_status = "Backtest mode"
-            render_dashboard(
-                DashboardState(
-                    symbol=config.symbol,
-                    timeframe=active_timeframe,
-                    price=price,
-                    decision=decision,
-                    atr_value=atr_value,
-                    trade_status=trade_status,
-                    micro_opportunity=micro_opportunity,
-                    position_duration_minutes=position_duration_minutes,
-                    last_update=datetime.now(),
+            if candidates:
+                display = max(candidates, key=lambda entry: entry["decision"].score)
+                trade_status = "Trade in progress" if open_trades.get(display["symbol"]) else "Waiting"
+                if config.backtest_mode:
+                    trade_status = "Backtest mode"
+                render_dashboard(
+                    DashboardState(
+                        symbol=display["symbol"],
+                        timeframe=display["timeframe"],
+                        price=display["price"],
+                        decision=display["decision"],
+                        atr_value=display["atr_value"],
+                        trade_status=trade_status,
+                        micro_opportunity=display["micro_opportunity"],
+                        position_duration_minutes=position_duration_minutes_by_symbol.get(display["symbol"]),
+                        last_update=datetime.now(),
+                    )
                 )
-            )
             time.sleep(data_check_seconds)
     finally:
         shutdown()

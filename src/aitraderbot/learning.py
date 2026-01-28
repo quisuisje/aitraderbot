@@ -10,11 +10,13 @@ from .indicators import IndicatorSignals
 
 PERFORMANCE_PATH = Path("performance.json")
 SIGNAL_COMBOS_PATH = Path("signal_combos.json")
+BREAKOUT_EVENTS_PATH = Path("breakout_events.json")
 BASE_WEIGHTS = {
     "fvg": 1.0,
     "stochastic": 0.8,
     "bollinger": 0.7,
     "volume": 0.5,
+    "breakout": 0.9,
 }
 MIN_WEIGHT = 0.1
 MAX_TRADES = 100
@@ -93,6 +95,12 @@ def _normalize_signals(signals: IndicatorSignals | dict[str, bool]) -> dict[str,
         payload.pop("trend_direction", None)
         return {key: bool(value) for key, value in payload.items()}
     return {key: bool(value) for key, value in signals.items()}
+
+
+def record_breakout_event(event: dict[str, Any]) -> None:
+    data = _load_breakout_events()
+    data.append(event)
+    _save_breakout_events(data)
 
 
 def record_signal_combo(signals: IndicatorSignals | dict[str, bool], result: str) -> None:
@@ -193,4 +201,22 @@ def _load_signal_combos() -> dict[str, Any]:
 
 def _save_signal_combos(data: dict[str, Any]) -> None:
     with SIGNAL_COMBOS_PATH.open("w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+
+
+def _load_breakout_events() -> list[dict[str, Any]]:
+    if not BREAKOUT_EVENTS_PATH.exists():
+        return []
+    try:
+        with BREAKOUT_EVENTS_PATH.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (json.JSONDecodeError, OSError):
+        return []
+    if isinstance(data, list):
+        return data
+    return []
+
+
+def _save_breakout_events(data: list[dict[str, Any]]) -> None:
+    with BREAKOUT_EVENTS_PATH.open("w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)

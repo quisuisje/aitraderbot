@@ -22,6 +22,9 @@ class RiskConfig:
     cooldown_minutes: int = 3
     stop_loss_points: int = 200
     take_profit_points: int = 300
+    atr_high_threshold: float = 0.0
+    atr_lot_reduction: float = 0.5
+    spread_max: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class FeaturesConfig:
     use_bollinger: bool
     use_volume: bool
     micro_scalping: bool
+    use_breakout: bool = True
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,7 @@ class TelegramConfig:
 class BotConfig:
     account: AccountConfig
     symbol: str
+    symbols: list[str]
     timeframe: str
     backtest_mode: bool
     risk: RiskConfig
@@ -62,6 +67,7 @@ class BotConfig:
     dashboard: DashboardConfig
     logging: LoggingConfig
     telegram: TelegramConfig
+    strategy_profiles: dict[str, dict[str, Any]]
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -76,10 +82,14 @@ def load_config(path: str) -> BotConfig:
         "atr_multiplier": 1.2,
         "time_limit_minutes": 10,
         "cooldown_minutes": 3,
+        "atr_high_threshold": 0.0,
+        "atr_lot_reduction": 0.5,
+        "spread_max": 0.0,
         **data["risk"],
     }
     features_data = {
         "micro_scalping": False,
+        "use_breakout": True,
         **data["features"],
     }
     telegram_data = data.get("telegram", {}) or {}
@@ -88,9 +98,11 @@ def load_config(path: str) -> BotConfig:
         "token": str(telegram_data.get("token", "")),
         "chat_id": str(telegram_data.get("chat_id", "")),
     }
+    symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(
         account=AccountConfig(**data["account"]),
         symbol=data["symbol"],
+        symbols=[str(symbol) for symbol in symbols],
         timeframe=data["timeframe"],
         backtest_mode=bool(data.get("backtest_mode", False)),
         risk=RiskConfig(**risk_data),
@@ -98,4 +110,5 @@ def load_config(path: str) -> BotConfig:
         dashboard=DashboardConfig(**data["dashboard"]),
         logging=LoggingConfig(**data["logging"]),
         telegram=TelegramConfig(**telegram_config),
+        strategy_profiles=data.get("strategy_profiles", {}) or {},
     )

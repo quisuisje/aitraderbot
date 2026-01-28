@@ -37,31 +37,21 @@ def detect_fvg(df: pd.DataFrame, lookback: int = 3) -> pd.Series:
     return gap_up | gap_down
 
 
-def calculate_atr(df: pd.DataFrame, window: int = 14) -> float:
-    if len(df) < window + 1:
-        return 0.0
-    high = df["high"]
-    low = df["low"]
-    close = df["close"]
-    prev_close = close.shift(1)
-    tr = pd.concat(
-        [
-            (high - low),
-            (high - prev_close).abs(),
-            (low - prev_close).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    atr = tr.rolling(window=window).mean()
-    latest_atr = atr.iloc[-1]
-    if pd.isna(latest_atr):
-        return 0.0
-    return float(latest_atr)
+def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    high_low = df["high"] - df["low"]
+    high_close = np.abs(df["high"] - df["close"].shift())
+    low_close = np.abs(df["low"] - df["close"].shift())
+    tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+    atr = tr.rolling(window=period).mean()
+    return atr
 
 
 def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
-    atr_value = calculate_atr(df)
+    atr_series = calculate_atr(df)
+    atr_value = atr_series.iloc[-1]
+    if pd.isna(atr_value):
+        atr_value = 0.0
     fvg_signal = bool(detect_fvg(df).iloc[-1])
 
     k_percent, d_percent = calculate_stochastic(df)
@@ -78,7 +68,7 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         stochastic=stochastic_signal,
         bollinger=bollinger_signal,
         volume=volume_signal,
-        atr=atr_value,
+        atr=float(atr_value),
     )
 
 

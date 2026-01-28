@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .indicators import IndicatorSignals
+
+PERFORMANCE_PATH = Path("performance.json")
+BASE_WEIGHTS = {
+    "fvg": 1.0,
+    "stochastic": 0.8,
+    "bollinger": 0.7,
+    "volume": 0.5,
+}
+MIN_WEIGHT = 0.1
+MAX_TRADES = 100
+
+
+def record_trade_result(
+    signals: IndicatorSignals | dict[str, bool],
+    score: float,
+    result: str,
+    duration_min: float,
+    timestamp: datetime | None = None,
+) -> None:
+    entry = {
+        "timestamp": (timestamp or datetime.now(timezone.utc)).isoformat(),
+        "signals": _normalize_signals(signals),
+        "score": float(score),
+        "result": result,
+        "duration_min": float(duration_min),
+    }
+    data = _load_performance()
+    trades = data.setdefault("trades", [])
+    trades.append(entry)
+    _save_performance(data)
+
+
+def update_signal_weights() -> dict[str, float]:
+    data = _load_performance()
+    trades = data.get("trades", [])
+    recent_trades = _filter_recent_trades(trades)
+    weights = BASE_WEIGHTS.copy()
+
+    for signal_name, base_weight in BASE_WEIGHTS.items():
+        relevant = [
+            trade
+            for trade in recent_trades
+            if trade.get("signals", {}).get(signal_name)
+            and trade.get("result") != "open"
+        ]
+        if not relevant:
+            continue
+        success_count = sum(1 for trade in relevant if trade.get("result") == "tp")
+        success_rate = success_count / len(relevant)
+        new_weight = base_weight + (success_rate - 0.5)
+        weights[signal_name] = max(new_weight, MIN_WEIGHT)
+
+    data["weights"] = weights
+    data["weights_updated_at"] = datetime.now(timezone.utc).isoformat()
+    _save_performance(data)
+    return weights
+
+
+def get_dynamic_weights() -> dict[str, float]:
+    data = _load_performance()
+    stored_weights = data.get("weights")
+    if isinstance(stored_weights, dict):
+        merged = BASE_WEIGHTS.copy()
+        for key, value in stored_weights.items():
+            if key in merged and isinstance(value, (int, float)):
+                merged[key] = max(float(value), MIN_WEIGHT)
+        return merged
+    return BASE_WEIGHTS.copy()
+
+
+def _normalize_signals(signals: IndicatorSignals | dict[str, bool]) -> dict[str, bool]:
+    if isinstance(signals, IndicatorSignals):
+        payload = asdict(signals)
+        payload.pop("atr", None)
+        return {key: bool(value) for key, value in payload.items()}
+    return {key: bool(value) for key, value in signals.items()}
+
+
+def _filter_recent_trades(trades: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if len(trades) <= MAX_TRADES:
+        return trades
+    return trades[-MAX_TRADES:]
+
+
+def _load_performance() -> dict[str, Any]:
+    if not PERFORMANCE_PATH.exists():
+        return {"trades": [], "weights": BASE_WEIGHTS.copy()}
+    try:
+        with PERFORMANCE_PATH.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (json.JSONDecodeError, OSError):
+        return {"trades": [], "weights": BASE_WEIGHTS.copy()}
+    if isinstance(data, list):
+        return {"trades": data, "weights": BASE_WEIGHTS.copy()}
+    if isinstance(data, dict):
+        data.setdefault("trades", [])
+        data.setdefault("weights", BASE_WEIGHTS.copy())
+        return data
+    return {"trades": [], "weights": BASE_WEIGHTS.copy()}
+
+
+def _save_performance(data: dict[str, Any]) -> None:
+    with PERFORMANCE_PATH.open("w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)

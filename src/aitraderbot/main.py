@@ -9,6 +9,7 @@ import MetaTrader5 as mt5
 from .config import load_config
 from .dashboard import DashboardState, render_dashboard
 from .indicators import normalize_rates
+from .learning import record_trade_result, update_signal_weights
 from .logging_setup import configure_logging
 from .mt5_client import (
     ensure_symbol,
@@ -65,9 +66,16 @@ def run(config_path: str) -> None:
 
     opportunity_started_at: datetime | None = None
     last_trade_attempt: datetime | None = None
+    last_weight_update: datetime | None = None
 
     try:
         while True:
+            if last_weight_update is None or (
+                datetime.now(timezone.utc) - last_weight_update
+            ).total_seconds() >= 3600:
+                update_signal_weights()
+                last_weight_update = datetime.now(timezone.utc)
+
             rates = get_rates(config.symbol, TIMEFRAMES[config.timeframe])
             df = normalize_rates(rates)
             if df.empty:
@@ -98,6 +106,14 @@ def run(config_path: str) -> None:
                     logger.warning("Invalid open_time in open trade file")
             if position_duration_minutes is not None and position_duration_minutes >= config.risk.time_limit_minutes:
                 logger.info("Trade expired without TP")
+                if open_trade and open_trade.get("signals"):
+                    record_trade_result(
+                        signals=open_trade["signals"],
+                        score=open_trade.get("score", 0.0),
+                        result="timeout",
+                        duration_min=position_duration_minutes,
+                        timestamp=datetime.now(timezone.utc),
+                    )
                 _clear_open_trade()
                 open_trade = None
                 position_duration_minutes = None
@@ -118,11 +134,24 @@ def run(config_path: str) -> None:
                         send_order(request)
                         last_trade_attempt = datetime.now()
                         opportunity_started_at = None
+                        record_trade_result(
+                            signals=decision.signals,
+                            score=decision.score,
+                            result="open",
+                            duration_min=0.0,
+                        )
                         open_trade_payload = {
                             "ticket": int(datetime.now().timestamp()),
                             "open_time": datetime.now(timezone.utc).isoformat(),
                             "symbol": config.symbol,
                             "type": "buy",
+                            "signals": {
+                                "fvg": decision.signals.fvg,
+                                "stochastic": decision.signals.stochastic,
+                                "bollinger": decision.signals.bollinger,
+                                "volume": decision.signals.volume,
+                            },
+                            "score": decision.score,
                         }
                         _save_open_trade(open_trade_payload)
                         open_trade = open_trade_payload

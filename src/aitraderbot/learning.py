@@ -4,9 +4,10 @@ import json
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .indicators import IndicatorSignals
+if TYPE_CHECKING:
+    from .indicators import IndicatorSignals
 
 PERFORMANCE_PATH = Path("performance.json")
 SIGNAL_COMBOS_PATH = Path("signal_combos.json")
@@ -86,6 +87,8 @@ def get_dynamic_weights() -> dict[str, float]:
 
 
 def _normalize_signals(signals: IndicatorSignals | dict[str, bool]) -> dict[str, bool]:
+    from .indicators import IndicatorSignals
+
     if isinstance(signals, IndicatorSignals):
         payload = asdict(signals)
         payload.pop("atr", None)

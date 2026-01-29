@@ -1,11 +1,14 @@
 import logging
+from datetime import date
 from pathlib import Path
 
 from .config import LoggingConfig
 
 
 def configure_logging(config: LoggingConfig) -> None:
-    log_path = Path(config.file)
+    configured_path = Path(config.file)
+    log_dir = configured_path if configured_path.suffix == "" else configured_path.parent
+    log_path = log_dir / f"{date.today().isoformat()}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
     logging.basicConfig(

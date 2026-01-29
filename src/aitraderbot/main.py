@@ -1,6 +1,8 @@
 import csv
 import json
 import logging
+import os
+import sys
 import time
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
@@ -14,7 +16,8 @@ from .config import load_config
 from .dashboard import DashboardState, render_dashboard
 from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
-from .logger import DAILY_REPORT_PATH, log_trade
+from .daily_strategy_report import generate_daily_report, save_report, send_to_telegram
+from .logger import DAILY_REPORT_PATH, TRADES_PATH, log_trade
 from .logging_setup import configure_logging
 from .candle_filter import is_strong_candle_structure
 from .momentum_spike import is_momentum_spike
@@ -110,6 +113,58 @@ def _calculate_tp_distance(atr_value: float, risk_config) -> float:
     if risk_config.use_atr:
         return atr_value * risk_config.atr_multiplier
     return risk_config.take_profit_points * 0.01
+
+
+def _is_cpu_overloaded(max_load_ratio: float) -> bool:
+    if max_load_ratio <= 0:
+        return False
+    try:
+        load_avg = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        return False
+    cpu_count = os.cpu_count() or 1
+    load_ratio = load_avg / cpu_count
+    return load_ratio >= max_load_ratio
+
+
+def _ensure_mt5_connection(account) -> bool:
+    if mt5.terminal_info() is not None and mt5.account_info() is not None:
+        return True
+    logger.warning("MT5 connection lost. Attempting to reconnect.")
+    for attempt in range(1, 4):
+        try:
+            shutdown()
+        except Exception as exc:
+            logger.warning("MT5 shutdown failed: %s", exc)
+        try:
+            initialize(account)
+            if mt5.account_info() is not None:
+                logger.info("MT5 reconnected successfully.")
+                return True
+        except Exception as exc:
+            logger.warning("MT5 reconnect attempt %s failed: %s", attempt, exc)
+        time.sleep(5)
+    return False
+
+
+def _consecutive_sl_count(trades_path: Path) -> int:
+    if not trades_path.exists():
+        return 0
+    try:
+        with trades_path.open("r", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error) as exc:
+        logger.warning("Failed to read trades for SL streak: %s", exc)
+        return 0
+    streak = 0
+    for row in reversed(rows):
+        result = str(row.get("tp_sl_result") or row.get("result") or "").lower()
+        if result == "sl":
+            streak += 1
+            continue
+        if result:
+            break
+    return streak
 
 
 def _load_open_trades() -> dict[str, dict]:
@@ -306,6 +361,12 @@ def run(config_path: str) -> None:
     config = load_config(config_path)
     set_config_path(config_path)
     configure_logging(config.logging)
+    def _log_unhandled_exception(exc_type, exc, tb) -> None:
+        logger.error("Unhandled exception", exc_info=(exc_type, exc, tb))
+        if config.execution.notify_errors:
+            send_telegram(config.telegram, f"⚠️ Unhandled error: {exc}")
+
+    sys.excepthook = _log_unhandled_exception
 
     initialize(config.account)
     for symbol in config.symbols:
@@ -317,27 +378,41 @@ def run(config_path: str) -> None:
     last_timeframe_evaluation: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}
     active_timeframes = {symbol: config.timeframe for symbol in config.symbols}
     last_backtest_time = _load_last_backtest_time()
-    data_check_seconds = config.dashboard.refresh_seconds or DATA_CHECK_SECONDS
+    data_check_seconds = max(1, config.execution.interval_seconds or DATA_CHECK_SECONDS)
     last_report_date: date | None = None
     last_missed_trade_hour: datetime | None = None
     last_config_opt_date: date | None = None
+    last_end_of_day_date: date | None = None
 
     try:
         while True:
             now = datetime.now(timezone.utc)
+            if not config.backtest_mode and not _ensure_mt5_connection(config.account):
+                logger.warning("MT5 connection unavailable; skipping cycle.")
+                time.sleep(data_check_seconds)
+                continue
             recovery_state = refresh_recovery_state()
             score_threshold = (
                 recovery_score_threshold() if recovery_state.active else 2.2
             )
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
             history_df = load_trade_history()
-            if now.hour == 23 and now.minute == 59 and last_config_opt_date != now.date():
+            if (
+                config.execution.enable_end_of_day_routines
+                and now.hour == 23
+                and now.minute >= 58
+                and last_end_of_day_date != now.date()
+            ):
+                report_text = generate_daily_report(report_date=now.date(), config_path=config_path)
+                save_report(report_text, report_date=now.date())
+                send_to_telegram(report_text, config_path)
                 missed_df = load_missed_trades()
                 new_config = optimize_config_from_performance(history_df, missed_df)
                 log_message = apply_config_updates(new_config, config_path=config_path)
                 if log_message:
                     send_telegram(config.telegram, log_message)
                 last_config_opt_date = now.date()
+                last_end_of_day_date = now.date()
 
             adaptive_weights = load_weights()
             if config.learning.enabled:
@@ -1009,6 +1084,8 @@ def run(config_path: str) -> None:
                     )
 
             if candidate and not config.backtest_mode:
+                sl_streak = _consecutive_sl_count(TRADES_PATH)
+                cpu_overloaded = _is_cpu_overloaded(config.execution.max_cpu_load_ratio)
                 symbol = candidate["symbol"]
                 decision = candidate["decision"]
                 price = candidate["price"]
@@ -1033,6 +1110,46 @@ def run(config_path: str) -> None:
                             "symbol": symbol,
                             "signals": _summarize_signals(decision.signals),
                             "reason": "Cooldown aktif",
+                            "tp_score": f"{candidate['tp_score']:.1f}",
+                            "total_score": f"{candidate['total_score']:.1f}",
+                        }
+                    )
+                elif not config.execution.enable_auto_trade:
+                    logger.info("Auto trade disabled; skipping trade for %s", symbol)
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                            "signals": _summarize_signals(decision.signals),
+                            "reason": "Oto işlem kapalı",
+                            "tp_score": f"{candidate['tp_score']:.1f}",
+                            "total_score": f"{candidate['total_score']:.1f}",
+                        }
+                    )
+                elif cpu_overloaded:
+                    logger.warning("CPU load too high; skipping trade for %s", symbol)
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                            "signals": _summarize_signals(decision.signals),
+                            "reason": "CPU yükü yüksek",
+                            "tp_score": f"{candidate['tp_score']:.1f}",
+                            "total_score": f"{candidate['total_score']:.1f}",
+                        }
+                    )
+                elif sl_streak >= config.execution.max_consecutive_sl:
+                    logger.warning(
+                        "SL streak limit reached (%s); pausing trades for %s",
+                        sl_streak,
+                        symbol,
+                    )
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                            "signals": _summarize_signals(decision.signals),
+                            "reason": "SL serisi koruması",
                             "tp_score": f"{candidate['tp_score']:.1f}",
                             "total_score": f"{candidate['total_score']:.1f}",
                         }

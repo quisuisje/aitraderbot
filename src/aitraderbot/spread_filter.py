@@ -38,4 +38,9 @@ def log_spread(symbol: str, spread_pips: float, timestamp: datetime | None = Non
 
 
 def _pip_value(symbol: str) -> float:
-    return 0.01 if "JPY" in symbol.upper() else 0.0001
+    upper = symbol.upper()
+    if "JPY" in upper:
+        return 0.01
+    if upper in {"GOLD", "XAUUSD"}:
+        return 0.1
+    return 0.0001

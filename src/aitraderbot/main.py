@@ -817,7 +817,7 @@ def run(config_path: str) -> None:
 
                 has_any_signal = decision.score > 0
                 if has_any_signal and opportunity_started_at.get(symbol) is None:
-                    opportunity_started_at[symbol] = datetime.now()
+                    opportunity_started_at[symbol] = datetime.now(timezone.utc)
                 if not has_any_signal:
                     opportunity_started_at[symbol] = None
 
@@ -1097,10 +1097,10 @@ def run(config_path: str) -> None:
                 open_trade = open_trades.get(symbol)
 
                 last_attempt = last_trade_attempt.get(symbol)
-                cooldown_elapsed = is_cooldown_passed(last_attempt, datetime.now())
+                cooldown_elapsed = is_cooldown_passed(last_attempt, datetime.now(timezone.utc))
                 config_cooldown_elapsed = True
                 if last_attempt:
-                    elapsed = (datetime.now() - last_attempt).total_seconds() / 60
+                    elapsed = (datetime.now(timezone.utc) - last_attempt).total_seconds() / 60
                     config_cooldown_elapsed = elapsed >= config.risk.cooldown_minutes
                 if not cooldown_elapsed or not config_cooldown_elapsed:
                     logger.info("Cooldown active for %s, skipping trade", symbol)
@@ -1217,7 +1217,7 @@ def run(config_path: str) -> None:
                                 float(candidate.get("tp_confidence_score", 0.0)),
                             )
                             send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
-                            last_trade_attempt[symbol] = datetime.now()
+                            last_trade_attempt[symbol] = datetime.now(timezone.utc)
                             opportunity_started_at[symbol] = None
                             record_trade_result(
                                 signals=decision.signals,
@@ -1236,7 +1236,7 @@ def run(config_path: str) -> None:
                                 result="open",
                             )
                             open_trade_payload = {
-                                "ticket": int(datetime.now().timestamp()),
+                                "ticket": int(datetime.now(timezone.utc).timestamp()),
                                 "open_time": datetime.now(timezone.utc).isoformat(),
                                 "symbol": symbol,
                                 "type": decision.trade_direction,
@@ -1267,7 +1267,7 @@ def run(config_path: str) -> None:
 
             for symbol, started_at in opportunity_started_at.items():
                 if started_at:
-                    elapsed_minutes = (datetime.now() - started_at).total_seconds() / 60
+                    elapsed_minutes = (datetime.now(timezone.utc) - started_at).total_seconds() / 60
                     if elapsed_minutes >= config.risk.time_limit_minutes:
                         logger.info("Trade expired after %.1f minutes for %s", elapsed_minutes, symbol)
                         opportunity_started_at[symbol] = None
@@ -1342,7 +1342,7 @@ def run(config_path: str) -> None:
                         max_tp_minutes=config.filters.max_tp_minutes,
                         trade_guard_reason=display.get("trade_guard").reason if display.get("trade_guard") else None,
                         trade_guard_passed=display.get("trade_guard").passed if display.get("trade_guard") else None,
-                        last_update=datetime.now(),
+                        last_update=datetime.now(timezone.utc),
                         missed_trades_today=missed_stats.get("missed_today", 0) if missed_stats else 0,
                         actually_tp_today=missed_stats.get("actually_tp_today", 0) if missed_stats else 0,
                         suggested_min_tp_score=new_thresholds.get("min_tp_score") if new_thresholds else None,

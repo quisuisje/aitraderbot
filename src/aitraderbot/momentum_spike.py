@@ -13,7 +13,7 @@ def is_momentum_spike(df: pd.DataFrame, tick: TickData) -> bool:
         return False
     current_price = (tick.bid + tick.ask) / 2
     movement_pct = abs(current_price - last_close) / last_close * 100
-    if movement_pct < 3.0:
+    if movement_pct < 0.15:
         return False
     volume_ok = _is_volume_spike(df)
     body_ok = _has_large_body(df.iloc[-1]) or _has_large_body(df.iloc[-2])

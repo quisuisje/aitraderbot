@@ -12,12 +12,13 @@ TRADE_HISTORY_PATH = Path("trade_history.csv")
 PERFORMANCE_PATH = Path("performance.json")
 WEIGHTS_PATH = Path("signal_weights.json")
 
-SIGNAL_KEYS = ("fvg", "stochastic", "bollinger", "volume")
+SIGNAL_KEYS = ("fvg", "stochastic", "bollinger", "volume", "breakout")
 BASE_WEIGHTS = {
     "fvg": 1.0,
     "stochastic": 1.0,
     "bollinger": 1.0,
     "volume": 1.0,
+    "breakout": 1.0,
 }
 MIN_WEIGHT = 0.2
 MAX_WEIGHT = 2.0
@@ -110,6 +111,7 @@ def _normalize_signals(signals: IndicatorSignals | dict[str, bool]) -> dict[str,
             "stochastic": bool(signals.stochastic),
             "bollinger": bool(signals.bollinger),
             "volume": bool(signals.volume),
+            "breakout": bool(getattr(signals, "breakout", False)),
         }
     return {key: bool(signals.get(key, False)) for key in SIGNAL_KEYS}
 

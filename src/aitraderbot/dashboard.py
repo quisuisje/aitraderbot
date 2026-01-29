@@ -46,6 +46,9 @@ class DashboardState:
     tp_time_optimal: bool | None
     tp_estimated_minutes: float | None
     max_tp_minutes: int
+    missed_trades_today: int
+    actually_tp_today: int
+    suggested_min_tp_score: float | None
     trade_guard_reason: str | None
     trade_guard_passed: bool | None
     last_update: datetime
@@ -149,6 +152,15 @@ def render_dashboard(state: DashboardState) -> None:
         )
     else:
         table.add_row("Estimated TP Time", "-")
+    table.add_row("Missed Trades Today", str(state.missed_trades_today))
+    table.add_row("Actually TP’d", f"{state.actually_tp_today} ✅")
+    if state.suggested_min_tp_score is not None:
+        table.add_row(
+            "Suggested min_tp_score",
+            f"{state.suggested_min_tp_score:.1f} ↓",
+        )
+    else:
+        table.add_row("Suggested min_tp_score", "-")
     if state.trade_guard_reason is not None:
         guard_icon = "✅" if state.trade_guard_passed else "❌"
         table.add_row("Trade Guard", f"{state.trade_guard_reason} {guard_icon}")

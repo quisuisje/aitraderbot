@@ -60,6 +60,11 @@ from .trend_filter import is_trade_in_trend_direction
 from .trend_strength import calculate_trend_strength
 from .rr_optimizer import get_dynamic_tp_sl
 from .signal_history_checker import is_signal_historically_successful
+from .missed_trade_analyzer import (
+    analyze_missed_trades,
+    suggest_threshold_adjustments,
+    update_config_thresholds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -299,6 +304,7 @@ def run(config_path: str) -> None:
     last_backtest_time = _load_last_backtest_time()
     data_check_seconds = config.dashboard.refresh_seconds or DATA_CHECK_SECONDS
     last_report_date: date | None = None
+    last_missed_trade_hour: datetime | None = None
 
     try:
         while True:
@@ -1114,11 +1120,28 @@ def run(config_path: str) -> None:
                         logger.info("Trade expired after %.1f minutes for %s", elapsed_minutes, symbol)
                         opportunity_started_at[symbol] = None
 
+            missed_stats: dict[str, float | int | dict] | None = None
+            new_thresholds: dict[str, float] | None = None
             if candidates:
                 display = max(candidates, key=lambda entry: entry["decision"].score)
                 trade_status = "Trade in progress" if open_trades.get(display["symbol"]) else "Waiting"
                 if config.backtest_mode:
                     trade_status = "Backtest mode"
+                now = datetime.now(timezone.utc)
+                if now.minute == 0 and (last_missed_trade_hour is None or last_missed_trade_hour.hour != now.hour):
+                    missed_stats = analyze_missed_trades(
+                        min_tp_score=config.filters.min_tp_score,
+                        min_signal_score=config.filters.min_signal_score,
+                    )
+                    new_thresholds = suggest_threshold_adjustments(
+                        missed_stats,
+                        {
+                            "min_tp_score": config.filters.min_tp_score,
+                            "min_signal_score": config.filters.min_signal_score,
+                        },
+                    )
+                    update_config_thresholds(config_path, new_thresholds)
+                    last_missed_trade_hour = now
                 position_metrics = _calculate_position_metrics(
                     open_trades.get(display["symbol"]),
                     display["price"],
@@ -1169,6 +1192,9 @@ def run(config_path: str) -> None:
                         trade_guard_reason=display.get("trade_guard").reason if display.get("trade_guard") else None,
                         trade_guard_passed=display.get("trade_guard").passed if display.get("trade_guard") else None,
                         last_update=datetime.now(),
+                        missed_trades_today=missed_stats.get("missed_today", 0) if missed_stats else 0,
+                        actually_tp_today=missed_stats.get("actually_tp_today", 0) if missed_stats else 0,
+                        suggested_min_tp_score=new_thresholds.get("min_tp_score") if new_thresholds else None,
                     )
                 )
                 current_date = datetime.now(timezone.utc).date()

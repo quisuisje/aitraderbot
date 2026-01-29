@@ -74,6 +74,11 @@ from .missed_trade_analyzer import (
     suggest_threshold_adjustments,
     update_config_thresholds,
 )
+from .self_tuning_config import (
+    apply_config_updates,
+    load_missed_trades,
+    optimize_config_from_performance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -315,15 +320,24 @@ def run(config_path: str) -> None:
     data_check_seconds = config.dashboard.refresh_seconds or DATA_CHECK_SECONDS
     last_report_date: date | None = None
     last_missed_trade_hour: datetime | None = None
+    last_config_opt_date: date | None = None
 
     try:
         while True:
+            now = datetime.now(timezone.utc)
             recovery_state = refresh_recovery_state()
             score_threshold = (
                 recovery_score_threshold() if recovery_state.active else 2.2
             )
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
             history_df = load_trade_history()
+            if now.hour == 23 and now.minute == 59 and last_config_opt_date != now.date():
+                missed_df = load_missed_trades()
+                new_config = optimize_config_from_performance(history_df, missed_df)
+                log_message = apply_config_updates(new_config, config_path=config_path)
+                if log_message:
+                    send_telegram(config.telegram, log_message)
+                last_config_opt_date = now.date()
 
             adaptive_weights = load_weights()
             if config.learning.enabled:
@@ -1148,7 +1162,6 @@ def run(config_path: str) -> None:
                 trade_status = "Trade in progress" if open_trades.get(display["symbol"]) else "Waiting"
                 if config.backtest_mode:
                     trade_status = "Backtest mode"
-                now = datetime.now(timezone.utc)
                 if now.minute == 0 and (last_missed_trade_hour is None or last_missed_trade_hour.hour != now.hour):
                     missed_stats = analyze_missed_trades(
                         min_tp_score=config.filters.min_tp_score,

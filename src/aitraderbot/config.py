@@ -82,6 +82,7 @@ class FiltersConfig:
 class LearningConfig:
     enabled: bool = True
     update_interval_minutes: int = 60
+    signal_weight_adjustment_rate: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,9 @@ def load_config(path: str) -> BotConfig:
     learning_config = {
         "enabled": bool(learning_data.get("enabled", True)),
         "update_interval_minutes": int(learning_data.get("update_interval_minutes", 60)),
+        "signal_weight_adjustment_rate": float(
+            learning_data.get("signal_weight_adjustment_rate", 0.1)
+        ),
     }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(

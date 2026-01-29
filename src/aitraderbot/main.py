@@ -9,6 +9,7 @@ from pathlib import Path
 import MetaTrader5 as mt5
 import pandas as pd
 
+from .adaptive_signal_scorer import get_top_signal, load_weights, score_signals, update_weights_periodically
 from .config import load_config
 from .dashboard import DashboardState, render_dashboard
 from .indicators import calculate_atr, normalize_rates
@@ -308,11 +309,15 @@ def run(config_path: str) -> None:
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
             history_df = load_trade_history()
 
-            if last_weight_update is None or (
-                datetime.now(timezone.utc) - last_weight_update
-            ).total_seconds() >= 3600:
-                update_signal_weights()
-                last_weight_update = datetime.now(timezone.utc)
+            adaptive_weights = load_weights()
+            if config.learning.enabled:
+                interval_seconds = config.learning.update_interval_minutes * 60
+                if last_weight_update is None or (
+                    datetime.now(timezone.utc) - last_weight_update
+                ).total_seconds() >= interval_seconds:
+                    update_signal_weights()
+                    adaptive_weights = update_weights_periodically()
+                    last_weight_update = datetime.now(timezone.utc)
 
             for symbol in config.symbols:
                 last_eval = last_timeframe_evaluation.get(symbol)
@@ -565,6 +570,9 @@ def run(config_path: str) -> None:
                     min_confidence_score=config.filters.min_confidence_score,
                     history_df=history_df,
                 )
+                adaptive_signal_score = score_signals(decision.signals, adaptive_weights)
+                top_signal_name, top_signal_weight = get_top_signal(adaptive_weights)
+                top_signal_display = f"{top_signal_name.upper()} ({top_signal_weight:.1f}x)"
                 df_for_tp = df
                 if spread_pips is not None:
                     df_for_tp = df.copy()
@@ -744,6 +752,8 @@ def run(config_path: str) -> None:
                         "symbol": symbol,
                         "df": df,
                         "decision": decision,
+                        "adaptive_signal_score": adaptive_signal_score,
+                        "top_signal": top_signal_display,
                         "micro_opportunity": micro_opportunity,
                         "price": price,
                         "spread": spread,
@@ -784,6 +794,18 @@ def run(config_path: str) -> None:
             candidate = None
             for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
                 if item["decision"].trade_direction == "none":
+                    continue
+                if item["adaptive_signal_score"] < config.filters.min_signal_score:
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": "Signal score düşük",
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
                     continue
                 should_trade = item["decision"].should_trade or (
                     item["micro_opportunity"]
@@ -1118,7 +1140,10 @@ def run(config_path: str) -> None:
                         decision=display["decision"],
                         atr_value=display["atr_value"],
                         min_confidence_score=config.filters.min_confidence_score,
+                        min_signal_score=config.filters.min_signal_score,
                         min_tp_score=config.filters.min_tp_score,
+                        adaptive_signal_score=display.get("adaptive_signal_score"),
+                        top_signal=display.get("top_signal"),
                         tp_probability=display.get("tp_score"),
                         tp_passed=display.get("tp_passed", False),
                         tp_confidence_score=display.get("tp_confidence_score"),

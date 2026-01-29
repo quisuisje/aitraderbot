@@ -53,8 +53,13 @@ logging:
 
 filters:
   min_confidence_score: 85
+  min_signal_score: 85
   min_tp_score: 85.0
   max_tp_minutes: 10
+
+learning:
+  enabled: true
+  update_interval_minutes: 60
 
 telegram:
   enabled: true

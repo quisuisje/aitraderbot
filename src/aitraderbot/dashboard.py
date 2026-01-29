@@ -19,7 +19,10 @@ class DashboardState:
     rr_ratio: float | None
     decision: StrategyDecision
     min_confidence_score: int
+    min_signal_score: int
     min_tp_score: float
+    adaptive_signal_score: float | None
+    top_signal: str | None
     tp_probability: float | None
     tp_passed: bool
     tp_confidence_score: float | None
@@ -67,6 +70,15 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Decision", "Trade" if state.decision.should_trade else "Hold")
     table.add_row("Reason", state.decision.reason)
     table.add_row("Total Signal Score", f"{state.decision.score:.2f}")
+    if state.adaptive_signal_score is not None:
+        signal_icon = "✅" if state.adaptive_signal_score >= state.min_signal_score else "❌"
+        table.add_row(
+            "Adaptive Signal Score",
+            f"{state.adaptive_signal_score:.0f} {signal_icon}",
+        )
+    else:
+        table.add_row("Adaptive Signal Score", "-")
+    table.add_row("Top Signal", state.top_signal or "-")
     confidence_icon = "✅" if state.decision.confidence_score >= state.min_confidence_score else "❌"
     table.add_row(
         "Confidence Score",

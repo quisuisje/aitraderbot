@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import smtplib
+import ssl
 from email.message import EmailMessage
 from functools import lru_cache
 from urllib import request
@@ -14,6 +15,19 @@ from .config import EmailConfig, TelegramConfig, load_config
 logger = logging.getLogger(__name__)
 _CONFIG_PATH: str | None = None
 _TELEGRAM_MESSAGE_LIMIT = 4000
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    """Create an SSL context that works even behind corporate proxies."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
 
 
 def set_config_path(path: str) -> None:
@@ -73,7 +87,8 @@ def send_telegram(config: TelegramConfig, message: str) -> None:
     payload = json.dumps({"chat_id": config.chat_id, "text": message}).encode("utf-8")
     req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        with request.urlopen(req, timeout=10) as response:
+        ctx = _make_ssl_context()
+        with request.urlopen(req, timeout=10, context=ctx) as response:
             response.read()
     except URLError as exc:
         logger.warning("Failed to send Telegram message: %s", exc)

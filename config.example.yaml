@@ -60,6 +60,7 @@ filters:
 learning:
   enabled: true
   update_interval_minutes: 60
+  signal_weight_adjustment_rate: 0.1
 
 telegram:
   enabled: true

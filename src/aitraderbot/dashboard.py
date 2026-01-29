@@ -14,6 +14,9 @@ class DashboardState:
     symbol: str
     timeframe: str
     price: float
+    tp_price: float | None
+    sl_price: float | None
+    rr_ratio: float | None
     decision: StrategyDecision
     min_confidence_score: int
     min_tp_score: float
@@ -54,6 +57,13 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Symbol", state.symbol)
     table.add_row("Timeframe", state.timeframe)
     table.add_row("Price", f"{state.price:.2f}")
+    if state.tp_price is not None and state.sl_price is not None and state.rr_ratio is not None:
+        table.add_row(
+            "TP/SL/RR",
+            f"TP: {state.tp_price:.2f} | SL: {state.sl_price:.2f} | RR: {state.rr_ratio:.1f} ✅",
+        )
+    else:
+        table.add_row("TP/SL/RR", "-")
     table.add_row("Decision", "Trade" if state.decision.should_trade else "Hold")
     table.add_row("Reason", state.decision.reason)
     table.add_row("Total Signal Score", f"{state.decision.score:.2f}")

@@ -22,6 +22,9 @@ class RiskConfig:
     cooldown_minutes: int = 3
     stop_loss_points: int = 200
     take_profit_points: int = 300
+    rr_ratio: float = 2.0
+    min_tp_pips: float = 30.0
+    max_tp_pips: float = 150.0
     atr_high_threshold: float = 0.0
     atr_lot_reduction: float = 0.5
     spread_max: float = 0.0
@@ -106,6 +109,9 @@ def load_config(path: str) -> BotConfig:
         "atr_high_threshold": 0.0,
         "atr_lot_reduction": 0.5,
         "spread_max": 0.0,
+        "rr_ratio": 2.0,
+        "min_tp_pips": 30.0,
+        "max_tp_pips": 150.0,
         **data["risk"],
     }
     features_data = {

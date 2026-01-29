@@ -3,6 +3,7 @@ import json
 import logging
 import time
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from pathlib import Path
 
 import MetaTrader5 as mt5
@@ -17,7 +18,6 @@ from .logging_setup import configure_logging
 from .candle_filter import is_strong_candle_structure
 from .momentum_spike import is_momentum_spike
 from .cooldown_guard import is_cooldown_passed
-from .dynamic_risk import adjust_tp_sl
 from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
     ensure_symbol,
@@ -57,6 +57,7 @@ from .tp_scorer import score_tp_feasibility
 from .trade_guard import TradeGuardResult, evaluate_trade_guard
 from .trend_filter import is_trade_in_trend_direction
 from .trend_strength import calculate_trend_strength
+from .rr_optimizer import get_dynamic_tp_sl
 from .signal_history_checker import is_signal_historically_successful
 
 logger = logging.getLogger(__name__)
@@ -691,6 +692,11 @@ def run(config_path: str) -> None:
                     volume_strength=decision.signals.volume_strength,
                 )
                 total_score = min(score_breakdown.total + combo_bonus, 100.0)
+                rr_context = SimpleNamespace(risk=config.risk, trade_direction=decision.trade_direction)
+                tp_price, sl_price = get_dynamic_tp_sl(price, trend_strength, atr_value, rr_context)
+                tp_rr_distance = abs(tp_price - price)
+                sl_rr_distance = abs(price - sl_price)
+                rr_ratio = tp_rr_distance / sl_rr_distance if sl_rr_distance > 0 else None
 
                 has_any_signal = decision.score > 0
                 if has_any_signal and opportunity_started_at.get(symbol) is None:
@@ -715,9 +721,10 @@ def run(config_path: str) -> None:
                                 scale_request = build_order_request(
                                     symbol,
                                     price,
-                                    config.risk,
+                                    config,
                                     atr_value,
                                     open_trade.get("type", decision.trade_direction),
+                                    trend_strength,
                                     lot_size=base_lot,
                                 )
                                 logger.info("Scaling trade for %s: %s", symbol, scale_request)
@@ -752,6 +759,9 @@ def run(config_path: str) -> None:
                         "tp_lock_score": tp_lock_result.score,
                         "tp_lock_passed": tp_lock_passed,
                         "trend_strength": trend_strength,
+                        "tp_price": tp_price,
+                        "sl_price": sl_price,
+                        "rr_ratio": rr_ratio,
                         "time_ok": time_ok,
                         "tp_time_ok": tp_time_ok,
                         "tp_time_success_rate": tp_time_stats.success_rate * 100 if tp_time_stats else None,
@@ -994,20 +1004,12 @@ def run(config_path: str) -> None:
                             request = build_order_request(
                                 symbol,
                                 price,
-                                config.risk,
+                                config,
                                 atr_value,
                                 decision.trade_direction,
+                                trend_strength,
                                 lot_size=lot_size,
                             )
-                            volatility_level = _calculate_volatility_level(df)
-                            tp_distance, sl_distance = adjust_tp_sl(price, atr_value, volatility_level)
-                            if tp_distance > 0 and sl_distance > 0 and config.risk.use_atr:
-                                if decision.trade_direction == "long":
-                                    request["tp"] = price + tp_distance
-                                    request["sl"] = price - sl_distance
-                                else:
-                                    request["tp"] = price - tp_distance
-                                    request["sl"] = price + sl_distance
                             if micro_opportunity and not decision.should_trade:
                                 logger.info("Micro opportunity detected; overriding low score.")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
@@ -1110,6 +1112,9 @@ def run(config_path: str) -> None:
                         symbol=display["symbol"],
                         timeframe=display["timeframe"],
                         price=display["price"],
+                        tp_price=display.get("tp_price"),
+                        sl_price=display.get("sl_price"),
+                        rr_ratio=display.get("rr_ratio"),
                         decision=display["decision"],
                         atr_value=display["atr_value"],
                         min_confidence_score=config.filters.min_confidence_score,

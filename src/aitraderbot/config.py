@@ -73,8 +73,15 @@ class EmailConfig:
 @dataclass(frozen=True)
 class FiltersConfig:
     min_confidence_score: int = 85
+    min_signal_score: int = 85
     min_tp_score: float = 85.0
     max_tp_minutes: int = 10
+
+
+@dataclass(frozen=True)
+class LearningConfig:
+    enabled: bool = True
+    update_interval_minutes: int = 60
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,7 @@ class BotConfig:
     telegram: TelegramConfig
     email: EmailConfig
     filters: FiltersConfig
+    learning: LearningConfig
     strategy_profiles: dict[str, dict[str, Any]]
 
 
@@ -139,8 +147,14 @@ def load_config(path: str) -> BotConfig:
     filters_data = data.get("filters", {}) or {}
     filters_config = {
         "min_confidence_score": int(filters_data.get("min_confidence_score", 85)),
+        "min_signal_score": int(filters_data.get("min_signal_score", 85)),
         "min_tp_score": float(filters_data.get("min_tp_score", 85.0)),
         "max_tp_minutes": int(filters_data.get("max_tp_minutes", 10)),
+    }
+    learning_data = data.get("learning", {}) or {}
+    learning_config = {
+        "enabled": bool(learning_data.get("enabled", True)),
+        "update_interval_minutes": int(learning_data.get("update_interval_minutes", 60)),
     }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(
@@ -156,5 +170,6 @@ def load_config(path: str) -> BotConfig:
         telegram=TelegramConfig(**telegram_config),
         email=EmailConfig(**email_config),
         filters=FiltersConfig(**filters_config),
+        learning=LearningConfig(**learning_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )

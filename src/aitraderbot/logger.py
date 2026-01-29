@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .commentary import generate_trade_comment
@@ -32,7 +32,7 @@ TRADE_HEADERS = [
 
 def log_trade(trade_data: dict) -> str:
     trade_payload = trade_data.copy()
-    trade_payload.setdefault("timestamp", datetime.utcnow().isoformat())
+    trade_payload.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
     trade_payload["signals"] = _format_signals(trade_payload.get("signals"))
     trade_payload["commentary"] = generate_trade_comment(trade_payload)
 

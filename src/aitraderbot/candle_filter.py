@@ -29,7 +29,7 @@ def _is_impulsive(row: pd.Series) -> bool:
     if total <= 0:
         return False
     body_ratio = body / total
-    return body_ratio >= 0.6 and total >= 2 * body
+    return body_ratio >= 0.6
 
 
 def _is_engulfing(prev: pd.Series, curr: pd.Series) -> bool:

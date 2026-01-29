@@ -1,6 +1,6 @@
 # AI Trader Bot (MT5)
 
-This repository contains a Python-based MetaTrader 5 trading bot scaffold for GOLD (XAUUSD) on XMGlobal accounts. It is designed to run on a Windows-based VDS with MT5 installed.
+This repository contains a Python-based MetaTrader 5 trading bot scaffold for GOLD on XMGlobal accounts. It is designed to run on a Windows-based VDS with MT5 installed.
 
 > ⚠️ **Important:** Trading is risky and no strategy can guarantee a fixed win rate. This scaffold focuses on structure, observability, and configurability rather than promises of performance.
 

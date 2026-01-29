@@ -3,8 +3,8 @@ account:
   password: "CHANGE_ME"
   server: "XMGlobal-Real"
 
-symbol: "XAUUSD"
-symbols: ["XAUUSD", "US100", "GBPUSD"]
+symbol: "GOLD"
+symbols: ["GOLD", "US100", "GBPUSD"]
 
 timeframe: "M5"
 

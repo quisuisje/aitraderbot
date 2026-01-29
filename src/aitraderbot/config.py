@@ -86,6 +86,16 @@ class LearningConfig:
 
 
 @dataclass(frozen=True)
+class ExecutionConfig:
+    interval_seconds: int = 30
+    enable_auto_trade: bool = True
+    enable_end_of_day_routines: bool = True
+    max_cpu_load_ratio: float = 1.0
+    max_consecutive_sl: int = 3
+    notify_errors: bool = False
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
@@ -100,6 +110,7 @@ class BotConfig:
     email: EmailConfig
     filters: FiltersConfig
     learning: LearningConfig
+    execution: ExecutionConfig
     strategy_profiles: dict[str, dict[str, Any]]
 
 
@@ -160,6 +171,17 @@ def load_config(path: str) -> BotConfig:
             learning_data.get("signal_weight_adjustment_rate", 0.1)
         ),
     }
+    execution_data = data.get("execution", {}) or {}
+    execution_config = {
+        "interval_seconds": int(execution_data.get("interval_seconds", 30)),
+        "enable_auto_trade": bool(execution_data.get("enable_auto_trade", True)),
+        "enable_end_of_day_routines": bool(
+            execution_data.get("enable_end_of_day_routines", True)
+        ),
+        "max_cpu_load_ratio": float(execution_data.get("max_cpu_load_ratio", 1.0)),
+        "max_consecutive_sl": int(execution_data.get("max_consecutive_sl", 3)),
+        "notify_errors": bool(execution_data.get("notify_errors", False)),
+    }
     symbols = data.get("symbols") or [data["symbol"]]
     return BotConfig(
         account=AccountConfig(**data["account"]),
@@ -175,5 +197,6 @@ def load_config(path: str) -> BotConfig:
         email=EmailConfig(**email_config),
         filters=FiltersConfig(**filters_config),
         learning=LearningConfig(**learning_config),
+        execution=ExecutionConfig(**execution_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )

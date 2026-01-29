@@ -10,6 +10,14 @@ timeframe: "M5"
 
 backtest_mode: false
 
+execution:
+  interval_seconds: 30
+  enable_auto_trade: true
+  enable_end_of_day_routines: true
+  max_cpu_load_ratio: 1.0
+  max_consecutive_sl: 3
+  notify_errors: false
+
 risk:
   max_positions: 1
   lot_size: 0.1

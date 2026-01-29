@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aitraderbot"
 version = "1.0.0"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 dependencies = [
     "MetaTrader5==5.0.4874",
     "numpy==1.26.4",
@@ -13,6 +13,9 @@ dependencies = [
     "PyYAML==6.0.2",
     "rich==13.7.1",
 ]
+
+[project.scripts]
+aitraderbot = "aitraderbot.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

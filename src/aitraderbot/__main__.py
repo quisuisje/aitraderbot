@@ -1,5 +1,9 @@
 from .main import run
 
 
-if __name__ == "__main__":
+def main():
     run("config.yaml")
+
+
+if __name__ == "__main__":
+    main()

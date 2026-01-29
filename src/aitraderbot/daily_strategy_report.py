@@ -9,7 +9,7 @@ import pandas as pd
 
 from .config import load_config
 from .missed_trade_analyzer import analyze_missed_trades, suggest_threshold_adjustments
-from .notifier import build_daily_report_message, send_telegram
+from .notifier import notify_daily_report, set_config_path
 
 TRADES_PATH = Path("trades.csv")
 MISSED_TRADES_PATH = Path("missed_trades.csv")
@@ -96,9 +96,8 @@ def save_report(report_text: str, report_date: date | None = None, output_dir: P
 
 
 def send_to_telegram(report_text: str, config_path: Path | str) -> None:
-    config = load_config(str(config_path))
-    message = build_daily_report_message(report_text)
-    send_telegram(config.telegram, message)
+    set_config_path(str(config_path))
+    notify_daily_report(report_text)
 
 
 def _load_thresholds(config_path: Path | str | None) -> dict[str, float]:

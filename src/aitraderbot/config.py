@@ -76,6 +76,7 @@ class FiltersConfig:
     min_signal_score: int = 85
     min_tp_score: float = 85.0
     max_tp_minutes: int = 10
+    min_tp_success_likelihood: float = 0.85
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,9 @@ def load_config(path: str) -> BotConfig:
         "min_signal_score": int(filters_data.get("min_signal_score", 85)),
         "min_tp_score": float(filters_data.get("min_tp_score", 85.0)),
         "max_tp_minutes": int(filters_data.get("max_tp_minutes", 10)),
+        "min_tp_success_likelihood": float(
+            filters_data.get("min_tp_success_likelihood", 0.85)
+        ),
     }
     learning_data = data.get("learning", {}) or {}
     learning_config = {

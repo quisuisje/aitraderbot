@@ -369,8 +369,19 @@ def run(config_path: str) -> None:
     sys.excepthook = _log_unhandled_exception
 
     initialize(config.account)
+    unavailable_symbols: list[str] = []
     for symbol in config.symbols:
-        ensure_symbol(symbol)
+        try:
+            ensure_symbol(symbol)
+        except RuntimeError as exc:
+            logger.warning("Skipping symbol %s: %s", symbol, exc)
+            unavailable_symbols.append(symbol)
+    for symbol in unavailable_symbols:
+        config.symbols.remove(symbol)
+    if not config.symbols:
+        logger.error("No tradeable symbols available, exiting.")
+        shutdown()
+        return
 
     opportunity_started_at: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}
     last_trade_attempt: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}

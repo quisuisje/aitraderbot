@@ -29,7 +29,16 @@ from .mt5_client import (
     send_order,
     shutdown,
 )
-from .notifier import build_daily_report_message, build_trade_message, send_email, send_telegram
+from .notifier import (
+    build_daily_report_message,
+    build_trade_message,
+    notify_skipped_trade,
+    notify_trade_close,
+    notify_trade_open,
+    send_email,
+    send_telegram,
+    set_config_path,
+)
 from .risk import adjust_trailing_stop, calculate_dynamic_lot
 from .risk_heat import adjust_lot_for_risk, calculate_risk_score
 from .recovery import (
@@ -290,6 +299,7 @@ def _simulate_trade_outcome(
 
 def run(config_path: str) -> None:
     config = load_config(config_path)
+    set_config_path(config_path)
     configure_logging(config.logging)
 
     initialize(config.account)
@@ -373,7 +383,7 @@ def run(config_path: str) -> None:
                                     f"Signals: {', '.join(signal_names) if signal_names else 'N/A'}\n"
                                     f"Duration: {duration_min:.1f} min"
                                 )
-                                send_telegram(config.telegram, close_message)
+                                notify_trade_close(symbol, "TIMEOUT", 0.0)
                                 send_email(config.email, f"Trade Closed {symbol}", close_message)
                                 log_trade(
                                     {
@@ -606,6 +616,10 @@ def run(config_path: str) -> None:
                             "tp_score": f"{tp_score:.1f}",
                             "total_score": "0.0",
                         }
+                    )
+                    notify_skipped_trade(
+                        f"Low TP Score\nSignal: {_summarize_signals(decision.signals)}",
+                        tp_score,
                     )
                 tp_confidence_score = calculate_tp_confidence_score(
                     df_for_tp,
@@ -1063,7 +1077,14 @@ def run(config_path: str) -> None:
                                 request["sl"],
                                 risk_score.score,
                             )
-                            send_telegram(config.telegram, message)
+                            notify_trade_open(
+                                symbol,
+                                decision.trade_direction,
+                                price,
+                                request["tp"],
+                                request["sl"],
+                                float(candidate.get("tp_confidence_score", 0.0)),
+                            )
                             send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
                             last_trade_attempt[symbol] = datetime.now()
                             opportunity_started_at[symbol] = None

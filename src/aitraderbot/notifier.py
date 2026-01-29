@@ -2,14 +2,65 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import smtplib
 from email.message import EmailMessage
+from functools import lru_cache
 from urllib import request
 from urllib.error import URLError
 
-from .config import EmailConfig, TelegramConfig
+from .config import EmailConfig, TelegramConfig, load_config
 
 logger = logging.getLogger(__name__)
+_CONFIG_PATH: str | None = None
+_TELEGRAM_MESSAGE_LIMIT = 4000
+
+
+def set_config_path(path: str) -> None:
+    global _CONFIG_PATH
+    _CONFIG_PATH = path
+    _load_bot_config.cache_clear()
+
+
+def _resolve_config_path() -> str:
+    if _CONFIG_PATH:
+        return _CONFIG_PATH
+    return os.getenv("AITRADERBOT_CONFIG_PATH", "config.yaml")
+
+
+@lru_cache(maxsize=4)
+def _load_bot_config(path: str):
+    try:
+        return load_config(path)
+    except (OSError, ValueError, KeyError) as exc:
+        logger.warning("Failed to load config at %s: %s", path, exc)
+        return None
+
+
+def _get_telegram_config() -> TelegramConfig | None:
+    config = _load_bot_config(_resolve_config_path())
+    if not config:
+        return None
+    return config.telegram
+
+
+def _split_message(text: str, limit: int = _TELEGRAM_MESSAGE_LIMIT) -> list[str]:
+    if len(text) <= limit:
+        return [text]
+    chunks = []
+    start = 0
+    while start < len(text):
+        chunks.append(text[start : start + limit])
+        start += limit
+    return chunks
+
+
+def send_telegram_message(text: str) -> None:
+    config = _get_telegram_config()
+    if not config:
+        return
+    for chunk in _split_message(text):
+        send_telegram(config, chunk)
 
 
 def send_telegram(config: TelegramConfig, message: str) -> None:
@@ -50,6 +101,40 @@ def send_email(config: EmailConfig, subject: str, body: str) -> None:
             server.send_message(message)
     except OSError as exc:
         logger.warning("Failed to send email: %s", exc)
+
+
+def notify_trade_open(
+    symbol: str,
+    direction: str,
+    price: float,
+    tp: float,
+    sl: float,
+    score: float,
+) -> None:
+    message = (
+        f"🚀 Trade Opened: {symbol} {direction.upper()}\n"
+        f"Price: {price:.2f}\n"
+        f"TP: {tp:.2f} | SL: {sl:.2f}\n"
+        f"TP Score: {score:.0f} ✅"
+    )
+    send_telegram_message(message)
+
+
+def notify_trade_close(symbol: str, result: str, profit_usd: float) -> None:
+    normalized = result.upper()
+    emoji = "✅" if normalized in {"TP", "PROFIT"} else "⚠️" if normalized == "TIMEOUT" else "❌"
+    message = f"{emoji} Trade Closed ({normalized}): {symbol} {profit_usd:+.2f} USD"
+    send_telegram_message(message)
+
+
+def notify_skipped_trade(reason: str, score: float) -> None:
+    message = f"⚠️ Trade Skipped – Reason: {reason} ({score:.0f})"
+    send_telegram_message(message)
+
+
+def notify_daily_report(text: str) -> None:
+    message = f"📊 Günlük Strateji Raporu\n{text}"
+    send_telegram_message(message)
 
 
 def build_trade_message(

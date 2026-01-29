@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "aitraderbot"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "MetaTrader5==5.0.4874",
+    "numpy==1.26.4",
+    "pandas==2.2.2",
+    "PyYAML==6.0.2",
+    "rich==13.7.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

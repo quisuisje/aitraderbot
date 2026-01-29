@@ -2,6 +2,7 @@ import logging
 from dataclasses import dataclass
 
 import MetaTrader5 as mt5
+import pandas as pd
 
 from .config import AccountConfig
 
@@ -31,7 +32,7 @@ def get_rates(symbol: str, timeframe: int, count: int = 200) -> list[dict]:
     if rates is None:
         logger.warning("No rates returned for %s", symbol)
         return []
-    return rates.tolist()
+    return pd.DataFrame(rates).to_dict("records")
 
 
 def get_tick(symbol: str) -> TickData | None:

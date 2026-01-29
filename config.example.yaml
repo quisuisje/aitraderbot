@@ -64,6 +64,7 @@ filters:
   min_signal_score: 85
   min_tp_score: 85.0
   max_tp_minutes: 10
+  min_tp_success_likelihood: 0.85
 
 learning:
   enabled: true

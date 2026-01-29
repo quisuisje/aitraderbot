@@ -6,12 +6,15 @@ import pandas as pd
 
 from .candle_match import is_candle_pattern_matching
 from .confidence_engine import calculate_confidence_score
-from .config import FeaturesConfig, RiskConfig
+from .config import FeaturesConfig
 from .indicators import IndicatorSignals, calculate_atr, evaluate_indicators
 from .learning import get_dynamic_weights, get_top_signal_combos
 from .regime import MarketRegime, detect_market_regime
 from .signal_heatmap import adjust_score_with_heatmap
 from .time_weight import get_time_weight_adjustment
+from types import SimpleNamespace
+
+from .rr_optimizer import get_dynamic_tp_sl
 from .tp_time_predictor import is_fast_tp_possible
 
 
@@ -149,22 +152,23 @@ def is_tp_duration_fast(
 def build_order_request(
     symbol: str,
     price: float,
-    risk: RiskConfig,
+    config,
     atr: float,
     direction: str,
+    trend_strength: float,
     lot_size: float | None = None,
     deviation: int = 20,
 ) -> dict:
     is_long = direction == "long"
-    if risk.use_atr:
-        sl_distance = atr * risk.atr_multiplier
-        tp_distance = atr * risk.atr_multiplier
-    else:
+    risk = config.risk if hasattr(config, "risk") else config
+    rr_config = SimpleNamespace(risk=risk, trade_direction=direction)
+    tp, sl = get_dynamic_tp_sl(price, trend_strength, atr, rr_config)
+    if tp == price or sl == price:
         sl_distance = risk.stop_loss_points * 0.01
         tp_distance = risk.take_profit_points * 0.01
+        sl = price - sl_distance if is_long else price + sl_distance
+        tp = price + tp_distance if is_long else price - tp_distance
     order_type = mt5.ORDER_TYPE_BUY if is_long else mt5.ORDER_TYPE_SELL
-    sl = price - sl_distance if is_long else price + sl_distance
-    tp = price + tp_distance if is_long else price - tp_distance
     return {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,

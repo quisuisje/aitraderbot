@@ -11,8 +11,11 @@ def configure_logging(config: LoggingConfig) -> None:
     log_path = log_dir / f"{date.today().isoformat()}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    logging.basicConfig(
-        filename=str(log_path),
-        level=getattr(logging, config.level.upper(), logging.INFO),
-        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    )
+    root = logging.getLogger()
+    root.setLevel(getattr(logging, config.level.upper(), logging.INFO))
+    # Remove any existing handlers (e.g. default StreamHandler) so logs
+    # go only to the file and don't pollute the terminal dashboard.
+    root.handlers.clear()
+    handler = logging.FileHandler(str(log_path), encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s"))
+    root.addHandler(handler)

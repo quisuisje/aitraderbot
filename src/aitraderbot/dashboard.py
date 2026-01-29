@@ -2,11 +2,23 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from rich.console import Console
+from rich.live import Live
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from .strategy import StrategyDecision
+
+_live: Live | None = None
+_console = Console()
+
+
+def get_live() -> Live:
+    """Return a singleton Live display instance."""
+    global _live
+    if _live is None:
+        _live = Live(console=_console, refresh_per_second=4, screen=True)
+    return _live
 
 
 @dataclass(frozen=True)
@@ -55,7 +67,6 @@ class DashboardState:
 
 
 def render_dashboard(state: DashboardState) -> None:
-    console = Console()
     table = Table(title="AI Trader Bot Live")
     table.add_column("Field", style="bold cyan")
     table.add_column("Value", style="white")
@@ -206,8 +217,8 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Trend", "Long" if state.decision.trade_direction == "long" else "Short")
     table.add_row("Updated", state.last_update.strftime("%Y-%m-%d %H:%M:%S"))
 
-    console.clear()
-    console.print(Panel.fit(table))
+    live = get_live()
+    live.update(Panel.fit(table))
 
 
 def _render_trade_power_bar(power: float) -> Text:

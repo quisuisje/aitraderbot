@@ -13,7 +13,7 @@ import pandas as pd
 
 from .adaptive_signal_scorer import get_top_signal, load_weights, score_signals, update_weights_periodically
 from .config import load_config
-from .dashboard import DashboardState, render_dashboard
+from .dashboard import DashboardState, get_live, render_dashboard
 from .indicators import calculate_atr, normalize_rates
 from .learning import record_trade_result, update_signal_weights
 from .daily_strategy_report import generate_daily_report, save_report, send_to_telegram
@@ -395,7 +395,9 @@ def run(config_path: str) -> None:
     last_config_opt_date: date | None = None
     last_end_of_day_date: date | None = None
 
+    live = get_live()
     try:
+        live.start()
         while True:
             now = datetime.now(timezone.utc)
             if not config.backtest_mode and not _ensure_mt5_connection(config.account):
@@ -1379,6 +1381,7 @@ def run(config_path: str) -> None:
                 last_report_date = current_date
             time.sleep(data_check_seconds)
     finally:
+        live.stop()
         shutdown()
 
 

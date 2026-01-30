@@ -4,33 +4,33 @@ account:
   server: "XMGlobal-Real"
 
 symbol: "GOLD"
-symbols: ["GOLD", "US100", "GBPUSD"]
+symbols: ["GOLD"]
 
-timeframe: "M5"
+timeframe: "M1"
 
 backtest_mode: false
 
 execution:
-  interval_seconds: 30
+  interval_seconds: 10
   enable_auto_trade: true
   enable_end_of_day_routines: true
   max_cpu_load_ratio: 1.0
-  max_consecutive_sl: 3
+  max_consecutive_sl: 5
   notify_errors: false
 
 risk:
-  max_positions: 1
-  lot_size: 0.1
+  max_positions: 3
+  lot_size: 0.01
   use_atr: true
-  atr_multiplier: 1.2
-  time_limit_minutes: 10
-  cooldown_minutes: 3
-  atr_high_threshold: 2.0
-  atr_lot_reduction: 0.5
-  spread_max: 0.3
-  rr_ratio: 2.0
-  min_tp_pips: 30
-  max_tp_pips: 150
+  atr_multiplier: 0.8
+  time_limit_minutes: 15
+  cooldown_minutes: 1
+  atr_high_threshold: 5.0
+  atr_lot_reduction: 0.3
+  spread_max: 5.0
+  rr_ratio: 1.0
+  min_tp_pips: 3
+  max_tp_pips: 30
 
 features:
   use_fvg: true
@@ -42,34 +42,40 @@ features:
 
 strategy_profiles:
   london:
-    start: "08:00"
+    start: "07:00"
     end: "12:00"
     use_fvg: true
     use_stochastic: true
-  ny:
-    start: "14:00"
-    end: "18:00"
     use_bollinger: true
     use_volume: true
+    use_breakout: true
+  ny:
+    start: "13:00"
+    end: "22:00"
+    use_fvg: true
+    use_stochastic: true
+    use_bollinger: true
+    use_volume: true
+    use_breakout: true
 
 dashboard:
-  refresh_seconds: 60
+  refresh_seconds: 10
 
 logging:
   file: "logs/bot.log"
   level: "INFO"
 
 filters:
-  min_confidence_score: 25
-  min_signal_score: 25
-  min_tp_score: 10.0
-  max_tp_minutes: 10
-  min_tp_success_likelihood: 0.85
+  min_confidence_score: 10
+  min_signal_score: 10
+  min_tp_score: 5.0
+  max_tp_minutes: 30
+  min_tp_success_likelihood: 0.30
 
 learning:
   enabled: true
-  update_interval_minutes: 60
-  signal_weight_adjustment_rate: 0.1
+  update_interval_minutes: 30
+  signal_weight_adjustment_rate: 0.15
 
 telegram:
   enabled: true

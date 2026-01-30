@@ -15,13 +15,13 @@ def evaluate_trade_guard(
     tp_distance: float,
     spread_pips: float | None,
 ) -> TradeGuardResult:
-    if spread_pips is not None and spread_pips > 2.0:
+    if spread_pips is not None and spread_pips > 5.0:
         return TradeGuardResult(False, "🛡️ SL Guard Active – Spread too high, skipping trade")
-    if atr > 0 and sl_distance < atr * 0.3:
+    if atr > 0 and sl_distance < atr * 0.1:
         return TradeGuardResult(False, "🛡️ SL Guard Active – SL too close to ATR, skipping trade")
     if sl_distance <= 0 or tp_distance <= 0:
         return TradeGuardResult(False, "🛡️ SL Guard Active – Invalid TP/SL distances")
     rr_ratio = tp_distance / sl_distance
-    if rr_ratio < 1.5:
+    if rr_ratio < 0.5:
         return TradeGuardResult(False, "🛡️ SL Guard Active – Risk/Reward too low, skipping trade")
     return TradeGuardResult(True, "🛡️ SL Guard Active – Passed")

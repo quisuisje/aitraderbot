@@ -159,12 +159,12 @@ def load_config(path: str) -> BotConfig:
     }
     filters_data = data.get("filters", {}) or {}
     filters_config = {
-        "min_confidence_score": int(filters_data.get("min_confidence_score", 85)),
-        "min_signal_score": int(filters_data.get("min_signal_score", 85)),
-        "min_tp_score": float(filters_data.get("min_tp_score", 85.0)),
-        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 10)),
+        "min_confidence_score": int(filters_data.get("min_confidence_score", 10)),
+        "min_signal_score": int(filters_data.get("min_signal_score", 10)),
+        "min_tp_score": float(filters_data.get("min_tp_score", 5.0)),
+        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 30)),
         "min_tp_success_likelihood": float(
-            filters_data.get("min_tp_success_likelihood", 0.85)
+            filters_data.get("min_tp_success_likelihood", 0.30)
         ),
     }
     learning_data = data.get("learning", {}) or {}

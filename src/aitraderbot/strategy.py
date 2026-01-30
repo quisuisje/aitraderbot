@@ -34,10 +34,10 @@ def evaluate_strategy(
     df: pd.DataFrame,
     features: FeaturesConfig,
     timestamp: datetime | None = None,
-    score_threshold: float = 2.2,
+    score_threshold: float = 0.8,
     atr_mean: float | None = None,
     spread_pips: float | None = None,
-    min_confidence_score: int = 85,
+    min_confidence_score: int = 10,
     history_df: pd.DataFrame | None = None,
 ) -> StrategyDecision:
     signals = evaluate_indicators(df)
@@ -47,36 +47,25 @@ def evaluate_strategy(
 
     total_score = 0.0
 
-    if regime.is_trending:
-        if features.use_fvg and signals.fvg:
-            active_signals.append("FVG")
-            total_score += weights["fvg"]
-        if signals.ema_20 and signals.ema_50:
-            active_signals.append("EMA Trend")
-            total_score += 0.4
-    elif regime.is_range:
-        if features.use_bollinger and signals.bollinger:
-            active_signals.append("Bollinger")
-            total_score += weights["bollinger"]
-        if features.use_stochastic and signals.stochastic:
-            active_signals.append("Stochastic")
-            total_score += weights["stochastic"]
-    else:
-        if features.use_fvg and signals.fvg:
-            active_signals.append("FVG")
-            total_score += weights["fvg"]
-        if features.use_stochastic and signals.stochastic:
-            active_signals.append("Stochastic")
-            total_score += weights["stochastic"]
-        if features.use_bollinger and signals.bollinger:
-            active_signals.append("Bollinger")
-            total_score += weights["bollinger"]
-        if features.use_volume and signals.volume:
-            active_signals.append("Volume")
-            total_score += weights["volume"]
-        if features.use_breakout and signals.breakout:
-            active_signals.append("Breakout")
-            total_score += weights["breakout"]
+    # Score ALL signals in ALL regimes for aggressive micro scalping
+    if features.use_fvg and signals.fvg:
+        active_signals.append("FVG")
+        total_score += weights["fvg"]
+    if features.use_stochastic and signals.stochastic:
+        active_signals.append("Stochastic")
+        total_score += weights["stochastic"]
+    if features.use_bollinger and signals.bollinger:
+        active_signals.append("Bollinger")
+        total_score += weights["bollinger"]
+    if features.use_volume and signals.volume:
+        active_signals.append("Volume")
+        total_score += weights["volume"]
+    if features.use_breakout and signals.breakout:
+        active_signals.append("Breakout")
+        total_score += weights["breakout"]
+    if signals.ema_20 and signals.ema_50:
+        active_signals.append("EMA Trend")
+        total_score += 0.4
 
     heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
     total_score = heatmap_adjustment.adjusted_score
@@ -125,7 +114,8 @@ def evaluate_strategy(
         reason = f"{reason} | Confidence: {confidence.score:.0f}/100"
     if should_trade:
         reason = f"{reason} | Score: {total_score:.2f}"
-    if confidence.score < min_confidence_score or (active_signals and not candle_match):
+    # Only block on confidence, candle mismatch is informational for micro scalping
+    if confidence.score < min_confidence_score:
         should_trade = False
     trade_power_index = _calculate_trade_power_index(df, signals, total_score, weights)
     return StrategyDecision(

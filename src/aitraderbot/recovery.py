@@ -64,7 +64,7 @@ def update_recovery_state(result: str) -> RecoveryState:
     return state
 
 
-def recovery_score_threshold(base_threshold: float = 2.2, bump: float = 0.6) -> float:
+def recovery_score_threshold(base_threshold: float = 0.8, bump: float = 0.4) -> float:
     return base_threshold + bump
 
 

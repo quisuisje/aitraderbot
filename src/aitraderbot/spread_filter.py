@@ -8,7 +8,7 @@ from .mt5_client import TickData
 
 SPREAD_LOG_PATH = Path("spread.csv")
 SPREAD_HEADERS = ["timestamp", "symbol", "spread_pips"]
-MAX_SPREAD_PIPS = 2.0
+MAX_SPREAD_PIPS = 5.0
 
 
 def calculate_spread_pips(symbol: str, tick: TickData) -> float:

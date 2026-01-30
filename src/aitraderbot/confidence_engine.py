@@ -19,7 +19,7 @@ def calculate_confidence_score(
     spread_pips: float | None,
     trade_direction: str,
     timestamp: datetime | None,
-    min_confidence_score: int = 85,
+    min_confidence_score: int = 10,
 ) -> ConfidenceResult:
     score = 0.0
     active_signals = sum(

@@ -834,7 +834,7 @@ def run(config_path: str) -> None:
                 )
                 total_score = min(score_breakdown.total + combo_bonus, 100.0)
                 rr_context = SimpleNamespace(risk=config.risk, trade_direction=decision.trade_direction)
-                tp_price, sl_price = get_dynamic_tp_sl(price, trend_strength, atr_value, rr_context)
+                tp_price, sl_price = get_dynamic_tp_sl(price, trend_strength, atr_value, rr_context, symbol=symbol)
                 tp_rr_distance = abs(tp_price - price)
                 sl_rr_distance = abs(price - sl_price)
                 rr_ratio = tp_rr_distance / sl_rr_distance if sl_rr_distance > 0 else None

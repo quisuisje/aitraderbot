@@ -28,9 +28,9 @@ risk:
   atr_high_threshold: 5.0
   atr_lot_reduction: 0.3
   spread_max: 5.0
-  rr_ratio: 1.0
-  min_tp_pips: 3
-  max_tp_pips: 30
+  rr_ratio: 1.5
+  min_tp_pips: 300
+  max_tp_pips: 1500
 
 features:
   use_fvg: true

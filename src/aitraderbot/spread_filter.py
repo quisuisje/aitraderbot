@@ -9,6 +9,8 @@ from .mt5_client import TickData
 SPREAD_LOG_PATH = Path("spread.csv")
 SPREAD_HEADERS = ["timestamp", "symbol", "spread_pips"]
 MAX_SPREAD_PIPS = 5.0
+# GOLD/XAUUSD icin daha genis spread limiti (broker'a gore 2 pip dar kalabilir)
+GOLD_SPREAD_PIPS = 10.0
 
 
 def calculate_spread_pips(symbol: str, tick: TickData) -> float:
@@ -17,7 +19,9 @@ def calculate_spread_pips(symbol: str, tick: TickData) -> float:
     return spread / pip_value if pip_value else 0.0
 
 
-def is_spread_allowed(spread_pips: float, max_pips: float = MAX_SPREAD_PIPS) -> bool:
+def is_spread_allowed(spread_pips: float, max_pips: float = MAX_SPREAD_PIPS, symbol: str | None = None) -> bool:
+    if symbol and symbol.upper() in {"GOLD", "XAUUSD"}:
+        return spread_pips <= max(max_pips, GOLD_SPREAD_PIPS)
     return spread_pips <= max_pips
 
 

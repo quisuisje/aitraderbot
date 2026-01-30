@@ -18,7 +18,7 @@ class RiskConfig:
     lot_size: float
     use_atr: bool = True
     atr_multiplier: float = 1.2
-    time_limit_minutes: int = 10
+    time_limit_minutes: int = 60
     cooldown_minutes: int = 3
     stop_loss_points: int = 200
     take_profit_points: int = 300
@@ -125,7 +125,7 @@ def load_config(path: str) -> BotConfig:
     risk_data = {
         "use_atr": True,
         "atr_multiplier": 1.2,
-        "time_limit_minutes": 10,
+        "time_limit_minutes": 60,
         "cooldown_minutes": 3,
         "atr_high_threshold": 0.0,
         "atr_lot_reduction": 0.5,

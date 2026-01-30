@@ -557,8 +557,7 @@ def run(config_path: str) -> None:
                         )
                         tp_score = float(tp_result["tp_score"])
                         if tp_score < config.filters.min_tp_score:
-                            logger.info("TP score below threshold, skipped (%.1f)", tp_score)
-                            continue
+                            logger.info("TP score below threshold (%.1f), log-only - devam ediliyor", tp_score)
                         tp_lock_result = evaluate_tp_lock(
                             subset,
                             simulated_decision.signals,
@@ -568,8 +567,7 @@ def run(config_path: str) -> None:
                         )
                         log_tp_lock_decision(symbol, tp_lock_result, timestamp=bar_time)
                         if not tp_lock_result.passed:
-                            logger.info("TP lock skoru düşük (%.1f), işlem atlandı", tp_lock_result.score)
-                            continue
+                            logger.info("TP lock skoru düşük (%.1f), log-only - devam ediliyor", tp_lock_result.score)
                         if not simulated_decision.should_trade:
                             continue
                         result, duration, pip_change = _simulate_trade_outcome(
@@ -708,21 +706,7 @@ def run(config_path: str) -> None:
                 tp_score = float(tp_result["tp_score"])
                 tp_passed = tp_score >= config.filters.min_tp_score
                 if not tp_passed:
-                    logger.info("TP score below threshold, skipped (%.1f)", tp_score)
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": symbol,
-                            "signals": _summarize_signals(decision.signals),
-                            "reason": "TP score below threshold, skipped",
-                            "tp_score": f"{tp_score:.1f}",
-                            "total_score": "0.0",
-                        }
-                    )
-                    notify_skipped_trade(
-                        f"Low TP Score\nSignal: {_summarize_signals(decision.signals)}",
-                        tp_score,
-                    )
+                    logger.info("TP score below threshold (%.1f), log-only - devam ediliyor", tp_score)
                 tp_confidence_score = calculate_tp_confidence_score(
                     df_for_tp,
                     decision.signals,
@@ -917,29 +901,40 @@ def run(config_path: str) -> None:
             for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
                 if item["decision"].trade_direction == "none":
                     continue
+                is_micro = item["micro_opportunity"]
                 should_trade = item["decision"].should_trade or (
-                    item["micro_opportunity"]
+                    is_micro
                     and item["decision"].confidence_score >= config.filters.min_confidence_score
                 )
                 if not should_trade:
                     continue
-                # Only enforce trade_guard (spread/SL/RR safety) as hard blocker
+                # micro_opportunity: trade_guard dahil katı kuralları atla, sadece logla
                 trade_guard = item.get("trade_guard")
                 if trade_guard and not trade_guard.passed:
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": item["symbol"],
-                            "signals": _summarize_signals(item["decision"].signals),
-                            "reason": trade_guard.reason,
-                            "tp_score": f"{item['tp_score']:.1f}",
-                            "total_score": f"{item['total_score']:.1f}",
-                        }
-                    )
-                    continue
+                    if is_micro:
+                        logger.info(
+                            "Micro opportunity: trade_guard atlandi (%s) - %s",
+                            item["symbol"],
+                            trade_guard.reason,
+                        )
+                    else:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": trade_guard.reason,
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
                 # Log non-blocking info for diagnostics
                 if not item.get("trend_ok", True):
-                    logger.info("Trend uyumu zayif (%s), devam ediliyor", item["symbol"])
+                    if is_micro:
+                        logger.info("Micro opportunity: trend uyumu zayif (%s), bypass ediliyor", item["symbol"])
+                    else:
+                        logger.info("Trend uyumu zayif (%s), devam ediliyor", item["symbol"])
                 if not item.get("tp_speed_ok", True):
                     logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
                 if not item.get("tp_time_ok", True):
@@ -1026,8 +1021,8 @@ def run(config_path: str) -> None:
                             logger.info("Spread too high for %s, skipping trade", symbol)
                         elif risk_score.mode == "block":
                             logger.info("Risk score too high for %s (%.1f), skipping trade", symbol, risk_score.score)
-                        elif spread_pips is not None and not is_spread_allowed(spread_pips):
-                            logger.info("Spread above 2 pip for %s (%.2f), skipping trade", symbol, spread_pips)
+                        elif spread_pips is not None and not is_spread_allowed(spread_pips, max_pips=config.risk.spread_max, symbol=symbol):
+                            logger.info("Spread too high for %s (%.2f pips, max=%.1f), skipping trade", symbol, spread_pips, config.risk.spread_max)
                         elif decision.confidence_score < config.filters.min_confidence_score:
                             logger.info(
                                 "Low confidence for %s (%.0f < %s), skipping trade",

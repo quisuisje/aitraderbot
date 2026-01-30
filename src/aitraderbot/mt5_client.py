@@ -69,6 +69,42 @@ def get_open_positions_total() -> int:
 
 
 def send_order(request: dict) -> mt5.OrderSendResult | None:
-    # Gerçek işlem gönderimi kapalı: sadece loglanır.
-    logger.info("Trade execution disabled. Request logged only: %s", request)
-    return None
+    # Risk doğrulaması: zorunlu alanları kontrol et
+    required_keys = {"action", "symbol", "volume", "type", "sl", "tp"}
+    missing = required_keys - request.keys()
+    if missing:
+        logger.error("Order request missing required fields: %s", missing)
+        return None
+
+    volume = request.get("volume", 0)
+    if volume <= 0 or volume > 1.0:
+        logger.error("Order volume out of safe range: %.4f (must be 0 < vol <= 1.0)", volume)
+        return None
+
+    sl = request.get("sl", 0)
+    tp = request.get("tp", 0)
+    price = request.get("price", 0)
+    if sl == 0 or tp == 0:
+        logger.error("Order rejected: SL and TP must be set (sl=%.5f, tp=%.5f)", sl, tp)
+        return None
+
+    logger.info("Sending LIVE order: %s", request)
+    result = mt5.order_send(request)
+    if result is None:
+        logger.error("order_send returned None, last_error: %s", mt5.last_error())
+        return None
+    if result.retcode != mt5.TRADE_RETCODE_DONE:
+        logger.error(
+            "Order failed: retcode=%s, comment=%s, request=%s",
+            result.retcode,
+            result.comment,
+            request,
+        )
+    else:
+        logger.info(
+            "Order executed: ticket=%s, volume=%.2f, price=%.5f",
+            result.order,
+            result.volume,
+            result.price,
+        )
+    return result

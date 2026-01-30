@@ -23,7 +23,7 @@ risk:
   lot_size: 0.01
   use_atr: true
   atr_multiplier: 0.8
-  time_limit_minutes: 15
+  time_limit_minutes: 60
   cooldown_minutes: 1
   atr_high_threshold: 5.0
   atr_lot_reduction: 0.3

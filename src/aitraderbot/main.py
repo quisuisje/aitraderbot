@@ -780,7 +780,7 @@ def run(config_path: str) -> None:
                 if decision.trade_direction in {"long", "short"}:
                     tp_target = price + tp_distance if decision.trade_direction == "long" else price - tp_distance
                     tp_reachable = is_tp_reachable(price, tp_target, atr_series, tick)
-                trade_guard = evaluate_trade_guard(atr_value, sl_distance, tp_distance, spread_pips)
+                trade_guard = evaluate_trade_guard(atr_value, sl_distance, tp_distance, spread_pips, symbol=symbol)
                 if decision.trade_direction not in {"long", "short"}:
                     trade_guard = TradeGuardResult(True, "🛡️ SL Guard Active – Waiting")
                 trend_ok = is_trade_in_trend_direction(df, decision.trade_direction)
@@ -1046,79 +1046,82 @@ def run(config_path: str) -> None:
                                 logger.info("Micro opportunity detected; overriding low score.")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             logger.info("Order request: %s", request)
-                            send_order(request)
-                            signal_list = [
-                                name
-                                for name, active in {
-                                    "FVG": decision.signals.fvg,
-                                    "Stochastic": decision.signals.stochastic,
-                                    "Bollinger": decision.signals.bollinger,
-                                    "Volume": decision.signals.volume,
-                                    "Breakout": decision.signals.breakout,
-                                }.items()
-                                if active
-                            ]
-                            message = build_trade_message(
-                                symbol,
-                                decision.trade_direction.upper(),
-                                signal_list,
-                                decision.score,
-                                request["tp"],
-                                request["sl"],
-                                risk_score.score,
-                            )
-                            notify_trade_open(
-                                symbol,
-                                decision.trade_direction,
-                                price,
-                                request["tp"],
-                                request["sl"],
-                                float(candidate.get("tp_confidence_score", 0.0)),
-                            )
-                            send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
+                            order_result = send_order(request)
                             last_trade_attempt[symbol] = datetime.now(timezone.utc)
-                            opportunity_started_at[symbol] = None
-                            record_trade_result(
-                                signals=decision.signals,
-                                score=decision.score,
-                                result="open",
-                                duration_min=0.0,
-                                open_time=datetime.now(timezone.utc),
-                            )
-                            log_tp_history(
-                                timestamp=datetime.now(timezone.utc),
-                                signals=signal_list,
-                                atr=atr_value,
-                                tp_minutes=None,
-                                tp_score=float(candidate.get("tp_confidence_score", 0.0)),
-                                confidence_score=decision.confidence_score,
-                                result="open",
-                            )
-                            open_trade_payload = {
-                                "ticket": int(datetime.now(timezone.utc).timestamp()),
-                                "open_time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": symbol,
-                                "type": decision.trade_direction,
-                                "signals": {
-                                    "fvg": decision.signals.fvg,
-                                    "stochastic": decision.signals.stochastic,
-                                    "bollinger": decision.signals.bollinger,
-                                    "volume": decision.signals.volume,
-                                    "breakout": decision.signals.breakout,
-                                },
-                                "score": decision.score,
-                                "confidence_score": decision.confidence_score,
-                                "tp_confidence_score": float(candidate.get("tp_confidence_score", 0.0)),
-                                "tp_score": float(candidate.get("tp_score", 0.0)),
-                                "open_price": price,
-                                "tp": request["tp"],
-                                "sl": request["sl"],
-                                "atr": atr_value,
-                                "tp_distance": float(candidate.get("tp_distance", 0.0)),
-                                "scaled": False,
-                            }
-                            open_trades[symbol] = open_trade_payload
-                            _save_open_trades(open_trades)
+                            if order_result is None or order_result.retcode != mt5.TRADE_RETCODE_DONE:
+                                logger.warning("Order failed for %s, not recording trade state", symbol)
+                            else:
+                                signal_list = [
+                                    name
+                                    for name, active in {
+                                        "FVG": decision.signals.fvg,
+                                        "Stochastic": decision.signals.stochastic,
+                                        "Bollinger": decision.signals.bollinger,
+                                        "Volume": decision.signals.volume,
+                                        "Breakout": decision.signals.breakout,
+                                    }.items()
+                                    if active
+                                ]
+                                message = build_trade_message(
+                                    symbol,
+                                    decision.trade_direction.upper(),
+                                    signal_list,
+                                    decision.score,
+                                    request["tp"],
+                                    request["sl"],
+                                    risk_score.score,
+                                )
+                                notify_trade_open(
+                                    symbol,
+                                    decision.trade_direction,
+                                    price,
+                                    request["tp"],
+                                    request["sl"],
+                                    float(candidate.get("tp_confidence_score", 0.0)),
+                                )
+                                send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
+                                opportunity_started_at[symbol] = None
+                                record_trade_result(
+                                    signals=decision.signals,
+                                    score=decision.score,
+                                    result="open",
+                                    duration_min=0.0,
+                                    open_time=datetime.now(timezone.utc),
+                                )
+                                log_tp_history(
+                                    timestamp=datetime.now(timezone.utc),
+                                    signals=signal_list,
+                                    atr=atr_value,
+                                    tp_minutes=None,
+                                    tp_score=float(candidate.get("tp_confidence_score", 0.0)),
+                                    confidence_score=decision.confidence_score,
+                                    result="open",
+                                )
+                                open_trade_payload = {
+                                    "ticket": int(datetime.now(timezone.utc).timestamp()),
+                                    "open_time": datetime.now(timezone.utc).isoformat(),
+                                    "symbol": symbol,
+                                    "type": decision.trade_direction,
+                                    "signals": {
+                                        "fvg": decision.signals.fvg,
+                                        "stochastic": decision.signals.stochastic,
+                                        "bollinger": decision.signals.bollinger,
+                                        "volume": decision.signals.volume,
+                                        "breakout": decision.signals.breakout,
+                                    },
+                                    "score": decision.score,
+                                    "confidence_score": decision.confidence_score,
+                                    "tp_confidence_score": float(candidate.get("tp_confidence_score", 0.0)),
+                                    "tp_score": float(candidate.get("tp_score", 0.0)),
+                                    "open_price": price,
+                                    "tp": request["tp"],
+                                    "sl": request["sl"],
+                                    "atr": atr_value,
+                                    "tp_distance": float(candidate.get("tp_distance", 0.0)),
+                                    "scaled": False,
+                                }
+                                open_trades[symbol] = open_trade_payload
+                                _save_open_trades(open_trades)
                     elif open_trade is not None:
                         logger.info("Trade already in progress for %s, skipping new entry", symbol)
                     else:

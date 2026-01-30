@@ -14,8 +14,10 @@ def evaluate_trade_guard(
     sl_distance: float,
     tp_distance: float,
     spread_pips: float | None,
+    symbol: str | None = None,
 ) -> TradeGuardResult:
-    if spread_pips is not None and spread_pips > 5.0:
+    spread_limit = 10.0 if symbol and symbol.upper() in {"GOLD", "XAUUSD"} else 5.0
+    if spread_pips is not None and spread_pips > spread_limit:
         return TradeGuardResult(False, "🛡️ SL Guard Active – Spread too high, skipping trade")
     if atr > 0 and sl_distance < atr * 0.1:
         return TradeGuardResult(False, "🛡️ SL Guard Active – SL too close to ATR, skipping trade")

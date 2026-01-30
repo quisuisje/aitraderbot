@@ -6,12 +6,28 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any) -> tuple[float, float]:
+def _pip_value_for_symbol(symbol: str | None) -> float:
+    """Return the pip value for a given symbol.
+
+    GOLD/XAUUSD uses 0.01 (1 pip = $0.01 price movement).
+    JPY pairs use 0.01, standard forex uses 0.0001.
+    """
+    if not symbol:
+        return 0.01
+    upper = symbol.upper()
+    if upper in {"GOLD", "XAUUSD"}:
+        return 0.01
+    if "JPY" in upper:
+        return 0.01
+    return 0.0001
+
+
+def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any, symbol: str | None = None) -> tuple[float, float]:
     risk = getattr(config, "risk", config)
     rr_ratio = float(getattr(risk, "rr_ratio", 2.0))
     min_tp_pips = float(getattr(risk, "min_tp_pips", 0.0))
     max_tp_pips = float(getattr(risk, "max_tp_pips", 0.0))
-    pip_value = 0.01
+    pip_value = _pip_value_for_symbol(symbol)
     min_tp_distance = min_tp_pips * pip_value if min_tp_pips > 0 else 0.0
     max_tp_distance = max_tp_pips * pip_value if max_tp_pips > 0 else 0.0
 

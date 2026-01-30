@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .rr_optimizer import _pip_value_for_symbol
+
 logger = logging.getLogger(__name__)
 
 HEALTH_LOG_PATH = Path("logs/feature_health.json")
@@ -207,36 +209,42 @@ def _check_config_sanity(config) -> list[FeatureHealthEntry]:
             message=f"RR oranı normal: {risk.rr_ratio}",
         ))
 
-    # TP pip limits for GOLD
+    # TP pip limits per symbol
     symbols = getattr(config, "symbols", [])
-    if "GOLD" in symbols or "XAUUSD" in symbols:
-        if risk.max_tp_pips > 0 and risk.max_tp_pips * 0.01 < 3.0:
-            results.append(FeatureHealthEntry(
-                feature="config:max_tp_pips_gold",
-                status="critical",
-                severity=4,
-                message=f"GOLD için max_tp_pips çok düşük: {risk.max_tp_pips} "
-                        f"(= {risk.max_tp_pips * 0.01:.2f} fiyat mesafesi). "
-                        f"GOLD ATR genelde 5-15 arası, TP buna yakın olmalı",
-                details={
-                    "current_max_tp_pips": risk.max_tp_pips,
-                    "current_distance": risk.max_tp_pips * 0.01,
-                    "recommended_max_tp_pips": 1000,
-                },
-            ))
-        if risk.min_tp_pips > 0 and risk.min_tp_pips * 0.01 < 1.0:
-            results.append(FeatureHealthEntry(
-                feature="config:min_tp_pips_gold",
-                status="error",
-                severity=3,
-                message=f"GOLD için min_tp_pips çok düşük: {risk.min_tp_pips} "
-                        f"(= {risk.min_tp_pips * 0.01:.2f} fiyat mesafesi). "
-                        f"Spread bile karşılamayabilir",
-                details={
-                    "current_min_tp_pips": risk.min_tp_pips,
-                    "recommended_min_tp_pips": 200,
-                },
-            ))
+    for sym in symbols:
+        pip_val = _pip_value_for_symbol(sym)
+        max_tp_dist = risk.max_tp_pips * pip_val if risk.max_tp_pips > 0 else 0.0
+        min_tp_dist = risk.min_tp_pips * pip_val if risk.min_tp_pips > 0 else 0.0
+        if sym.upper() in ("GOLD", "XAUUSD"):
+            if max_tp_dist > 0 and max_tp_dist < 3.0:
+                results.append(FeatureHealthEntry(
+                    feature=f"config:max_tp_pips_{sym.lower()}",
+                    status="critical",
+                    severity=4,
+                    message=f"{sym} için max_tp_pips çok düşük: {risk.max_tp_pips} "
+                            f"(= {max_tp_dist:.2f} fiyat mesafesi). "
+                            f"GOLD ATR genelde 5-15 arası, TP buna yakın olmalı",
+                    details={
+                        "current_max_tp_pips": risk.max_tp_pips,
+                        "current_distance": max_tp_dist,
+                        "pip_value": pip_val,
+                        "recommended_max_tp_pips": 1500,
+                    },
+                ))
+            if min_tp_dist > 0 and min_tp_dist < 1.0:
+                results.append(FeatureHealthEntry(
+                    feature=f"config:min_tp_pips_{sym.lower()}",
+                    status="error",
+                    severity=3,
+                    message=f"{sym} için min_tp_pips çok düşük: {risk.min_tp_pips} "
+                            f"(= {min_tp_dist:.2f} fiyat mesafesi). "
+                            f"Spread bile karşılamayabilir",
+                    details={
+                        "current_min_tp_pips": risk.min_tp_pips,
+                        "pip_value": pip_val,
+                        "recommended_min_tp_pips": 300,
+                    },
+                ))
 
     # Spread max check
     if risk.spread_max <= 0:
@@ -638,28 +646,30 @@ def _check_rr_config(config) -> list[FeatureHealthEntry]:
     results = []
     risk = config.risk
 
-    # Check pip value calculation for GOLD
+    # Check pip value calculation per symbol
     symbols = getattr(config, "symbols", [])
     for symbol in symbols:
+        pip_val = _pip_value_for_symbol(symbol)
+        tp_max_distance = risk.max_tp_pips * pip_val if risk.max_tp_pips > 0 else float("inf")
+        tp_min_distance = risk.min_tp_pips * pip_val if risk.min_tp_pips > 0 else 0
+
         if symbol.upper() in ("GOLD", "XAUUSD"):
-            # GOLD pip value should be calculated based on ATR, not hardcoded 0.01
-            tp_max_distance = risk.max_tp_pips * 0.01 if risk.max_tp_pips > 0 else float("inf")
             if tp_max_distance < 3.0:
                 results.append(FeatureHealthEntry(
                     feature=f"rr:{symbol}:tp_clamp",
                     status="critical",
                     severity=4,
                     message=f"{symbol} için max TP mesafesi {tp_max_distance:.2f} "
-                            f"(max_tp_pips={risk.max_tp_pips}). GOLD ATR genelde 5-15 arası, "
+                            f"(max_tp_pips={risk.max_tp_pips}, pip={pip_val}). GOLD ATR genelde 5-15 arası, "
                             f"TP bu kadar sıkı olmamalı. TP asla ulaşılamaz",
                     details={
                         "max_tp_pips": risk.max_tp_pips,
                         "max_tp_distance": tp_max_distance,
+                        "pip_value": pip_val,
                         "recommendation": "max_tp_pips=1500 veya daha yüksek yapın",
                     },
                 ))
 
-            tp_min_distance = risk.min_tp_pips * 0.01 if risk.min_tp_pips > 0 else 0
             if 0 < tp_min_distance < 1.0:
                 results.append(FeatureHealthEntry(
                     feature=f"rr:{symbol}:tp_min",
@@ -670,6 +680,7 @@ def _check_rr_config(config) -> list[FeatureHealthEntry]:
                     details={
                         "min_tp_pips": risk.min_tp_pips,
                         "min_tp_distance": tp_min_distance,
+                        "pip_value": pip_val,
                     },
                 ))
 

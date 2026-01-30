@@ -152,7 +152,7 @@ def build_order_request(
     is_long = direction == "long"
     risk = config.risk if hasattr(config, "risk") else config
     rr_config = SimpleNamespace(risk=risk, trade_direction=direction)
-    tp, sl = get_dynamic_tp_sl(price, trend_strength, atr, rr_config)
+    tp, sl = get_dynamic_tp_sl(price, trend_strength, atr, rr_config, symbol=symbol)
     if tp == price or sl == price:
         sl_distance = risk.stop_loss_points * 0.01
         tp_distance = risk.take_profit_points * 0.01

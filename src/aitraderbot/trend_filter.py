@@ -8,6 +8,12 @@ logger = logging.getLogger(__name__)
 
 
 def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
+    """Check if the proposed trade direction aligns with the current trend.
+
+    Uses EMA slopes for trend direction and RSI for momentum confirmation.
+    A neutral RSI zone (40-60) is used instead of a hard 50 cutoff to avoid
+    over-filtering in choppy/ranging markets.
+    """
     if df.empty or len(df) < 5:
         return True
     ema_20 = df["close"].ewm(span=20, adjust=False).mean()
@@ -17,18 +23,40 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     rsi_value = _calculate_rsi(df)
     trend = _resolve_trend_direction(ema_20_slope, ema_50_slope)
     signal_direction = _normalize_signal(signal)
-    if signal_direction == "buy" and rsi_value < 50:
-        logger.info("Trade direction mismatch with trend, skipped.")
+
+    # RSI neutral zone: 40-60 is considered neutral and does not block trades.
+    # Only extreme RSI values contradict a trade direction.
+    if signal_direction == "buy" and rsi_value < 35:
+        logger.info(
+            "Trade direction mismatch: buy signal with RSI=%.1f (strongly bearish). Skipped.",
+            rsi_value,
+        )
         return False
-    if signal_direction == "sell" and rsi_value > 50:
-        logger.info("Trade direction mismatch with trend, skipped.")
+    if signal_direction == "sell" and rsi_value > 65:
+        logger.info(
+            "Trade direction mismatch: sell signal with RSI=%.1f (strongly bullish). Skipped.",
+            rsi_value,
+        )
         return False
+
+    # EMA trend must strongly contradict the signal to block it
     if trend == "up" and signal_direction == "sell":
-        logger.info("Trade direction mismatch with trend, skipped.")
+        # Allow sell if RSI is overbought (potential reversal)
+        if rsi_value > 70:
+            return True
+        logger.info(
+            "Trade direction mismatch: sell signal in uptrend (EMA). Skipped.",
+        )
         return False
     if trend == "down" and signal_direction == "buy":
-        logger.info("Trade direction mismatch with trend, skipped.")
+        # Allow buy if RSI is oversold (potential reversal)
+        if rsi_value < 30:
+            return True
+        logger.info(
+            "Trade direction mismatch: buy signal in downtrend (EMA). Skipped.",
+        )
         return False
+
     return True
 
 

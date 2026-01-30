@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any) -> tuple[float, float]:
@@ -16,36 +19,63 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     if atr_value <= 0:
         atr_value = min_tp_distance or max_tp_distance
 
-    low_atr_threshold = min_tp_distance or (price * 0.0005)
-    base_sl_distance = atr_value * 1.2 if atr_value > 0 else 0.0
+    # Ensure min/max TP clamps are not tighter than the ATR.
+    # If ATR-based TP would be clamped to < 50% of ATR, the clamp is
+    # clearly misconfigured for this instrument and we ignore it.
+    atr_based_tp_floor = atr_value * 0.5
+    if max_tp_distance > 0 and max_tp_distance < atr_based_tp_floor:
+        logger.warning(
+            "max_tp_pips clamp (%.2f distance) is < 50%% of ATR (%.2f). "
+            "Ignoring max_tp_pips clamp to prevent unreachable TP.",
+            max_tp_distance,
+            atr_value,
+        )
+        max_tp_distance = 0.0  # disable the clamp
+    if min_tp_distance > 0 and min_tp_distance > atr_value * 2.0:
+        logger.warning(
+            "min_tp_pips clamp (%.2f) is > 2x ATR (%.2f). Capping to ATR.",
+            min_tp_distance,
+            atr_value,
+        )
+        min_tp_distance = atr_value
 
-    sl_from_rr = True
-    rr_divisor = rr_ratio
+    low_atr_threshold = min_tp_distance or (price * 0.0005)
 
     if atr_value <= low_atr_threshold:
         tp_distance = atr_value * 1.2
-        rr_divisor = rr_ratio
     elif trend_strength > 80:
         tp_distance = atr_value * 2.0
-        rr_divisor = rr_ratio + 0.5
     elif trend_strength < 40:
         tp_distance = atr_value * 1.0
-        sl_from_rr = False
-        sl_distance = base_sl_distance
     else:
         tp_distance = atr_value * 1.5
-        rr_divisor = rr_ratio
 
+    # Apply clamps only if they are reasonable
     if min_tp_distance > 0:
         tp_distance = max(tp_distance, min_tp_distance)
     if max_tp_distance > 0:
         tp_distance = min(tp_distance, max_tp_distance)
 
-    if sl_from_rr:
-        sl_distance = tp_distance / max(rr_divisor, 0.1)
+    # SL is always derived from TP and RR ratio to guarantee minimum RR
+    sl_distance = tp_distance / max(rr_ratio, 0.5)
+
+    # Ensure SL is at least reasonable relative to ATR
+    min_sl = atr_value * 0.5
+    if sl_distance < min_sl:
+        sl_distance = min_sl
 
     if sl_distance <= 0:
-        sl_distance = tp_distance / max(rr_ratio, 0.1)
+        sl_distance = tp_distance / max(rr_ratio, 0.5)
+
+    # Final RR sanity check
+    if tp_distance > 0 and sl_distance > 0:
+        actual_rr = tp_distance / sl_distance
+        if actual_rr < 0.5:
+            logger.warning(
+                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=0.5",
+                actual_rr,
+            )
+            sl_distance = tp_distance / 0.5
 
     direction = getattr(config, "trade_direction", "long")
     is_long = direction == "long"

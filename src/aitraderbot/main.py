@@ -82,6 +82,7 @@ from .self_tuning_config import (
     load_missed_trades,
     optimize_config_from_performance,
 )
+from .feature_monitor import run_health_scan, format_health_report
 
 logger = logging.getLogger(__name__)
 
@@ -394,6 +395,8 @@ def run(config_path: str) -> None:
     last_missed_trade_hour: datetime | None = None
     last_config_opt_date: date | None = None
     last_end_of_day_date: date | None = None
+    last_health_scan: datetime | None = None
+    HEALTH_SCAN_INTERVAL_SECONDS = 1800  # 30 minutes
 
     live = get_live()
     try:
@@ -410,6 +413,30 @@ def run(config_path: str) -> None:
             )
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
             history_df = load_trade_history()
+
+            # Periodic feature health scan
+            if last_health_scan is None or (now - last_health_scan).total_seconds() >= HEALTH_SCAN_INTERVAL_SECONDS:
+                try:
+                    open_trades_for_scan = _load_open_trades()
+                    health_report = run_health_scan(config=config, open_trades=open_trades_for_scan)
+                    if health_report.critical > 0 or health_report.errors > 0:
+                        report_text = format_health_report(health_report)
+                        logger.warning("Feature health issues detected:\n%s", report_text)
+                        if config.telegram.enabled and (health_report.critical > 0):
+                            send_telegram(
+                                config.telegram,
+                                f"🔴 Feature Monitor Alert\n{health_report.summary}\n"
+                                + "\n".join(
+                                    f"- {i.message}"
+                                    for i in health_report.issues
+                                    if i.severity >= 4
+                                ),
+                            )
+                    else:
+                        logger.info("Feature health scan: %s", health_report.summary)
+                except Exception as exc:
+                    logger.warning("Feature health scan failed: %s", exc)
+                last_health_scan = now
             if (
                 config.execution.enable_end_of_day_routines
                 and now.hour == 23

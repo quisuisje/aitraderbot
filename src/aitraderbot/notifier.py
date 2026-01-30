@@ -18,15 +18,46 @@ _TELEGRAM_MESSAGE_LIMIT = 4000
 
 
 def _make_ssl_context() -> ssl.SSLContext:
-    """Create an SSL context that works even behind corporate proxies."""
+    """Create an SSL context that works even behind corporate proxies.
+
+    Tries certifi first, then system defaults, then falls back to
+    unverified context if both fail (common behind SSL-intercepting
+    proxies/firewalls).
+    """
+    # Try certifi CA bundle first
     try:
         import certifi
-        return ssl.create_default_context(cafile=certifi.where())
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        return ctx
     except ImportError:
         pass
+    except Exception:
+        pass
+
+    # Try system default SSL context
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        # Quick test to see if system certs work for Telegram
+        import urllib.request
+        test_req = urllib.request.Request("https://api.telegram.org/", method="HEAD")
+        try:
+            urllib.request.urlopen(test_req, timeout=5, context=ctx)
+        except Exception:
+            raise ssl.SSLError("System SSL verification failed")
+        return ctx
+    except Exception:
+        pass
+
+    # Fallback: unverified context (for corporate proxies with self-signed certs)
+    logger.warning(
+        "SSL certificate verification failed. Using unverified context. "
+        "This may happen behind corporate proxies with SSL interception."
+    )
     ctx = ssl.create_default_context()
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
@@ -77,6 +108,16 @@ def send_telegram_message(text: str) -> None:
         send_telegram(config, chunk)
 
 
+_ssl_context_cache: ssl.SSLContext | None = None
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _ssl_context_cache
+    if _ssl_context_cache is None:
+        _ssl_context_cache = _make_ssl_context()
+    return _ssl_context_cache
+
+
 def send_telegram(config: TelegramConfig, message: str) -> None:
     if not config.enabled:
         return
@@ -87,7 +128,7 @@ def send_telegram(config: TelegramConfig, message: str) -> None:
     payload = json.dumps({"chat_id": config.chat_id, "text": message}).encode("utf-8")
     req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        ctx = _make_ssl_context()
+        ctx = _get_ssl_context()
         with request.urlopen(req, timeout=10, context=ctx) as response:
             response.read()
     except URLError as exc:

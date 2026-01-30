@@ -68,6 +68,24 @@ def get_open_positions_total() -> int:
     return len(positions)
 
 
+def get_symbol_volume_limits(symbol: str) -> tuple[float, float, float]:
+    """Return (volume_min, volume_max, volume_step) for a symbol."""
+    info = mt5.symbol_info(symbol)
+    if info is None:
+        return (0.01, 1.0, 0.01)
+    return (info.volume_min, info.volume_max, info.volume_step)
+
+
+def _clamp_volume(volume: float, vol_min: float, vol_max: float, vol_step: float) -> float:
+    """Clamp volume to broker limits and round to nearest step."""
+    import math
+    if vol_step > 0:
+        volume = math.floor(volume / vol_step) * vol_step
+        volume = round(volume, 8)
+    volume = max(vol_min, min(volume, vol_max))
+    return volume
+
+
 def send_order(request: dict) -> mt5.OrderSendResult | None:
     # Risk doğrulaması: zorunlu alanları kontrol et
     required_keys = {"action", "symbol", "volume", "type", "sl", "tp"}
@@ -76,10 +94,16 @@ def send_order(request: dict) -> mt5.OrderSendResult | None:
         logger.error("Order request missing required fields: %s", missing)
         return None
 
+    symbol = request.get("symbol", "")
+    vol_min, vol_max, vol_step = get_symbol_volume_limits(symbol)
     volume = request.get("volume", 0)
-    if volume <= 0 or volume > 1.0:
-        logger.error("Order volume out of safe range: %.4f (must be 0 < vol <= 1.0)", volume)
+    if volume <= 0 or volume > vol_max:
+        logger.error("Order volume out of safe range: %.4f (must be 0 < vol <= %.2f)", volume, vol_max)
         return None
+    clamped = _clamp_volume(volume, vol_min, vol_max, vol_step)
+    if clamped != volume:
+        logger.info("Volume adjusted from %.4f to %.4f (min=%.4f, step=%.4f)", volume, clamped, vol_min, vol_step)
+        request = {**request, "volume": clamped}
 
     sl = request.get("sl", 0)
     tp = request.get("tp", 0)

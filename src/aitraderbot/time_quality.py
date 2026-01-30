@@ -40,7 +40,7 @@ def is_good_time_for_trade(current_hour: int) -> bool:
         return True
     if stats.samples < 5:
         return True
-    return stats.success_rate >= 0.75
+    return stats.success_rate >= 0.30
 
 
 def _load_stats(current_hour: int) -> TimeQualityStats | None:

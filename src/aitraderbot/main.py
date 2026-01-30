@@ -406,7 +406,7 @@ def run(config_path: str) -> None:
                 continue
             recovery_state = refresh_recovery_state()
             score_threshold = (
-                recovery_score_threshold() if recovery_state.active else 2.2
+                recovery_score_threshold() if recovery_state.active else 0.8
             )
             lot_multiplier = recovery_lot_multiplier() if recovery_state.active else 1.0
             history_df = load_trade_history()
@@ -917,184 +917,35 @@ def run(config_path: str) -> None:
             for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
                 if item["decision"].trade_direction == "none":
                     continue
-                if item["adaptive_signal_score"] < config.filters.min_signal_score:
+                should_trade = item["decision"].should_trade or (
+                    item["micro_opportunity"]
+                    and item["decision"].confidence_score >= config.filters.min_confidence_score
+                )
+                if not should_trade:
+                    continue
+                # Only enforce trade_guard (spread/SL/RR safety) as hard blocker
+                trade_guard = item.get("trade_guard")
+                if trade_guard and not trade_guard.passed:
                     _log_skipped_trade(
                         {
                             "time": datetime.now(timezone.utc).isoformat(),
                             "symbol": item["symbol"],
                             "signals": _summarize_signals(item["decision"].signals),
-                            "reason": "Signal score düşük",
+                            "reason": trade_guard.reason,
                             "tp_score": f"{item['tp_score']:.1f}",
                             "total_score": f"{item['total_score']:.1f}",
                         }
                     )
                     continue
-                should_trade = item["decision"].should_trade or (
-                    item["micro_opportunity"]
-                    and item["decision"].confidence_score >= config.filters.min_confidence_score
-                )
-                if should_trade and item["tp_passed"] and item["total_score"] >= 85:
-                    if item.get("combo_score", 100.0) < 75:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Sinyal kombinasyon skoru düşük",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item.get("trend_ok", True):
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Trend uyumu zayıf",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item.get("tp_speed_ok", True):
-                        reason = "TP süresi uzun"
-                        if not item.get("tp_speed_safe", True):
-                            reason = "TP süresi güvensiz"
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": reason,
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    trade_guard = item.get("trade_guard")
-                    if trade_guard and not trade_guard.passed:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": trade_guard.reason,
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["tp_confidence_passed"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "TP güven skoru düşük",
-                                "tp_score": f"{item['tp_confidence_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item.get("tp_lock_passed", True):
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "TP lock skoru düşük",
-                                "tp_score": f"{item.get('tp_lock_score', 0.0):.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["signal_history_ok"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Sinyal geçmişi zayıf",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["tp_time_ok"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Saat TP başarısı düşük",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["tp_reachable"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "TP hedefi ulaşılmaz",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["time_ok"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Zaman filtresi zayıf",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["candle_ok"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Mum yapısı zayıf",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    if not item["backtest_ok"]:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": "Backtest başarısız",
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                    candidate = item
-                    break
-                if should_trade and item["tp_passed"] and item["total_score"] < 85:
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": item["symbol"],
-                            "signals": _summarize_signals(item["decision"].signals),
-                            "reason": "Toplam skor düşük",
-                            "tp_score": f"{item['tp_score']:.1f}",
-                            "total_score": f"{item['total_score']:.1f}",
-                        }
-                    )
+                # Log non-blocking info for diagnostics
+                if not item.get("trend_ok", True):
+                    logger.info("Trend uyumu zayif (%s), devam ediliyor", item["symbol"])
+                if not item.get("tp_speed_ok", True):
+                    logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
+                if not item.get("tp_time_ok", True):
+                    logger.info("Saat TP basarisi dusuk (%s), devam ediliyor", item["symbol"])
+                candidate = item
+                break
 
             if candidate and not config.backtest_mode:
                 sl_streak = _consecutive_sl_count(TRADES_PATH)

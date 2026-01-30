@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 
-COOLDOWN_MINUTES = 10
+COOLDOWN_MINUTES = 1
 
 
 def is_cooldown_passed(last_trade_time: datetime | None, current_time: datetime) -> bool:

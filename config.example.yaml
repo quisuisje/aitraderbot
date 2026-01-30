@@ -60,9 +60,9 @@ logging:
   level: "INFO"
 
 filters:
-  min_confidence_score: 85
-  min_signal_score: 85
-  min_tp_score: 85.0
+  min_confidence_score: 25
+  min_signal_score: 25
+  min_tp_score: 25.0
   max_tp_minutes: 10
   min_tp_success_likelihood: 0.85
 

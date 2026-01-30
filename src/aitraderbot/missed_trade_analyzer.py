@@ -27,8 +27,8 @@ def analyze_missed_trades(
     missed_path: Path | str = DEFAULT_MISSED_TRADES_PATH,
     historical_path: Path | str = DEFAULT_HISTORICAL_PRICE_PATH,
     lookahead_minutes: int = 10,
-    min_tp_score: float = 85.0,
-    min_signal_score: float = 85.0,
+    min_tp_score: float = 25.0,
+    min_signal_score: float = 25.0,
 ) -> dict[str, Any]:
     missed_df = _load_csv(Path(missed_path))
     history_df = _load_csv(Path(historical_path))

@@ -19,9 +19,10 @@ def get_live() -> Live:
     if _live is None:
         _live = Live(
             console=_console,
-            refresh_per_second=2,
+            refresh_per_second=1,
             screen=True,
-            vertical_overflow="visible",
+            vertical_overflow="crop",
+            auto_refresh=False,
         )
     return _live
 
@@ -138,7 +139,7 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Sebep", state.decision.reason)
 
     # --- Sinyal Skorlari ---
-    table.add_row("", "")  # separator
+    table.add_row("", "")
     table.add_row("Toplam Sinyal Skoru", f"{state.decision.score:.2f}")
 
     if state.adaptive_signal_score is not None:
@@ -197,7 +198,7 @@ def render_dashboard(state: DashboardState) -> None:
     table.add_row("Islem Guc Endeksi", _render_trade_power_bar(state.decision.trade_power_index))
 
     # --- Piyasa Bilgileri ---
-    table.add_row("", "")  # separator
+    table.add_row("", "")
     table.add_row("ATR", f"{state.atr_value:.5f}")
     table.add_row(
         "Piyasa Rejimi",
@@ -234,7 +235,7 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Tahmini TP Suresi", "-")
 
     # --- Gunluk Istatistikler ---
-    table.add_row("", "")  # separator
+    table.add_row("", "")
     table.add_row("Kacirulan Islemler", str(state.missed_trades_today))
     table.add_row("Basarili TP", f"{state.actually_tp_today} ✅")
 
@@ -244,7 +245,7 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Onerilen min_tp_score", "-")
 
     # --- Koruma & Durum ---
-    table.add_row("", "")  # separator
+    table.add_row("", "")
     guard_reason = _translate_guard(state.trade_guard_reason)
     if guard_reason is not None:
         guard_icon = "✅" if state.trade_guard_passed else "❌"
@@ -293,7 +294,7 @@ def render_dashboard(state: DashboardState) -> None:
         table.add_row("Kalan Mum", "-")
 
     # --- Sinyaller ---
-    table.add_row("", "")  # separator
+    table.add_row("", "")
     table.add_row("FVG", "Evet" if state.decision.signals.fvg else "Hayir")
     table.add_row("Stochastic", "Evet" if state.decision.signals.stochastic else "Hayir")
     table.add_row("Bollinger", "Evet" if state.decision.signals.bollinger else "Hayir")
@@ -309,6 +310,7 @@ def render_dashboard(state: DashboardState) -> None:
 
     live = get_live()
     live.update(Panel(table, border_style="bright_blue", padding=(0, 1)))
+    live.refresh()
 
 
 def _render_trade_power_bar(power: float) -> Text:

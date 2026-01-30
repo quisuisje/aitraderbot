@@ -34,7 +34,7 @@ def estimate_tp_probability(
     return max(0.0, min(score, 100.0))
 
 
-def is_high_confidence_trade(tp_score: float, threshold: float = 85.0) -> bool:
+def is_high_confidence_trade(tp_score: float, threshold: float = 25.0) -> bool:
     return tp_score >= threshold
 
 

@@ -72,9 +72,9 @@ class EmailConfig:
 
 @dataclass(frozen=True)
 class FiltersConfig:
-    min_confidence_score: int = 85
-    min_signal_score: int = 85
-    min_tp_score: float = 85.0
+    min_confidence_score: int = 25
+    min_signal_score: int = 25
+    min_tp_score: float = 25.0
     max_tp_minutes: int = 10
     min_tp_success_likelihood: float = 0.85
 

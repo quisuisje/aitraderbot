@@ -18,8 +18,8 @@ DEFAULT_MISSED_TRADES_PATH = Path("missed_trades.csv")
 
 @dataclass
 class ConfigSnapshot:
-    min_tp_score: float = 85.0
-    min_signal_score: float = 85.0
+    min_tp_score: float = 25.0
+    min_signal_score: float = 25.0
     max_tp_minutes: int = 10
     rr_ratio: float = 2.0
     signal_weight_adjustment_rate: float = 0.1
@@ -132,7 +132,7 @@ def _adjust_min_tp_score(current: float, missed_df: pd.DataFrame) -> float:
         return current
     passed = tp_scores[tp_scores >= current]
     if len(passed) >= 5 and len(passed) >= 0.4 * len(missed_df):
-        return max(50.0, current - 2.0)
+        return max(15.0, current - 2.0)
     return current
 
 

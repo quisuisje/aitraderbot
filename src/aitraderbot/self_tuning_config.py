@@ -175,7 +175,7 @@ def _adjust_rr_ratio(current: float, history_df: pd.DataFrame) -> float:
     if total == 0:
         return current
     if tp_count == 0:
-        return max(1.0, round(current - 0.1, 2))
+        return max(1.5, round(current - 0.1, 2))
     sl_ratio = sl_count / total
     if sl_ratio >= 0.7:
         return min(3.0, round(current + 0.1, 2))

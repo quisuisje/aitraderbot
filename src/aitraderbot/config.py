@@ -1,8 +1,18 @@
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
+
+# Minimum TP pip values per symbol class.  GOLD/XAUUSD pip = $0.01, so
+# 100 pips = $1.00 price distance.  Values below these thresholds are
+# clearly misconfigured and would prevent TP from ever being reached.
+_GOLD_MIN_TP_PIPS_FLOOR = 100      # $1.00 min TP distance
+_GOLD_MAX_TP_PIPS_FLOOR = 500      # $5.00 max TP distance
+_RR_RATIO_MINIMUM = 1.0
 
 
 @dataclass(frozen=True)
@@ -187,6 +197,8 @@ def load_config(path: str) -> BotConfig:
         "notify_errors": bool(execution_data.get("notify_errors", False)),
     }
     symbols = data.get("symbols") or [data["symbol"]]
+    symbols_str = [str(s) for s in symbols]
+    risk_data = _validate_risk_for_symbols(risk_data, symbols_str)
     return BotConfig(
         account=AccountConfig(**data["account"]),
         symbol=data["symbol"],
@@ -204,3 +216,46 @@ def load_config(path: str) -> BotConfig:
         execution=ExecutionConfig(**execution_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )
+
+
+def _validate_risk_for_symbols(
+    risk_data: dict[str, Any], symbols: list[str]
+) -> dict[str, Any]:
+    """Validate and auto-correct risk parameters that are clearly wrong.
+
+    GOLD/XAUUSD uses pip_value=0.01, so min_tp_pips < 100 means < $1.00
+    price distance which cannot even cover spread.  Similarly max_tp_pips
+    < 500 means < $5.00 which is well below typical GOLD ATR (5-15).
+    """
+    has_gold = any(s.upper() in ("GOLD", "XAUUSD") for s in symbols)
+    if not has_gold:
+        return risk_data
+
+    min_tp = float(risk_data.get("min_tp_pips", 0))
+    max_tp = float(risk_data.get("max_tp_pips", 0))
+    rr = float(risk_data.get("rr_ratio", 2.0))
+
+    if 0 < min_tp < _GOLD_MIN_TP_PIPS_FLOOR:
+        default = 300.0
+        logger.warning(
+            "GOLD min_tp_pips=%s too low (< %s). Auto-correcting to %s",
+            min_tp, _GOLD_MIN_TP_PIPS_FLOOR, default,
+        )
+        risk_data["min_tp_pips"] = default
+
+    if 0 < max_tp < _GOLD_MAX_TP_PIPS_FLOOR:
+        default = 1500.0
+        logger.warning(
+            "GOLD max_tp_pips=%s too low (< %s). Auto-correcting to %s",
+            max_tp, _GOLD_MAX_TP_PIPS_FLOOR, default,
+        )
+        risk_data["max_tp_pips"] = default
+
+    if rr < _RR_RATIO_MINIMUM:
+        logger.warning(
+            "rr_ratio=%s below minimum %s. Auto-correcting to %s",
+            rr, _RR_RATIO_MINIMUM, _RR_RATIO_MINIMUM,
+        )
+        risk_data["rr_ratio"] = _RR_RATIO_MINIMUM
+
+    return risk_data

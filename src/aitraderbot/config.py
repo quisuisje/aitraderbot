@@ -107,6 +107,30 @@ class ExecutionConfig:
 
 
 @dataclass(frozen=True)
+class AIBrainConfig:
+    """Configuration for the AI brain controller."""
+    enabled: bool = True  # Master switch for AI brain
+    # AI overrides all decisions when enabled
+    override_strategy: bool = True  # AI makes trade entry decisions
+    override_risk: bool = True  # AI controls lot sizing, TP/SL
+    override_features: bool = True  # AI decides which signals to use
+    override_filters: bool = True  # AI sets confidence/score thresholds
+    # AI learning parameters
+    min_trades_for_optimization: int = 5  # Min trades before AI starts optimizing
+    optimization_interval_trades: int = 10  # Re-optimize every N trades
+    # AI confidence thresholds
+    min_ai_confidence: int = 25  # Min AI confidence to allow trade
+    min_trade_quality: int = 25  # Min market quality to trade
+    # Risk limits (hard caps that AI cannot exceed)
+    max_lot_multiplier: float = 2.0  # AI cannot exceed this lot multiplier
+    min_lot_multiplier: float = 0.3  # AI cannot go below this
+    max_rr_ratio: float = 5.0
+    min_rr_ratio: float = 1.5
+    # Learning aggressiveness
+    learning_rate: float = 0.15  # How fast AI adapts (0.05-0.30)
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
@@ -122,6 +146,7 @@ class BotConfig:
     filters: FiltersConfig
     learning: LearningConfig
     execution: ExecutionConfig
+    ai_brain: AIBrainConfig
     strategy_profiles: dict[str, dict[str, Any]]
 
 
@@ -196,6 +221,23 @@ def load_config(path: str) -> BotConfig:
         "max_consecutive_sl": int(execution_data.get("max_consecutive_sl", 3)),
         "notify_errors": bool(execution_data.get("notify_errors", False)),
     }
+    ai_brain_data = data.get("ai_brain", {}) or {}
+    ai_brain_config = {
+        "enabled": bool(ai_brain_data.get("enabled", True)),
+        "override_strategy": bool(ai_brain_data.get("override_strategy", True)),
+        "override_risk": bool(ai_brain_data.get("override_risk", True)),
+        "override_features": bool(ai_brain_data.get("override_features", True)),
+        "override_filters": bool(ai_brain_data.get("override_filters", True)),
+        "min_trades_for_optimization": int(ai_brain_data.get("min_trades_for_optimization", 5)),
+        "optimization_interval_trades": int(ai_brain_data.get("optimization_interval_trades", 10)),
+        "min_ai_confidence": int(ai_brain_data.get("min_ai_confidence", 25)),
+        "min_trade_quality": int(ai_brain_data.get("min_trade_quality", 25)),
+        "max_lot_multiplier": float(ai_brain_data.get("max_lot_multiplier", 2.0)),
+        "min_lot_multiplier": float(ai_brain_data.get("min_lot_multiplier", 0.3)),
+        "max_rr_ratio": float(ai_brain_data.get("max_rr_ratio", 5.0)),
+        "min_rr_ratio": float(ai_brain_data.get("min_rr_ratio", 1.5)),
+        "learning_rate": float(ai_brain_data.get("learning_rate", 0.15)),
+    }
     symbols = data.get("symbols") or [data["symbol"]]
     symbols_str = [str(s) for s in symbols]
     risk_data = _validate_risk_for_symbols(risk_data, symbols_str)
@@ -214,6 +256,7 @@ def load_config(path: str) -> BotConfig:
         filters=FiltersConfig(**filters_config),
         learning=LearningConfig(**learning_config),
         execution=ExecutionConfig(**execution_config),
+        ai_brain=AIBrainConfig(**ai_brain_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
     )
 

@@ -77,6 +77,30 @@ learning:
   update_interval_minutes: 30
   signal_weight_adjustment_rate: 0.15
 
+# ===== AI BRAIN - Yapay Zeka Merkezi Kontrol =====
+# AI Brain aktif olduğunda tüm kararları yapay zeka alır:
+# - İşlem giriş/çıkış kararları
+# - Lot büyüklüğü, TP/SL mesafeleri
+# - Hangi sinyallerin/özelliklerin kullanılacağı
+# - Risk yönetimi parametreleri
+# - Trailing stop ve pozisyon yönetimi
+# AI, her işlemden öğrenir ve kendini sürekli optimize eder.
+ai_brain:
+  enabled: true                        # AI Brain ana anahtarı
+  override_strategy: true              # AI işlem giriş kararlarını kontrol eder
+  override_risk: true                  # AI lot/TP/SL ayarlarını kontrol eder
+  override_features: true              # AI hangi sinyalleri kullanacağını belirler
+  override_filters: true               # AI eşik değerlerini dinamik ayarlar
+  min_trades_for_optimization: 5       # Optimizasyon için min işlem sayısı
+  optimization_interval_trades: 10     # Her N işlemde bir optimize et
+  min_ai_confidence: 25                # AI min güven skoru (0-100)
+  min_trade_quality: 25                # Min piyasa kalitesi (0-100)
+  max_lot_multiplier: 2.0             # AI max lot çarpanı
+  min_lot_multiplier: 0.3             # AI min lot çarpanı
+  max_rr_ratio: 5.0                   # Max risk/ödül oranı
+  min_rr_ratio: 1.5                   # Min risk/ödül oranı
+  learning_rate: 0.15                  # Öğrenme hızı (0.05-0.30)
+
 telegram:
   enabled: true
   token: "BOT_TOKEN"

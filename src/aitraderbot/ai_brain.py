@@ -1,0 +1,645 @@
+"""AI Brain - Central AI controller that manages the entire trading bot.
+
+The AI Brain is the single decision-maker. It:
+1. Analyzes market conditions using ai_market_analyzer
+2. Retrieves learned patterns from ai_memory
+3. Makes trade entry/exit decisions
+4. Sets all risk parameters via ai_risk_manager
+5. Manages open positions via ai_position_manager
+6. Dynamically adjusts all configuration parameters
+7. Decides which features/signals to use per condition
+8. Learns from every trade outcome
+9. Self-optimizes all thresholds over time
+
+All existing bot modules (strategy, scoring, indicators, etc.) become
+data providers to the AI Brain, which makes the final call.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+import pandas as pd
+
+from .ai_market_analyzer import MarketAnalysis, analyze_market
+from .ai_memory import AIMemory, TradeRecord, OptimizedParams
+from .ai_risk_manager import AIRiskDecision, calculate_ai_risk
+from .ai_position_manager import PositionAction, evaluate_position
+from .indicators import IndicatorSignals, evaluate_indicators, calculate_atr
+from .regime import detect_market_regime
+from .trend_strength import calculate_trend_strength
+from .smart_learner import build_fingerprint, get_recommendation, MarketFingerprint
+
+logger = logging.getLogger(__name__)
+
+# Singleton memory instance
+_memory: AIMemory | None = None
+
+
+def get_memory() -> AIMemory:
+    global _memory
+    if _memory is None:
+        _memory = AIMemory()
+    return _memory
+
+
+@dataclass
+class AITradeDecision:
+    """Complete trade decision from the AI brain."""
+    should_trade: bool
+    direction: str  # "long", "short", "none"
+    confidence: float  # 0-100, AI's overall confidence
+    # Risk parameters (AI-controlled)
+    lot_multiplier: float
+    tp_multiplier: float
+    sl_multiplier: float
+    rr_ratio: float
+    max_duration_minutes: int
+    use_trailing_stop: bool
+    trailing_activation: float
+    risk_level: str
+    # Feature overrides (AI-controlled)
+    features_override: dict[str, bool]
+    signal_weights_override: dict[str, float]
+    # Analysis context
+    market_analysis: MarketAnalysis
+    market_regime: str
+    session: str
+    # Scores
+    ai_score: float  # AI's own composite score
+    strategy_score: float  # Traditional strategy score
+    smart_learner_approved: bool
+    # Fingerprint for learning
+    fingerprint: MarketFingerprint | None
+    # Explanation
+    reasons: list[str] = field(default_factory=list)
+
+    @property
+    def reason_text(self) -> str:
+        return " | ".join(self.reasons)
+
+
+@dataclass
+class AIPositionDecision:
+    """AI's decision about an open position."""
+    action: str  # "hold", "close", "move_sl", "trail"
+    new_sl: float | None
+    reason: str
+    urgency: float
+
+
+def ai_evaluate_trade(
+    df: pd.DataFrame,
+    symbol: str,
+    current_price: float,
+    spread_pips: float | None,
+    signals: IndicatorSignals,
+    strategy_score: float,
+    strategy_direction: str,
+    confidence_score: float,
+    active_signals: list[str],
+    timestamp: datetime | None = None,
+    config: Any = None,
+) -> AITradeDecision:
+    """Main AI decision function - evaluates whether to trade and with what parameters.
+
+    This replaces the static decision logic. The AI brain considers:
+    1. Deep market analysis (phase, trend, momentum, volatility, S/R)
+    2. Historical pattern matching (memory + smart learner)
+    3. Signal effectiveness for current conditions
+    4. Risk/reward optimization
+    5. Dynamic feature/threshold adjustments
+    """
+    memory = get_memory()
+    if timestamp is None:
+        timestamp = datetime.now(timezone.utc)
+
+    # Step 1: Deep market analysis
+    analysis = analyze_market(df, symbol, current_price, spread_pips, timestamp)
+
+    # Step 2: Detect session
+    session = _detect_session(timestamp)
+
+    # Step 3: Get market regime
+    regime = detect_market_regime(df)
+    regime_name = regime.name if hasattr(regime, 'name') else str(regime)
+
+    # Step 4: Build smart learner fingerprint
+    atr_series = calculate_atr(df)
+    atr_value = float(atr_series.iloc[-1]) if not pd.isna(atr_series.iloc[-1]) else 0.0
+    atr_mean = float(atr_series.rolling(50).mean().iloc[-1]) if len(atr_series) >= 50 else float(atr_series.mean())
+    if pd.isna(atr_mean) or atr_mean <= 0:
+        atr_mean = atr_value
+
+    trend_strength = calculate_trend_strength(df)
+
+    fingerprint = build_fingerprint(
+        trend_strength=trend_strength,
+        atr_value=atr_value,
+        atr_mean=atr_mean if atr_mean > 0 else atr_value,
+        rsi_value=signals.rsi_value,
+        trade_direction=strategy_direction,
+        active_signals=active_signals,
+        timestamp=timestamp,
+    )
+
+    # Step 5: Get smart learner recommendation
+    smart_rec = get_recommendation(fingerprint)
+
+    # Step 6: Get learned optimal params for this condition
+    optimal_params = memory.optimize_params_for_condition(regime_name, session)
+
+    # Step 7: AI direction decision (multi-factor)
+    ai_direction, direction_confidence = _ai_determine_direction(
+        analysis, strategy_direction, signals, smart_rec
+    )
+
+    # Step 8: Calculate AI confidence score
+    ai_confidence = _calculate_ai_confidence(
+        analysis=analysis,
+        strategy_score=strategy_score,
+        confidence_score=confidence_score,
+        smart_rec=smart_rec,
+        direction_confidence=direction_confidence,
+        optimal_params=optimal_params,
+        memory=memory,
+        regime_name=regime_name,
+        session=session,
+    )
+
+    # Step 9: AI risk decision
+    perf = memory.get_performance_summary()
+    streak_type = perf.get("streak_type", "none")
+    streak_count = perf.get("current_streak", 0)
+
+    risk_decision = calculate_ai_risk(
+        analysis=analysis,
+        memory=memory,
+        base_lot=0.01,
+        ai_confidence=ai_confidence,
+        streak_type=streak_type,
+        streak_count=streak_count,
+    )
+
+    # Step 10: Feature and signal weight overrides
+    features_override = _get_feature_overrides(optimal_params, analysis)
+    signal_weights = _get_signal_weight_overrides(optimal_params, analysis, memory, regime_name, session)
+
+    # Step 11: Final trade decision
+    reasons = []
+    should_trade = True
+
+    # AI confidence gate
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 25
+    if ai_confidence < min_confidence:
+        should_trade = False
+        reasons.append(f"AI guven yetersiz ({ai_confidence:.0f} < {min_confidence})")
+
+    # Direction check
+    if ai_direction == "none":
+        should_trade = False
+        reasons.append("AI yon belirleyemedi")
+
+    # Smart learner veto
+    if not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
+        should_trade = False
+        reasons.append(f"Smart learner engelledi: {smart_rec.reason}")
+    elif smart_rec.should_trade:
+        reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
+
+    # Market quality gate
+    if analysis.trade_quality < 25:
+        should_trade = False
+        reasons.append(f"Piyasa kalitesi dusuk ({analysis.trade_quality:.0f})")
+
+    # Spread gate
+    if analysis.liquidity.spread_quality == "extreme":
+        should_trade = False
+        reasons.append("Spread cok yuksek")
+
+    # Volatility gate
+    if analysis.volatility.volatility_regime == "extreme" and ai_confidence < 70:
+        should_trade = False
+        reasons.append("Asiri volatilite, yeterli guven yok")
+
+    # Risk level gate
+    if risk_decision.risk_level == "defensive" and ai_confidence < 60:
+        should_trade = False
+        reasons.append("Defansif risk seviyesi, guven yetersiz")
+
+    # Direction alignment
+    if should_trade and ai_direction != "none":
+        if ai_direction == "long" and analysis.buy_score < 40:
+            should_trade = False
+            reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
+        elif ai_direction == "short" and analysis.sell_score < 40:
+            should_trade = False
+            reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
+
+    if should_trade:
+        reasons.append(
+            f"AI ONAYLADI: {ai_direction.upper()} | "
+            f"Guven: {ai_confidence:.0f} | "
+            f"Risk: {risk_decision.risk_level} | "
+            f"Faz: {analysis.phase.phase} | "
+            f"Kalite: {analysis.trade_quality:.0f}"
+        )
+
+    # Calculate AI composite score
+    ai_score = _calculate_ai_score(
+        ai_confidence, analysis.trade_quality,
+        direction_confidence, smart_rec.confidence
+    )
+
+    return AITradeDecision(
+        should_trade=should_trade,
+        direction=ai_direction,
+        confidence=round(ai_confidence, 1),
+        lot_multiplier=risk_decision.lot_multiplier,
+        tp_multiplier=risk_decision.tp_multiplier,
+        sl_multiplier=risk_decision.sl_multiplier,
+        rr_ratio=risk_decision.rr_ratio,
+        max_duration_minutes=risk_decision.max_duration_minutes,
+        use_trailing_stop=risk_decision.use_trailing_stop,
+        trailing_activation=risk_decision.trailing_stop_activation,
+        risk_level=risk_decision.risk_level,
+        features_override=features_override,
+        signal_weights_override=signal_weights,
+        market_analysis=analysis,
+        market_regime=regime_name,
+        session=session,
+        ai_score=round(ai_score, 1),
+        strategy_score=strategy_score,
+        smart_learner_approved=smart_rec.should_trade,
+        fingerprint=fingerprint,
+        reasons=reasons,
+    )
+
+
+def ai_evaluate_position(
+    open_trade: dict,
+    df: pd.DataFrame,
+    symbol: str,
+    current_price: float,
+    spread_pips: float | None,
+    elapsed_minutes: float,
+    ai_decision: AITradeDecision | None = None,
+) -> AIPositionDecision:
+    """AI evaluates an open position and decides what to do."""
+    analysis = analyze_market(df, symbol, current_price, spread_pips)
+
+    max_duration = 30
+    use_trailing = True
+    trailing_activation = 0.5
+
+    if ai_decision:
+        max_duration = ai_decision.max_duration_minutes
+        use_trailing = ai_decision.use_trailing_stop
+        trailing_activation = ai_decision.trailing_activation
+
+    action = evaluate_position(
+        open_trade=open_trade,
+        current_price=current_price,
+        analysis=analysis,
+        elapsed_minutes=elapsed_minutes,
+        max_duration_minutes=max_duration,
+        use_trailing=use_trailing,
+        trailing_activation=trailing_activation,
+    )
+
+    return AIPositionDecision(
+        action=action.action,
+        new_sl=action.new_sl,
+        reason=action.reason,
+        urgency=action.urgency,
+    )
+
+
+def ai_record_trade_outcome(
+    trade_data: dict,
+    result: str,
+    profit_pips: float,
+    duration_minutes: float,
+    analysis: MarketAnalysis | None = None,
+) -> None:
+    """Record trade outcome for AI learning."""
+    memory = get_memory()
+
+    session = _detect_session(
+        datetime.fromisoformat(trade_data.get("open_time", datetime.now(timezone.utc).isoformat()))
+    )
+
+    record = TradeRecord(
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        symbol=trade_data.get("symbol", ""),
+        direction=trade_data.get("type", ""),
+        entry_price=trade_data.get("open_price", 0.0),
+        tp_price=trade_data.get("tp", 0.0),
+        sl_price=trade_data.get("sl", 0.0),
+        lot_size=trade_data.get("lot_size", 0.01),
+        result=result,
+        profit_pips=profit_pips,
+        duration_minutes=duration_minutes,
+        trend_strength=trade_data.get("trend_strength", 50.0),
+        atr_value=trade_data.get("atr", 0.0),
+        atr_mean=trade_data.get("atr_mean", 0.0),
+        rsi_value=trade_data.get("rsi_value", 50.0),
+        volume_strength=trade_data.get("volume_strength", 1.0),
+        spread_pips=trade_data.get("spread_pips", 0.0),
+        regime=trade_data.get("regime", "neutral"),
+        session=session,
+        active_signals=trade_data.get("active_signal_names", []),
+        confidence_score=trade_data.get("confidence_score", 0.0),
+        total_score=trade_data.get("total_score", 0.0),
+        tp_score=trade_data.get("tp_score", 0.0),
+        ai_confidence=trade_data.get("ai_confidence", 0.0),
+        ai_lot_multiplier=trade_data.get("ai_lot_multiplier", 1.0),
+        ai_tp_multiplier=trade_data.get("ai_tp_multiplier", 1.0),
+        ai_sl_multiplier=trade_data.get("ai_sl_multiplier", 1.0),
+    )
+
+    memory.record_trade(record)
+    logger.info(
+        "AI Brain: Trade sonucu kaydedildi [%s] %s | Kar: %.1f pip | Sure: %.1f dk",
+        record.symbol, result, profit_pips, duration_minutes,
+    )
+
+    # Trigger optimization if enough new data
+    perf = memory.get_performance_summary()
+    total = perf.get("total_trades", 0)
+    if total > 0 and total % 10 == 0:
+        _run_periodic_optimization(memory)
+
+
+def ai_get_dashboard_info() -> dict[str, Any]:
+    """Get AI brain status for dashboard display."""
+    memory = get_memory()
+    perf = memory.get_performance_summary()
+    recent_wr = memory.get_recent_win_rate(20)
+
+    return {
+        "ai_active": True,
+        "total_trades": perf.get("total_trades", 0),
+        "total_tp": perf.get("total_tp", 0),
+        "total_sl": perf.get("total_sl", 0),
+        "total_profit_pips": round(perf.get("total_profit_pips", 0.0), 1),
+        "recent_win_rate": round(recent_wr * 100, 1),
+        "best_streak": perf.get("best_streak", 0),
+        "worst_streak": perf.get("worst_streak", 0),
+        "current_streak": perf.get("current_streak", 0),
+        "streak_type": perf.get("streak_type", "none"),
+    }
+
+
+# ============================================================================
+# Internal AI decision functions
+# ============================================================================
+
+def _ai_determine_direction(
+    analysis: MarketAnalysis,
+    strategy_direction: str,
+    signals: IndicatorSignals,
+    smart_rec: Any,
+) -> tuple[str, float]:
+    """AI determines trade direction using multiple factors.
+
+    Returns (direction, confidence).
+    """
+    scores = {"long": 0.0, "short": 0.0}
+
+    # Factor 1: Market analysis direction (weight: 35%)
+    if analysis.recommended_direction == "long":
+        scores["long"] += analysis.buy_score * 0.35
+    elif analysis.recommended_direction == "short":
+        scores["short"] += analysis.sell_score * 0.35
+    else:
+        scores["long"] += analysis.buy_score * 0.20
+        scores["short"] += analysis.sell_score * 0.20
+
+    # Factor 2: Traditional strategy direction (weight: 25%)
+    if strategy_direction == "long":
+        scores["long"] += 25
+    elif strategy_direction == "short":
+        scores["short"] += 25
+
+    # Factor 3: Trend alignment (weight: 20%)
+    if analysis.trend.ema_alignment == "bullish":
+        scores["long"] += 20
+    elif analysis.trend.ema_alignment == "bearish":
+        scores["short"] += 20
+    else:
+        scores["long"] += 5
+        scores["short"] += 5
+
+    # Factor 4: Momentum (weight: 15%)
+    if analysis.momentum.momentum_score > 20:
+        scores["long"] += min(analysis.momentum.momentum_score * 0.15, 15)
+    elif analysis.momentum.momentum_score < -20:
+        scores["short"] += min(abs(analysis.momentum.momentum_score) * 0.15, 15)
+
+    # Factor 5: Smart learner direction preference (weight: 5%)
+    if smart_rec.should_trade and smart_rec.confidence > 60:
+        # Smart learner approved this direction
+        if strategy_direction in ("long", "short"):
+            scores[strategy_direction] += 5
+
+    # Determine direction
+    long_score = scores["long"]
+    short_score = scores["short"]
+    total = long_score + short_score
+    if total == 0:
+        return "none", 0.0
+
+    if long_score > short_score:
+        confidence = (long_score / total) * 100
+        if confidence < 55:
+            return "none", confidence
+        return "long", confidence
+    elif short_score > long_score:
+        confidence = (short_score / total) * 100
+        if confidence < 55:
+            return "none", confidence
+        return "short", confidence
+    else:
+        return "none", 50.0
+
+
+def _calculate_ai_confidence(
+    analysis: MarketAnalysis,
+    strategy_score: float,
+    confidence_score: float,
+    smart_rec: Any,
+    direction_confidence: float,
+    optimal_params: OptimizedParams,
+    memory: AIMemory,
+    regime_name: str,
+    session: str,
+) -> float:
+    """Calculate AI's overall confidence score (0-100)."""
+    components = []
+
+    # 1. Market quality (weight: 20%)
+    components.append(analysis.trade_quality * 0.20)
+
+    # 2. Direction confidence (weight: 20%)
+    components.append(direction_confidence * 0.20)
+
+    # 3. Smart learner confidence (weight: 20%)
+    components.append(smart_rec.confidence * 0.20)
+
+    # 4. Traditional confidence (weight: 15%)
+    components.append(min(confidence_score, 100) * 0.15)
+
+    # 5. Recent performance (weight: 10%)
+    recent_wr = memory.get_recent_win_rate(20)
+    components.append(recent_wr * 100 * 0.10)
+
+    # 6. Regime familiarity (weight: 10%)
+    regime_stats = memory.get_regime_stats(regime_name)
+    if regime_stats and regime_stats.get("total_trades", 0) >= 10:
+        regime_wr = regime_stats.get("tp_count", 0) / regime_stats["total_trades"]
+        components.append(regime_wr * 100 * 0.10)
+    else:
+        components.append(40 * 0.10)  # Unknown regime = moderate
+
+    # 7. Volatility penalty
+    vol_penalty = 0
+    if analysis.volatility.volatility_regime == "extreme":
+        vol_penalty = 15
+    elif analysis.volatility.volatility_regime == "high":
+        vol_penalty = 5
+
+    # 8. Spread penalty
+    spread_penalty = 0
+    if analysis.liquidity.spread_quality == "extreme":
+        spread_penalty = 20
+    elif analysis.liquidity.spread_quality == "wide":
+        spread_penalty = 10
+
+    total = sum(components) - vol_penalty - spread_penalty
+    return max(0, min(100, total))
+
+
+def _calculate_ai_score(
+    ai_confidence: float,
+    trade_quality: float,
+    direction_confidence: float,
+    smart_confidence: float,
+) -> float:
+    """Calculate composite AI score (0-100)."""
+    return (
+        ai_confidence * 0.35
+        + trade_quality * 0.25
+        + direction_confidence * 0.25
+        + smart_confidence * 0.15
+    )
+
+
+def _get_feature_overrides(
+    optimal_params: OptimizedParams,
+    analysis: MarketAnalysis,
+) -> dict[str, bool]:
+    """Determine which features should be active for current conditions."""
+    if optimal_params.sample_count < 10:
+        # Not enough data, enable all
+        return {
+            "use_fvg": True,
+            "use_stochastic": True,
+            "use_bollinger": True,
+            "use_volume": True,
+            "use_breakout": True,
+            "micro_scalping": True,
+        }
+
+    features = dict(optimal_params.features_enabled)
+
+    # Dynamic adjustments based on current market
+    if analysis.volatility.volatility_regime == "extreme":
+        features["micro_scalping"] = False  # No micro in extreme vol
+
+    if analysis.phase.phase in ("accumulation", "distribution"):
+        features["use_breakout"] = True  # Breakouts important in ranges
+        features["use_bollinger"] = True  # Bollinger works in ranges
+
+    if analysis.phase.phase in ("markup", "markdown"):
+        features["use_fvg"] = True  # FVG important in trends
+
+    return features
+
+
+def _get_signal_weight_overrides(
+    optimal_params: OptimizedParams,
+    analysis: MarketAnalysis,
+    memory: AIMemory,
+    regime_name: str,
+    session: str,
+) -> dict[str, float]:
+    """Calculate signal weights optimized for current conditions."""
+    if optimal_params.sample_count < 10:
+        return {
+            "fvg": 1.0, "stochastic": 0.8, "bollinger": 0.7,
+            "volume": 0.5, "breakout": 0.9,
+        }
+
+    weights = dict(optimal_params.signal_weights)
+
+    # Real-time effectiveness data
+    effectiveness = memory.get_best_signals_for_condition(regime_name, session)
+
+    # Blend learned weights with effectiveness data
+    for sig in weights:
+        if sig in effectiveness:
+            eff_wr = effectiveness[sig]
+            if eff_wr >= 0.6:
+                weights[sig] = max(weights[sig], 1.0 + (eff_wr - 0.5))
+            elif eff_wr < 0.35:
+                weights[sig] = min(weights[sig], 0.3)
+
+    # Phase-specific adjustments
+    if analysis.phase.phase == "markup":
+        weights["breakout"] = weights.get("breakout", 0.9) * 1.3
+        weights["fvg"] = weights.get("fvg", 1.0) * 1.2
+    elif analysis.phase.phase == "accumulation":
+        weights["bollinger"] = weights.get("bollinger", 0.7) * 1.3
+        weights["stochastic"] = weights.get("stochastic", 0.8) * 1.2
+
+    return weights
+
+
+def _detect_session(timestamp: datetime | None) -> str:
+    if timestamp is None:
+        timestamp = datetime.now(timezone.utc)
+    if isinstance(timestamp, str):
+        try:
+            timestamp = datetime.fromisoformat(timestamp)
+        except ValueError:
+            return "off"
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    hour = timestamp.astimezone(timezone.utc).hour
+    if 7 <= hour < 12:
+        return "london"
+    elif 13 <= hour < 22:
+        return "ny"
+    elif 0 <= hour < 7:
+        return "asia"
+    return "off"
+
+
+def _run_periodic_optimization(memory: AIMemory) -> None:
+    """Run periodic optimization to update parameters for all known conditions."""
+    logger.info("AI Brain: Periyodik optimizasyon calistiriliyor...")
+    regimes = ["trending", "range", "neutral", "markup", "markdown", "accumulation", "distribution"]
+    sessions = ["london", "ny", "asia", "off"]
+
+    for regime in regimes:
+        for session in sessions:
+            try:
+                memory.optimize_params_for_condition(regime, session)
+            except Exception as exc:
+                logger.warning("Optimization failed for %s|%s: %s", regime, session, exc)
+
+    logger.info("AI Brain: Optimizasyon tamamlandi")

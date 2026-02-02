@@ -197,7 +197,7 @@ def _is_atr_within_tp_range(atr: float, config) -> bool:
 
 def _is_optimal_tp_hour(timestamp: datetime | None = None) -> bool:
     current = timestamp or datetime.now(timezone.utc)
-    return 10 <= current.hour <= 17
+    return 7 <= current.hour <= 20
 
 
 def _get_spread_pips(df: pd.DataFrame) -> float | None:

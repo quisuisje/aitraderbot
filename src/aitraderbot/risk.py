@@ -30,9 +30,15 @@ def adjust_trailing_stop(open_trade: dict, current_price: float) -> float | None
     progress = (current_price - open_price) / tp_distance if is_long else (open_price - current_price) / tp_distance
     target_sl = None
     if progress >= 0.9:
-        target_sl = open_price + tp_distance * 0.7 if is_long else open_price - tp_distance * 0.7
+        # Lock 75% of TP profit
+        target_sl = open_price + tp_distance * 0.75 if is_long else open_price - tp_distance * 0.75
     elif progress >= 0.7:
-        target_sl = open_price
+        # Lock 50% of TP profit
+        target_sl = open_price + tp_distance * 0.50 if is_long else open_price - tp_distance * 0.50
+    elif progress >= 0.5:
+        # Move SL to breakeven (+ small buffer for spread)
+        buffer = tp_distance * 0.05
+        target_sl = open_price + buffer if is_long else open_price - buffer
 
     if target_sl is None:
         return None

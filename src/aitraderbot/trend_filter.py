@@ -10,11 +10,10 @@ logger = logging.getLogger(__name__)
 def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     """Check if the proposed trade direction aligns with the current trend.
 
-    Uses EMA slopes for trend direction and RSI for momentum confirmation.
-    A neutral RSI zone (40-60) is used instead of a hard 50 cutoff to avoid
-    over-filtering in choppy/ranging markets.
+    Uses multiple confirmations: EMA slopes, RSI, and price momentum.
+    Stricter filtering to prevent counter-trend entries that cause large losses.
     """
-    if df.empty or len(df) < 5:
+    if df.empty or len(df) < 10:
         return True
     ema_20 = df["close"].ewm(span=20, adjust=False).mean()
     ema_50 = df["close"].ewm(span=50, adjust=False).mean()
@@ -24,37 +23,52 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     trend = _resolve_trend_direction(ema_20_slope, ema_50_slope)
     signal_direction = _normalize_signal(signal)
 
-    # RSI neutral zone: 40-60 is considered neutral and does not block trades.
-    # Only extreme RSI values contradict a trade direction.
-    if signal_direction == "buy" and rsi_value < 35:
+    # Price momentum: check last 10 candles
+    recent_closes = df["close"].iloc[-11:]
+    if len(recent_closes) >= 2:
+        momentum = (float(recent_closes.iloc[-1]) - float(recent_closes.iloc[0])) / float(recent_closes.iloc[0]) * 100
+    else:
+        momentum = 0.0
+
+    # Count bearish/bullish candles in last 10
+    candle_diffs = recent_closes.diff().dropna()
+    bearish_count = (candle_diffs < 0).sum()
+    bullish_count = (candle_diffs > 0).sum()
+
+    # RSI blocks: tighter thresholds
+    if signal_direction == "buy" and rsi_value < 40:
         logger.info(
-            "Trade direction mismatch: buy signal with RSI=%.1f (strongly bearish). Skipped.",
-            rsi_value,
+            "Trend filter: buy blocked, RSI=%.1f bearish.", rsi_value,
         )
         return False
-    if signal_direction == "sell" and rsi_value > 65:
+    if signal_direction == "sell" and rsi_value > 60:
         logger.info(
-            "Trade direction mismatch: sell signal with RSI=%.1f (strongly bullish). Skipped.",
-            rsi_value,
+            "Trend filter: sell blocked, RSI=%.1f bullish.", rsi_value,
         )
         return False
 
-    # EMA trend must strongly contradict the signal to block it
+    # EMA trend contradiction blocks
     if trend == "up" and signal_direction == "sell":
-        # Allow sell if RSI is overbought (potential reversal)
-        if rsi_value > 70:
-            return True
-        logger.info(
-            "Trade direction mismatch: sell signal in uptrend (EMA). Skipped.",
-        )
+        logger.info("Trend filter: sell blocked in EMA uptrend.")
         return False
     if trend == "down" and signal_direction == "buy":
-        # Allow buy if RSI is oversold (potential reversal)
-        if rsi_value < 30:
-            return True
-        logger.info(
-            "Trade direction mismatch: buy signal in downtrend (EMA). Skipped.",
-        )
+        logger.info("Trend filter: buy blocked in EMA downtrend.")
+        return False
+
+    # Strong momentum contradiction blocks
+    if signal_direction == "buy" and momentum < -0.05:
+        logger.info("Trend filter: buy blocked, strong bearish momentum (%.2f%%).", momentum)
+        return False
+    if signal_direction == "sell" and momentum > 0.05:
+        logger.info("Trend filter: sell blocked, strong bullish momentum (%.2f%%).", momentum)
+        return False
+
+    # Candle count contradiction: if 7+ of last 10 candles go against signal
+    if signal_direction == "buy" and bearish_count >= 7:
+        logger.info("Trend filter: buy blocked, %d/10 bearish candles.", bearish_count)
+        return False
+    if signal_direction == "sell" and bullish_count >= 7:
+        logger.info("Trend filter: sell blocked, %d/10 bullish candles.", bullish_count)
         return False
 
     return True

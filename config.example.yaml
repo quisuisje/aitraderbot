@@ -15,22 +15,22 @@ execution:
   enable_auto_trade: true
   enable_end_of_day_routines: true
   max_cpu_load_ratio: 1.0
-  max_consecutive_sl: 5
+  max_consecutive_sl: 3
   notify_errors: false
 
 risk:
-  max_positions: 3
+  max_positions: 1
   lot_size: 0.01
   use_atr: true
   atr_multiplier: 0.8
-  time_limit_minutes: 60
-  cooldown_minutes: 1
+  time_limit_minutes: 30
+  cooldown_minutes: 3
   atr_high_threshold: 5.0
   atr_lot_reduction: 0.3
   spread_max: 5.0
-  rr_ratio: 1.5
-  min_tp_pips: 300
-  max_tp_pips: 1500
+  rr_ratio: 2.0
+  min_tp_pips: 50
+  max_tp_pips: 200
 
 features:
   use_fvg: true
@@ -66,11 +66,11 @@ logging:
   level: "INFO"
 
 filters:
-  min_confidence_score: 10
-  min_signal_score: 10
-  min_tp_score: 5.0
-  max_tp_minutes: 30
-  min_tp_success_likelihood: 0.30
+  min_confidence_score: 25
+  min_signal_score: 25
+  min_tp_score: 10.0
+  max_tp_minutes: 15
+  min_tp_success_likelihood: 0.50
 
 learning:
   enabled: true

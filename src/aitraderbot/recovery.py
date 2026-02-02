@@ -7,7 +7,7 @@ from pathlib import Path
 RECOVERY_STATE_PATH = Path("recovery_state.json")
 PERFORMANCE_PATH = Path("performance.json")
 LOSS_WINDOW = 5
-LOSS_THRESHOLD = 3
+LOSS_THRESHOLD = 2
 TP_RECOVERY_TARGET = 3
 
 
@@ -64,11 +64,11 @@ def update_recovery_state(result: str) -> RecoveryState:
     return state
 
 
-def recovery_score_threshold(base_threshold: float = 0.8, bump: float = 0.4) -> float:
+def recovery_score_threshold(base_threshold: float = 0.8, bump: float = 0.6) -> float:
     return base_threshold + bump
 
 
-def recovery_lot_multiplier(multiplier: float = 0.6) -> float:
+def recovery_lot_multiplier(multiplier: float = 0.4) -> float:
     return multiplier
 
 

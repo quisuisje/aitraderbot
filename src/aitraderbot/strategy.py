@@ -47,16 +47,43 @@ def evaluate_strategy(
 
     total_score = 0.0
 
-    # Score ALL signals in ALL regimes for aggressive micro scalping
+    # Determine direction first so we can score signals directionally
+    trade_direction = _determine_trade_direction(signals, df)
+    is_long = trade_direction == "long"
+    is_short = trade_direction == "short"
+
+    # Direction-aware signal scoring: only count signals that align with direction
     if features.use_fvg and signals.fvg:
         active_signals.append("FVG")
         total_score += weights["fvg"]
-    if features.use_stochastic and signals.stochastic:
-        active_signals.append("Stochastic")
-        total_score += weights["stochastic"]
-    if features.use_bollinger and signals.bollinger:
-        active_signals.append("Bollinger")
-        total_score += weights["bollinger"]
+    if features.use_stochastic:
+        # Oversold stochastic = buy signal only, overbought = sell signal only
+        if signals.stochastic and is_long:
+            active_signals.append("Stochastic")
+            total_score += weights["stochastic"]
+        elif signals.stochastic_overbought and is_short:
+            active_signals.append("Stochastic")
+            total_score += weights["stochastic"]
+        elif signals.stochastic and is_short:
+            # Oversold but trying to sell = contradictory, penalize
+            total_score -= weights["stochastic"] * 0.5
+        elif signals.stochastic_overbought and is_long:
+            # Overbought but trying to buy = contradictory, penalize
+            total_score -= weights["stochastic"] * 0.5
+    if features.use_bollinger:
+        # Lower band = buy signal only, upper band = sell signal only
+        if signals.bollinger and is_long:
+            active_signals.append("Bollinger")
+            total_score += weights["bollinger"]
+        elif signals.bollinger_upper and is_short:
+            active_signals.append("Bollinger")
+            total_score += weights["bollinger"]
+        elif signals.bollinger and is_short:
+            # Below lower band but selling = contradictory, penalize
+            total_score -= weights["bollinger"] * 0.5
+        elif signals.bollinger_upper and is_long:
+            # Above upper band but buying = contradictory, penalize
+            total_score -= weights["bollinger"] * 0.5
     if features.use_volume and signals.volume:
         active_signals.append("Volume")
         total_score += weights["volume"]
@@ -83,7 +110,7 @@ def evaluate_strategy(
         total_score += 0.3
 
     should_trade = total_score >= score_threshold
-    trade_direction = _determine_trade_direction(signals)
+    # trade_direction already determined above for directional scoring
     if atr_mean is None:
         atr_series = calculate_atr(df)
         atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
@@ -174,9 +201,50 @@ def build_order_request(
     }
 
 
-def _determine_trade_direction(signals: IndicatorSignals) -> str:
+def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | None = None) -> str:
     if signals.ema_20 == 0.0 and signals.ema_50 == 0.0:
         return "none"
+
+    # Multi-factor direction scoring instead of just EMA cross
+    long_score = 0
+    short_score = 0
+
+    # Factor 1: EMA cross (weight: 1)
+    if signals.ema_20 > signals.ema_50:
+        long_score += 1
+    else:
+        short_score += 1
+
+    # Factor 2: RSI momentum (weight: 1)
+    if signals.rsi_value > 55:
+        long_score += 1
+    elif signals.rsi_value < 45:
+        short_score += 1
+
+    # Factor 3: Price momentum - recent candle direction (weight: 2, most important)
+    if signals.price_momentum > 0.02:
+        long_score += 2
+    elif signals.price_momentum < -0.02:
+        short_score += 2
+    elif signals.price_momentum > 0:
+        long_score += 1
+    elif signals.price_momentum < 0:
+        short_score += 1
+
+    # Factor 4: Last 5 candles direction (weight: 1)
+    if df is not None and len(df) >= 6:
+        recent_closes = df["close"].iloc[-6:]
+        up_candles = (recent_closes.diff().dropna() > 0).sum()
+        if up_candles >= 4:
+            long_score += 1
+        elif up_candles <= 1:
+            short_score += 1
+
+    if long_score > short_score:
+        return "long"
+    elif short_score > long_score:
+        return "short"
+    # Tie: use EMA as tiebreaker
     return "long" if signals.ema_20 > signals.ema_50 else "short"
 
 

@@ -929,39 +929,38 @@ def run(config_path: str) -> None:
                 if item["decision"].trade_direction == "none":
                     continue
                 is_micro = item["micro_opportunity"]
-                should_trade = item["decision"].should_trade or (
-                    is_micro
-                    and item["decision"].confidence_score >= config.filters.min_confidence_score
-                )
+                # Micro opportunity no longer bypasses score threshold
+                should_trade = item["decision"].should_trade
                 if not should_trade:
                     continue
-                # micro_opportunity: trade_guard dahil katı kuralları atla, sadece logla
+                # trade_guard must pass for ALL trades including micro
                 trade_guard = item.get("trade_guard")
                 if trade_guard and not trade_guard.passed:
-                    if is_micro:
-                        logger.info(
-                            "Micro opportunity: trade_guard atlandi (%s) - %s",
-                            item["symbol"],
-                            trade_guard.reason,
-                        )
-                    else:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": trade_guard.reason,
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                # Log non-blocking info for diagnostics
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": trade_guard.reason,
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
+                    continue
+                # Trend filter is now BLOCKING - no bypass for micro
                 if not item.get("trend_ok", True):
-                    if is_micro:
-                        logger.info("Micro opportunity: trend uyumu zayif (%s), bypass ediliyor", item["symbol"])
-                    else:
-                        logger.info("Trend uyumu zayif (%s), devam ediliyor", item["symbol"])
+                    logger.info("Trend uyumu zayif (%s), islem engellendi", item["symbol"])
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": "Trend filtresi: yon uyumsuz",
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
+                    continue
                 if not item.get("tp_speed_ok", True):
                     logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
                 if not item.get("tp_time_ok", True):
@@ -1069,8 +1068,6 @@ def run(config_path: str) -> None:
                                 trend_strength,
                                 lot_size=lot_size,
                             )
-                            if micro_opportunity and not decision.should_trade:
-                                logger.info("Micro opportunity detected; overriding low score.")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             logger.info("Order request: %s", request)
                             order_result = send_order(request)

@@ -90,6 +90,13 @@ from .self_tuning_config import (
     optimize_config_from_performance,
 )
 from .feature_monitor import run_health_scan, format_health_report
+from .ai_brain import (
+    ai_evaluate_trade,
+    ai_evaluate_position,
+    ai_record_trade_outcome,
+    ai_get_dashboard_info,
+    AITradeDecision,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -572,6 +579,9 @@ def run(config_path: str) -> None:
                                 )
                             # Record to smart learner
                             _record_smart_learner_outcome(trade, "timeout")
+                            # Record to AI brain memory
+                            if config.ai_brain.enabled and trade.get("ai_controlled"):
+                                ai_record_trade_outcome(trade, "timeout", 0.0, duration_min)
                             _clear_open_trade(open_trades, symbol)
 
             if config.backtest_mode:
@@ -879,10 +889,42 @@ def run(config_path: str) -> None:
 
                 open_trade = open_trades.get(symbol)
                 if open_trade and tick:
-                    new_sl = adjust_trailing_stop(open_trade, price)
-                    if new_sl is not None:
-                        logger.info("Trailing stop updated for %s: %.5f", symbol, new_sl)
-                        _save_open_trades(open_trades)
+                    # === AI BRAIN POSITION MANAGEMENT ===
+                    if config.ai_brain.enabled and open_trade.get("ai_controlled"):
+                        _ai_pos_duration = position_duration_minutes_by_symbol.get(symbol, 0.0)
+                        ai_pos_decision = ai_evaluate_position(
+                            open_trade=open_trade,
+                            df=df,
+                            symbol=symbol,
+                            current_price=price,
+                            spread_pips=spread_pips,
+                            elapsed_minutes=_ai_pos_duration,
+                        )
+                        if ai_pos_decision.action == "close":
+                            logger.info("AI Brain KAPAT karari (%s): %s", symbol, ai_pos_decision.reason)
+                            # Record trade outcome via AI
+                            _is_long = open_trade.get("type") == "long"
+                            _profit = (price - open_trade.get("open_price", price)) if _is_long else (open_trade.get("open_price", price) - price)
+                            ai_record_trade_outcome(open_trade, "timeout", _profit, _ai_pos_duration)
+                            _record_smart_learner_outcome(open_trade, "timeout")
+                            _clear_open_trade(open_trades, symbol)
+                            notify_trade_close(symbol, "AI_CLOSE", _profit)
+                        elif ai_pos_decision.action in ("move_sl", "trail") and ai_pos_decision.new_sl is not None:
+                            logger.info(
+                                "AI Brain SL guncelleme (%s): %s -> %.5f | %s",
+                                symbol, ai_pos_decision.action,
+                                ai_pos_decision.new_sl, ai_pos_decision.reason,
+                            )
+                            open_trade["sl"] = ai_pos_decision.new_sl
+                            _save_open_trades(open_trades)
+                        else:
+                            logger.debug("AI Brain: Pozisyon tutuluyor (%s)", symbol)
+                    else:
+                        # Legacy trailing stop
+                        new_sl = adjust_trailing_stop(open_trade, price)
+                        if new_sl is not None:
+                            logger.info("Trailing stop updated for %s: %.5f", symbol, new_sl)
+                            _save_open_trades(open_trades)
                     scale_decision = evaluate_scale_opportunity(open_trade, price)
                     if scale_decision.should_scale:
                         open_positions = get_open_positions_total()
@@ -933,6 +975,34 @@ def run(config_path: str) -> None:
                     f"{smart_recommendation.pattern_win_rate*100:.0f}%" if smart_recommendation.pattern_win_rate is not None else "N/A",
                 )
 
+                # === AI BRAIN EVALUATION ===
+                ai_decision: AITradeDecision | None = None
+                if config.ai_brain.enabled:
+                    ai_decision = ai_evaluate_trade(
+                        df=df,
+                        symbol=symbol,
+                        current_price=price,
+                        spread_pips=spread_pips,
+                        signals=decision.signals,
+                        strategy_score=decision.score,
+                        strategy_direction=decision.trade_direction,
+                        confidence_score=decision.confidence_score,
+                        active_signals=list(decision.active_signals),
+                        timestamp=current_time,
+                        config=config,
+                    )
+                    logger.info(
+                        "AI Brain [%s]: %s | Guven: %.0f | Skor: %.0f | Yon: %s | Risk: %s",
+                        symbol,
+                        "ISLEM ONAYLI" if ai_decision.should_trade else "ISLEM REDDEDILDI",
+                        ai_decision.confidence,
+                        ai_decision.ai_score,
+                        ai_decision.direction,
+                        ai_decision.risk_level,
+                    )
+                    for reason in ai_decision.reasons:
+                        logger.info("  AI: %s", reason)
+
                 candidates.append(
                     {
                         "symbol": symbol,
@@ -976,82 +1046,141 @@ def run(config_path: str) -> None:
                         "total_score": total_score,
                         "fingerprint": fingerprint,
                         "smart_recommendation": smart_recommendation,
+                        "ai_decision": ai_decision,
                     }
                 )
 
             candidate = None
             adaptive_conf_threshold = get_adaptive_confidence_threshold()
             adaptive_score_threshold = get_adaptive_score_threshold()
-            for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
-                if item["decision"].trade_direction == "none":
-                    continue
 
-                # Smart learner can block trades with known-bad patterns
-                smart_rec = item.get("smart_recommendation")
-                if smart_rec and not smart_rec.should_trade:
-                    logger.info(
-                        "Smart Learner ENGELLEDI (%s): %s",
-                        item["symbol"], smart_rec.reason,
-                    )
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": item["symbol"],
-                            "signals": _summarize_signals(item["decision"].signals),
-                            "reason": f"Smart Learner: {smart_rec.reason}",
-                            "tp_score": f"{item['tp_score']:.1f}",
-                            "total_score": f"{item['total_score']:.1f}",
-                        }
-                    )
-                    continue
+            # === AI BRAIN CANDIDATE SELECTION ===
+            ai_brain_active = config.ai_brain.enabled and config.ai_brain.override_strategy
 
-                is_micro = item["micro_opportunity"]
-                # Smart learner provides adaptive thresholds
-                # If learner has high confidence (proven pattern), allow micro trades
-                learner_approved = smart_rec and smart_rec.confidence >= 60
-                should_trade = item["decision"].should_trade or (
-                    is_micro and learner_approved
-                    and item["decision"].confidence_score >= adaptive_conf_threshold
+            if ai_brain_active:
+                # AI Brain controls candidate selection
+                # Sort by AI score instead of traditional total_score
+                ai_sorted = sorted(
+                    candidates,
+                    key=lambda e: e.get("ai_decision").ai_score if e.get("ai_decision") else e["total_score"],
+                    reverse=True,
                 )
-                if not should_trade:
-                    continue
+                for item in ai_sorted:
+                    ai_dec = item.get("ai_decision")
+                    if ai_dec is None:
+                        continue
 
-                # trade_guard must pass for ALL trades
-                trade_guard = item.get("trade_guard")
-                if trade_guard and not trade_guard.passed:
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": item["symbol"],
-                            "signals": _summarize_signals(item["decision"].signals),
-                            "reason": trade_guard.reason,
-                            "tp_score": f"{item['tp_score']:.1f}",
-                            "total_score": f"{item['total_score']:.1f}",
-                        }
+                    if not ai_dec.should_trade:
+                        logger.info(
+                            "AI Brain REDDETTI (%s): %s",
+                            item["symbol"], ai_dec.reason_text,
+                        )
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": f"AI Brain: {ai_dec.reason_text[:100]}",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{ai_dec.ai_score:.1f}",
+                            }
+                        )
+                        continue
+
+                    # AI approved - but still check trade_guard (broker-level safety)
+                    trade_guard = item.get("trade_guard")
+                    if trade_guard and not trade_guard.passed:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": f"Trade Guard: {trade_guard.reason}",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{ai_dec.ai_score:.1f}",
+                            }
+                        )
+                        continue
+
+                    logger.info(
+                        "AI Brain ONAYLI (%s): %s yon, guven=%.0f, risk=%s, skor=%.0f",
+                        item["symbol"],
+                        ai_dec.direction.upper(),
+                        ai_dec.confidence,
+                        ai_dec.risk_level,
+                        ai_dec.ai_score,
                     )
-                    continue
+                    # Override the decision direction with AI's direction
+                    candidate = item
+                    break
+            else:
+                # Legacy candidate selection (original logic)
+                for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
+                    if item["decision"].trade_direction == "none":
+                        continue
 
-                # Trend filter is BLOCKING
-                if not item.get("trend_ok", True):
-                    logger.info("Trend uyumu zayif (%s), islem engellendi", item["symbol"])
-                    _log_skipped_trade(
-                        {
-                            "time": datetime.now(timezone.utc).isoformat(),
-                            "symbol": item["symbol"],
-                            "signals": _summarize_signals(item["decision"].signals),
-                            "reason": "Trend filtresi: yon uyumsuz",
-                            "tp_score": f"{item['tp_score']:.1f}",
-                            "total_score": f"{item['total_score']:.1f}",
-                        }
+                    # Smart learner can block trades with known-bad patterns
+                    smart_rec = item.get("smart_recommendation")
+                    if smart_rec and not smart_rec.should_trade:
+                        logger.info(
+                            "Smart Learner ENGELLEDI (%s): %s",
+                            item["symbol"], smart_rec.reason,
+                        )
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": f"Smart Learner: {smart_rec.reason}",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+
+                    is_micro = item["micro_opportunity"]
+                    learner_approved = smart_rec and smart_rec.confidence >= 60
+                    should_trade = item["decision"].should_trade or (
+                        is_micro and learner_approved
+                        and item["decision"].confidence_score >= adaptive_conf_threshold
                     )
-                    continue
+                    if not should_trade:
+                        continue
 
-                if not item.get("tp_speed_ok", True):
-                    logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
-                if not item.get("tp_time_ok", True):
-                    logger.info("Saat TP basarisi dusuk (%s), devam ediliyor", item["symbol"])
-                candidate = item
-                break
+                    trade_guard = item.get("trade_guard")
+                    if trade_guard and not trade_guard.passed:
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": trade_guard.reason,
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+
+                    if not item.get("trend_ok", True):
+                        logger.info("Trend uyumu zayif (%s), islem engellendi", item["symbol"])
+                        _log_skipped_trade(
+                            {
+                                "time": datetime.now(timezone.utc).isoformat(),
+                                "symbol": item["symbol"],
+                                "signals": _summarize_signals(item["decision"].signals),
+                                "reason": "Trend filtresi: yon uyumsuz",
+                                "tp_score": f"{item['tp_score']:.1f}",
+                                "total_score": f"{item['total_score']:.1f}",
+                            }
+                        )
+                        continue
+
+                    if not item.get("tp_speed_ok", True):
+                        logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
+                    if not item.get("tp_time_ok", True):
+                        logger.info("Saat TP basarisi dusuk (%s), devam ediliyor", item["symbol"])
+                    candidate = item
+                    break
 
             if candidate and not config.backtest_mode:
                 sl_streak = _consecutive_sl_count(TRADES_PATH)
@@ -1134,7 +1263,7 @@ def run(config_path: str) -> None:
                             logger.info("Risk score too high for %s (%.1f), skipping trade", symbol, risk_score.score)
                         elif spread_pips is not None and not is_spread_allowed(spread_pips, max_pips=config.risk.spread_max, symbol=symbol):
                             logger.info("Spread too high for %s (%.2f pips, max=%.1f), skipping trade", symbol, spread_pips, config.risk.spread_max)
-                        elif decision.confidence_score < config.filters.min_confidence_score:
+                        elif not ai_brain_active and decision.confidence_score < config.filters.min_confidence_score:
                             logger.info(
                                 "Low confidence for %s (%.0f < %s), skipping trade",
                                 symbol,
@@ -1142,18 +1271,46 @@ def run(config_path: str) -> None:
                                 config.filters.min_confidence_score,
                             )
                         else:
-                            lot_size *= lot_multiplier
+                            # === AI BRAIN CONTROLS TRADE PARAMETERS ===
+                            ai_dec = candidate.get("ai_decision")
+                            trade_direction = decision.trade_direction
+                            ai_lot_mult = 1.0
+                            ai_tp_mult = 1.0
+                            ai_sl_mult = 1.0
+
+                            if ai_brain_active and ai_dec and config.ai_brain.override_risk:
+                                # AI controls direction
+                                trade_direction = ai_dec.direction
+                                # AI controls lot size
+                                ai_lot_mult = max(
+                                    config.ai_brain.min_lot_multiplier,
+                                    min(ai_dec.lot_multiplier, config.ai_brain.max_lot_multiplier)
+                                )
+                                lot_size *= ai_lot_mult
+                                # AI controls TP/SL multipliers
+                                ai_tp_mult = ai_dec.tp_multiplier
+                                ai_sl_mult = ai_dec.sl_multiplier
+                                logger.info(
+                                    "AI Risk: lot=%.3f (x%.2f), TP mult=%.2f, SL mult=%.2f, RR=%.1f, risk=%s",
+                                    lot_size, ai_lot_mult, ai_tp_mult, ai_sl_mult,
+                                    ai_dec.rr_ratio, ai_dec.risk_level,
+                                )
+                            else:
+                                lot_size *= lot_multiplier
+
                             lot_size = adjust_lot_for_risk(lot_size, risk_score)
                             request = build_order_request(
                                 symbol,
                                 price,
                                 config,
-                                atr_value,
-                                decision.trade_direction,
+                                atr_value * ai_tp_mult,  # AI adjusts TP distance via ATR multiplier
+                                trade_direction,
                                 trend_strength,
                                 lot_size=lot_size,
                             )
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
+                            if ai_brain_active and ai_dec:
+                                logger.info("AI Brain karar: %s", ai_dec.reason_text)
                             logger.info("Order request: %s", request)
                             order_result = send_order(request)
                             last_trade_attempt[symbol] = datetime.now(timezone.utc)
@@ -1210,7 +1367,7 @@ def run(config_path: str) -> None:
                                     "ticket": int(datetime.now(timezone.utc).timestamp()),
                                     "open_time": datetime.now(timezone.utc).isoformat(),
                                     "symbol": symbol,
-                                    "type": decision.trade_direction,
+                                    "type": trade_direction,
                                     "signals": {
                                         "fvg": decision.signals.fvg,
                                         "stochastic": decision.signals.stochastic,
@@ -1231,6 +1388,24 @@ def run(config_path: str) -> None:
                                     "fingerprint_key": candidate.get("fingerprint").key if candidate.get("fingerprint") else None,
                                     "fingerprint_broad_key": candidate.get("fingerprint").broad_key if candidate.get("fingerprint") else None,
                                     "fingerprint_trend_dir_key": candidate.get("fingerprint").trend_direction_key if candidate.get("fingerprint") else None,
+                                    # AI Brain data
+                                    "ai_controlled": ai_brain_active,
+                                    "ai_confidence": ai_dec.confidence if ai_dec else 0.0,
+                                    "ai_score": ai_dec.ai_score if ai_dec else 0.0,
+                                    "ai_risk_level": ai_dec.risk_level if ai_dec else "normal",
+                                    "ai_lot_multiplier": ai_lot_mult,
+                                    "ai_tp_multiplier": ai_tp_mult,
+                                    "ai_sl_multiplier": ai_sl_mult,
+                                    "ai_max_duration": ai_dec.max_duration_minutes if ai_dec else 30,
+                                    "ai_use_trailing": ai_dec.use_trailing_stop if ai_dec else False,
+                                    "ai_trailing_activation": ai_dec.trailing_activation if ai_dec else 0.5,
+                                    "trend_strength": candidate.get("trend_strength", 50.0),
+                                    "regime": ai_dec.market_regime if ai_dec else "neutral",
+                                    "spread_pips": spread_pips or 0.0,
+                                    "active_signal_names": list(decision.active_signals),
+                                    "volume_strength": decision.signals.volume_strength,
+                                    "rsi_value": decision.signals.rsi_value,
+                                    "total_score": candidate.get("total_score", 0.0),
                                 }
                                 open_trades[symbol] = open_trade_payload
                                 _save_open_trades(open_trades)

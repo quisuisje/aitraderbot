@@ -82,11 +82,11 @@ class EmailConfig:
 
 @dataclass(frozen=True)
 class FiltersConfig:
-    min_confidence_score: int = 25
-    min_signal_score: int = 25
-    min_tp_score: float = 10.0
-    max_tp_minutes: int = 15
-    min_tp_success_likelihood: float = 0.50
+    min_confidence_score: int = 20
+    min_signal_score: int = 20
+    min_tp_score: float = 8.0
+    max_tp_minutes: int = 20
+    min_tp_success_likelihood: float = 0.40
 
 
 @dataclass(frozen=True)
@@ -169,12 +169,12 @@ def load_config(path: str) -> BotConfig:
     }
     filters_data = data.get("filters", {}) or {}
     filters_config = {
-        "min_confidence_score": int(filters_data.get("min_confidence_score", 25)),
-        "min_signal_score": int(filters_data.get("min_signal_score", 25)),
-        "min_tp_score": float(filters_data.get("min_tp_score", 10.0)),
-        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 15)),
+        "min_confidence_score": int(filters_data.get("min_confidence_score", 20)),
+        "min_signal_score": int(filters_data.get("min_signal_score", 20)),
+        "min_tp_score": float(filters_data.get("min_tp_score", 8.0)),
+        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 20)),
         "min_tp_success_likelihood": float(
-            filters_data.get("min_tp_success_likelihood", 0.50)
+            filters_data.get("min_tp_success_likelihood", 0.40)
         ),
     }
     learning_data = data.get("learning", {}) or {}

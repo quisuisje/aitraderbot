@@ -28,6 +28,7 @@ class StrategyDecision:
     trade_direction: str
     trade_power_index: float
     market_regime: MarketRegime
+    active_signals: tuple[str, ...] = ()
 
 
 def evaluate_strategy(
@@ -154,6 +155,7 @@ def evaluate_strategy(
         trade_direction=trade_direction,
         trade_power_index=trade_power_index,
         market_regime=regime,
+        active_signals=tuple(active_signals),
     )
 
 

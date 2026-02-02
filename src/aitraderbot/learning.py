@@ -91,11 +91,9 @@ def _normalize_signals(signals: IndicatorSignals | dict[str, bool]) -> dict[str,
 
     if isinstance(signals, IndicatorSignals):
         payload = asdict(signals)
-        payload.pop("atr", None)
-        payload.pop("ema_20", None)
-        payload.pop("ema_50", None)
-        payload.pop("volume_strength", None)
-        payload.pop("trend_direction", None)
+        for non_bool_key in ("atr", "ema_20", "ema_50", "volume_strength",
+                             "trend_direction", "rsi_value", "price_momentum"):
+            payload.pop(non_bool_key, None)
         return {key: bool(value) for key, value in payload.items()}
     return {key: bool(value) for key, value in signals.items()}
 

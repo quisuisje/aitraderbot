@@ -216,7 +216,7 @@ def _check_config_sanity(config) -> list[FeatureHealthEntry]:
         max_tp_dist = risk.max_tp_pips * pip_val if risk.max_tp_pips > 0 else 0.0
         min_tp_dist = risk.min_tp_pips * pip_val if risk.min_tp_pips > 0 else 0.0
         if sym.upper() in ("GOLD", "XAUUSD"):
-            if max_tp_dist > 0 and max_tp_dist < 3.0:
+            if max_tp_dist > 0 and max_tp_dist < 5.0:
                 results.append(FeatureHealthEntry(
                     feature=f"config:max_tp_pips_{sym.lower()}",
                     status="critical",
@@ -231,7 +231,14 @@ def _check_config_sanity(config) -> list[FeatureHealthEntry]:
                         "recommended_max_tp_pips": 1500,
                     },
                 ))
-            if min_tp_dist > 0 and min_tp_dist < 1.0:
+            elif max_tp_dist > 0:
+                results.append(FeatureHealthEntry(
+                    feature=f"config:max_tp_pips_{sym.lower()}",
+                    status="ok",
+                    severity=1,
+                    message=f"{sym} max TP mesafesi: {max_tp_dist:.2f} (GOLD ATR aralığında)",
+                ))
+            if min_tp_dist > 0 and min_tp_dist < 2.0:
                 results.append(FeatureHealthEntry(
                     feature=f"config:min_tp_pips_{sym.lower()}",
                     status="error",
@@ -242,8 +249,15 @@ def _check_config_sanity(config) -> list[FeatureHealthEntry]:
                     details={
                         "current_min_tp_pips": risk.min_tp_pips,
                         "pip_value": pip_val,
-                        "recommended_min_tp_pips": 300,
+                        "recommended_min_tp_pips": 200,
                     },
+                ))
+            elif min_tp_dist > 0:
+                results.append(FeatureHealthEntry(
+                    feature=f"config:min_tp_pips_{sym.lower()}",
+                    status="ok",
+                    severity=1,
+                    message=f"{sym} min TP mesafesi: {min_tp_dist:.2f}",
                 ))
 
     # Spread max check
@@ -654,7 +668,7 @@ def _check_rr_config(config) -> list[FeatureHealthEntry]:
         tp_min_distance = risk.min_tp_pips * pip_val if risk.min_tp_pips > 0 else 0
 
         if symbol.upper() in ("GOLD", "XAUUSD"):
-            if tp_max_distance < 3.0:
+            if tp_max_distance < 5.0:
                 results.append(FeatureHealthEntry(
                     feature=f"rr:{symbol}:tp_clamp",
                     status="critical",
@@ -669,8 +683,15 @@ def _check_rr_config(config) -> list[FeatureHealthEntry]:
                         "recommendation": "max_tp_pips=1500 veya daha yüksek yapın",
                     },
                 ))
+            else:
+                results.append(FeatureHealthEntry(
+                    feature=f"rr:{symbol}:tp_clamp",
+                    status="ok",
+                    severity=1,
+                    message=f"{symbol} max TP mesafesi: {tp_max_distance:.2f} (uygun)",
+                ))
 
-            if 0 < tp_min_distance < 1.0:
+            if 0 < tp_min_distance < 2.0:
                 results.append(FeatureHealthEntry(
                     feature=f"rr:{symbol}:tp_min",
                     status="error",
@@ -682,6 +703,13 @@ def _check_rr_config(config) -> list[FeatureHealthEntry]:
                         "min_tp_distance": tp_min_distance,
                         "pip_value": pip_val,
                     },
+                ))
+            else:
+                results.append(FeatureHealthEntry(
+                    feature=f"rr:{symbol}:tp_min",
+                    status="ok",
+                    severity=1,
+                    message=f"{symbol} min TP mesafesi: {tp_min_distance:.2f} (uygun)",
                 ))
 
     return results

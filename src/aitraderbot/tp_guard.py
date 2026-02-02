@@ -39,8 +39,11 @@ def calculate_tp_confidence_score(
             if deviation <= mean_atr * 0.2:
                 score += 10.0
 
+    # Trend alignment: both long and short directions get credit
     if signals.ema_20 > signals.ema_50:
         score += 15.0
+    elif signals.ema_20 < signals.ema_50:
+        score += 12.0  # Short trend also valid
 
     spread_pips = None
     if "spread_pips" in df.columns:
@@ -54,11 +57,15 @@ def calculate_tp_confidence_score(
     if len(df) >= 2:
         last_green = df["close"].iloc[-1] > df["open"].iloc[-1]
         prev_green = df["close"].iloc[-2] > df["open"].iloc[-2]
-        if last_green and prev_green:
+        last_red = df["close"].iloc[-1] < df["open"].iloc[-1]
+        prev_red = df["close"].iloc[-2] < df["open"].iloc[-2]
+        # Consecutive candles in same direction = momentum confirmation
+        if (last_green and prev_green) or (last_red and prev_red):
             score += 10.0
 
     current_hour = datetime.now(timezone.utc).hour
-    if 12 <= current_hour < 17:
+    # London (7-12) + NY overlap (12-17) + early NY (17-20) are all active
+    if 7 <= current_hour < 20:
         score += 10.0
 
     return max(0.0, min(score, 100.0))

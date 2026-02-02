@@ -8,10 +8,10 @@ import yaml
 logger = logging.getLogger(__name__)
 
 # Minimum TP pip values per symbol class.  GOLD/XAUUSD pip = $0.01, so
-# 100 pips = $1.00 price distance.  Values below these thresholds are
-# clearly misconfigured and would prevent TP from ever being reached.
-_GOLD_MIN_TP_PIPS_FLOOR = 30       # $0.30 min TP distance (covers spread)
-_GOLD_MAX_TP_PIPS_FLOOR = 50       # $0.50 max TP floor for scalping
+# 100 pips = $1.00 price distance.  GOLD ATR typically ranges 5-15 ($5-$15),
+# so TP must be large enough to capture ATR-scale moves.
+_GOLD_MIN_TP_PIPS_FLOOR = 100      # $1.00 min TP distance (covers spread + room)
+_GOLD_MAX_TP_PIPS_FLOOR = 500      # $5.00 max TP floor (must cover GOLD ATR 5-15)
 _RR_RATIO_MINIMUM = 1.5
 
 
@@ -33,8 +33,8 @@ class RiskConfig:
     stop_loss_points: int = 200
     take_profit_points: int = 300
     rr_ratio: float = 2.0
-    min_tp_pips: float = 50.0
-    max_tp_pips: float = 200.0
+    min_tp_pips: float = 200.0
+    max_tp_pips: float = 1500.0
     atr_high_threshold: float = 0.0
     atr_lot_reduction: float = 0.5
     spread_max: float = 0.0
@@ -141,8 +141,8 @@ def load_config(path: str) -> BotConfig:
         "atr_lot_reduction": 0.5,
         "spread_max": 0.0,
         "rr_ratio": 2.0,
-        "min_tp_pips": 50.0,
-        "max_tp_pips": 200.0,
+        "min_tp_pips": 200.0,
+        "max_tp_pips": 1500.0,
         **data["risk"],
     }
     features_data = {
@@ -236,7 +236,7 @@ def _validate_risk_for_symbols(
     rr = float(risk_data.get("rr_ratio", 2.0))
 
     if 0 < min_tp < _GOLD_MIN_TP_PIPS_FLOOR:
-        default = 50.0
+        default = 200.0
         logger.warning(
             "GOLD min_tp_pips=%s too low (< %s). Auto-correcting to %s",
             min_tp, _GOLD_MIN_TP_PIPS_FLOOR, default,
@@ -244,7 +244,7 @@ def _validate_risk_for_symbols(
         risk_data["min_tp_pips"] = default
 
     if 0 < max_tp < _GOLD_MAX_TP_PIPS_FLOOR:
-        default = 200.0
+        default = 1500.0
         logger.warning(
             "GOLD max_tp_pips=%s too low (< %s). Auto-correcting to %s",
             max_tp, _GOLD_MAX_TP_PIPS_FLOOR, default,

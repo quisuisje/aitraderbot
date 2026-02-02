@@ -57,15 +57,17 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
 
     low_atr_threshold = min_tp_distance or (price * 0.0005)
 
-    # Scalper-appropriate multipliers: keep TP tight relative to ATR
+    # ATR-based TP: capture meaningful price moves relative to volatility
     if atr_value <= low_atr_threshold:
-        tp_distance = atr_value * 0.8
+        tp_distance = atr_value * 1.0
     elif trend_strength > 80:
+        tp_distance = atr_value * 1.5
+    elif trend_strength > 60:
         tp_distance = atr_value * 1.2
     elif trend_strength < 40:
-        tp_distance = atr_value * 0.6
-    else:
         tp_distance = atr_value * 0.8
+    else:
+        tp_distance = atr_value * 1.0
 
     # Apply clamps only if they are reasonable
     if min_tp_distance > 0:

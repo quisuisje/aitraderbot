@@ -22,15 +22,15 @@ risk:
   max_positions: 1
   lot_size: 0.01
   use_atr: true
-  atr_multiplier: 0.8
+  atr_multiplier: 1.0
   time_limit_minutes: 30
   cooldown_minutes: 3
   atr_high_threshold: 5.0
   atr_lot_reduction: 0.3
   spread_max: 5.0
   rr_ratio: 2.0
-  min_tp_pips: 50
-  max_tp_pips: 200
+  min_tp_pips: 200
+  max_tp_pips: 1500
 
 features:
   use_fvg: true

@@ -50,6 +50,13 @@ from .recovery import (
     refresh_recovery_state,
     update_recovery_state,
 )
+from .smart_learner import (
+    build_fingerprint,
+    get_recommendation,
+    record_outcome,
+    get_adaptive_confidence_threshold,
+    get_adaptive_score_threshold,
+)
 from .schedule import apply_profile, select_strategy_profile
 from .scaler import evaluate_scale_opportunity, log_scaled_trade, mark_scaled
 from .scoring_engine import calculate_total_score
@@ -195,6 +202,29 @@ def _clear_open_trade(trades: dict[str, dict], symbol: str) -> None:
         _save_open_trades(trades)
     elif OPEN_TRADES_PATH.exists():
         OPEN_TRADES_PATH.unlink()
+
+
+def _record_smart_learner_outcome(trade: dict, result: str, profit_pips: float = 0.0) -> None:
+    """Record trade outcome to smart learner using stored fingerprint keys."""
+    fp_key = trade.get("fingerprint_key")
+    fp_broad = trade.get("fingerprint_broad_key")
+    fp_trend = trade.get("fingerprint_trend_dir_key")
+    if not fp_key:
+        return
+    # Reconstruct a minimal fingerprint for recording
+    parts = fp_key.split("|")
+    if len(parts) < 6:
+        return
+    from .smart_learner import MarketFingerprint, record_outcome
+    fp = MarketFingerprint(
+        trend=parts[0],
+        volatility=parts[1],
+        rsi_zone=parts[2],
+        session=parts[3],
+        direction=parts[4],
+        signal_combo=parts[5],
+    )
+    record_outcome(fp, result, profit_pips=profit_pips)
 
 
 def _load_last_backtest_time() -> datetime | None:
@@ -540,6 +570,8 @@ def run(config_path: str) -> None:
                                     confidence_score=float(trade.get("confidence_score", 0.0)),
                                     result="timeout",
                                 )
+                            # Record to smart learner
+                            _record_smart_learner_outcome(trade, "timeout")
                             _clear_open_trade(open_trades, symbol)
 
             if config.backtest_mode:
@@ -880,6 +912,27 @@ def run(config_path: str) -> None:
                                 mark_scaled(open_trade)
                                 _save_open_trades(open_trades)
 
+                # Build smart learner fingerprint
+                atr_series_for_mean = calculate_atr(df)
+                atr_mean_val = float(atr_series_for_mean.rolling(window=50).mean().iloc[-1]) if len(atr_series_for_mean) >= 50 else float(atr_series_for_mean.mean())
+                fingerprint = build_fingerprint(
+                    trend_strength=trend_strength,
+                    atr_value=atr_value,
+                    atr_mean=atr_mean_val if atr_mean_val > 0 else atr_value,
+                    rsi_value=decision.signals.rsi_value,
+                    trade_direction=decision.trade_direction,
+                    active_signals=decision.active_signals,
+                    timestamp=current_time,
+                )
+                smart_recommendation = get_recommendation(fingerprint)
+                logger.info(
+                    "Smart Learner [%s]: %s (confidence=%.0f, win_rate=%s)",
+                    symbol,
+                    smart_recommendation.reason,
+                    smart_recommendation.confidence,
+                    f"{smart_recommendation.pattern_win_rate*100:.0f}%" if smart_recommendation.pattern_win_rate is not None else "N/A",
+                )
+
                 candidates.append(
                     {
                         "symbol": symbol,
@@ -921,47 +974,78 @@ def run(config_path: str) -> None:
                         "trend_ok": trend_ok,
                         "trade_guard": trade_guard,
                         "total_score": total_score,
+                        "fingerprint": fingerprint,
+                        "smart_recommendation": smart_recommendation,
                     }
                 )
 
             candidate = None
+            adaptive_conf_threshold = get_adaptive_confidence_threshold()
+            adaptive_score_threshold = get_adaptive_score_threshold()
             for item in sorted(candidates, key=lambda entry: entry["total_score"], reverse=True):
                 if item["decision"].trade_direction == "none":
                     continue
+
+                # Smart learner can block trades with known-bad patterns
+                smart_rec = item.get("smart_recommendation")
+                if smart_rec and not smart_rec.should_trade:
+                    logger.info(
+                        "Smart Learner ENGELLEDI (%s): %s",
+                        item["symbol"], smart_rec.reason,
+                    )
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": f"Smart Learner: {smart_rec.reason}",
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
+                    continue
+
                 is_micro = item["micro_opportunity"]
+                # Smart learner provides adaptive thresholds
+                # If learner has high confidence (proven pattern), allow micro trades
+                learner_approved = smart_rec and smart_rec.confidence >= 60
                 should_trade = item["decision"].should_trade or (
-                    is_micro
-                    and item["decision"].confidence_score >= config.filters.min_confidence_score
+                    is_micro and learner_approved
+                    and item["decision"].confidence_score >= adaptive_conf_threshold
                 )
                 if not should_trade:
                     continue
-                # micro_opportunity: trade_guard dahil katı kuralları atla, sadece logla
+
+                # trade_guard must pass for ALL trades
                 trade_guard = item.get("trade_guard")
                 if trade_guard and not trade_guard.passed:
-                    if is_micro:
-                        logger.info(
-                            "Micro opportunity: trade_guard atlandi (%s) - %s",
-                            item["symbol"],
-                            trade_guard.reason,
-                        )
-                    else:
-                        _log_skipped_trade(
-                            {
-                                "time": datetime.now(timezone.utc).isoformat(),
-                                "symbol": item["symbol"],
-                                "signals": _summarize_signals(item["decision"].signals),
-                                "reason": trade_guard.reason,
-                                "tp_score": f"{item['tp_score']:.1f}",
-                                "total_score": f"{item['total_score']:.1f}",
-                            }
-                        )
-                        continue
-                # Log non-blocking info for diagnostics
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": trade_guard.reason,
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
+                    continue
+
+                # Trend filter is BLOCKING
                 if not item.get("trend_ok", True):
-                    if is_micro:
-                        logger.info("Micro opportunity: trend uyumu zayif (%s), bypass ediliyor", item["symbol"])
-                    else:
-                        logger.info("Trend uyumu zayif (%s), devam ediliyor", item["symbol"])
+                    logger.info("Trend uyumu zayif (%s), islem engellendi", item["symbol"])
+                    _log_skipped_trade(
+                        {
+                            "time": datetime.now(timezone.utc).isoformat(),
+                            "symbol": item["symbol"],
+                            "signals": _summarize_signals(item["decision"].signals),
+                            "reason": "Trend filtresi: yon uyumsuz",
+                            "tp_score": f"{item['tp_score']:.1f}",
+                            "total_score": f"{item['total_score']:.1f}",
+                        }
+                    )
+                    continue
+
                 if not item.get("tp_speed_ok", True):
                     logger.info("TP suresi uzun (%s), devam ediliyor", item["symbol"])
                 if not item.get("tp_time_ok", True):
@@ -1069,8 +1153,6 @@ def run(config_path: str) -> None:
                                 trend_strength,
                                 lot_size=lot_size,
                             )
-                            if micro_opportunity and not decision.should_trade:
-                                logger.info("Micro opportunity detected; overriding low score.")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             logger.info("Order request: %s", request)
                             order_result = send_order(request)
@@ -1146,6 +1228,9 @@ def run(config_path: str) -> None:
                                     "atr": atr_value,
                                     "tp_distance": float(candidate.get("tp_distance", 0.0)),
                                     "scaled": False,
+                                    "fingerprint_key": candidate.get("fingerprint").key if candidate.get("fingerprint") else None,
+                                    "fingerprint_broad_key": candidate.get("fingerprint").broad_key if candidate.get("fingerprint") else None,
+                                    "fingerprint_trend_dir_key": candidate.get("fingerprint").trend_direction_key if candidate.get("fingerprint") else None,
                                 }
                                 open_trades[symbol] = open_trade_payload
                                 _save_open_trades(open_trades)

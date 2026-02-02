@@ -17,6 +17,10 @@ class IndicatorSignals:
     ema_50: float
     volume_strength: float
     trend_direction: int
+    stochastic_overbought: bool = False
+    bollinger_upper: bool = False
+    rsi_value: float = 50.0
+    price_momentum: float = 0.0
 
 
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
@@ -56,6 +60,34 @@ def calculate_ema(df: pd.DataFrame, span: int) -> pd.Series:
     return df["close"].ewm(span=span, adjust=False).mean()
 
 
+def _calculate_rsi_value(series: pd.Series, period: int = 14) -> float:
+    if len(series) < period + 1:
+        return 50.0
+    delta = series.diff().dropna()
+    gain = delta.where(delta > 0, 0.0)
+    loss = -delta.where(delta < 0, 0.0)
+    avg_gain = gain.rolling(window=period).mean().iloc[-1]
+    avg_loss = loss.rolling(window=period).mean().iloc[-1]
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return float(100 - (100 / (1 + rs)))
+
+
+def _calculate_price_momentum(df: pd.DataFrame, lookback: int = 10) -> float:
+    """Calculate price momentum as percentage change over lookback candles.
+
+    Positive = bullish momentum, negative = bearish momentum.
+    """
+    if len(df) < lookback + 1:
+        return 0.0
+    current = float(df["close"].iloc[-1])
+    past = float(df["close"].iloc[-lookback - 1])
+    if past == 0:
+        return 0.0
+    return (current - past) / past * 100
+
+
 def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
     atr_series = calculate_atr(df)
@@ -66,9 +98,11 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
 
     k_percent, d_percent = calculate_stochastic(df)
     stochastic_signal = bool(k_percent.iloc[-1] < 20 and d_percent.iloc[-1] < 20)
+    stochastic_overbought = bool(k_percent.iloc[-1] > 80 and d_percent.iloc[-1] > 80)
 
     upper, lower = calculate_bollinger(df)
     bollinger_signal = bool(df["close"].iloc[-1] < lower.iloc[-1])
+    bollinger_upper = bool(df["close"].iloc[-1] > upper.iloc[-1])
 
     volume_avg = df["tick_volume"].rolling(window=20).mean()
     volume_value = df["tick_volume"].iloc[-1]
@@ -91,6 +125,9 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         ema_50_value = 0.0
     trend_direction = 1 if ema_20_value > ema_50_value else -1
 
+    rsi_value = _calculate_rsi_value(df["close"])
+    price_momentum = _calculate_price_momentum(df)
+
     return IndicatorSignals(
         fvg=fvg_signal,
         stochastic=stochastic_signal,
@@ -102,6 +139,10 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         ema_50=float(ema_50_value),
         volume_strength=volume_strength,
         trend_direction=trend_direction,
+        stochastic_overbought=stochastic_overbought,
+        bollinger_upper=bollinger_upper,
+        rsi_value=rsi_value,
+        price_momentum=price_momentum,
     )
 
 

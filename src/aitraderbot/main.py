@@ -135,7 +135,7 @@ TIMEFRAME_MINUTES = {
 
 def _calculate_tp_distance(atr_value: float, risk_config) -> float:
     if risk_config.use_atr:
-        return atr_value * risk_config.atr_multiplier
+        return atr_value * risk_config.atr_multiplier * risk_config.rr_ratio
     return risk_config.take_profit_points * 0.01
 
 
@@ -374,7 +374,7 @@ def _simulate_trade_outcome(
     atr_value = atr_series.iloc[start_index]
     if risk.use_atr and atr_value and not pd.isna(atr_value):
         sl_distance = atr_value * risk.atr_multiplier
-        tp_distance = atr_value * risk.atr_multiplier
+        tp_distance = atr_value * risk.atr_multiplier * risk.rr_ratio
     else:
         sl_distance = risk.stop_loss_points * 0.01
         tp_distance = risk.take_profit_points * 0.01
@@ -1141,6 +1141,10 @@ def run(config_path: str) -> None:
                     # AI approved - but still check trade_guard (broker-level safety)
                     trade_guard = item.get("trade_guard")
                     if trade_guard and not trade_guard.passed:
+                        logger.info(
+                            "Trade Guard ENGELLEDI (%s): %s",
+                            item["symbol"], trade_guard.reason,
+                        )
                         _log_skipped_trade(
                             {
                                 "time": datetime.now(timezone.utc).isoformat(),

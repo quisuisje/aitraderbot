@@ -24,6 +24,6 @@ def evaluate_trade_guard(
     if sl_distance <= 0 or tp_distance <= 0:
         return TradeGuardResult(False, "🛡️ SL Guard Active – Invalid TP/SL distances")
     rr_ratio = tp_distance / sl_distance
-    if rr_ratio < 1.5:
-        return TradeGuardResult(False, f"🛡️ SL Guard Active – RR too low ({rr_ratio:.1f} < 1.5), skipping trade")
+    if rr_ratio < 1.2:
+        return TradeGuardResult(False, f"🛡️ SL Guard Active – RR too low ({rr_ratio:.1f} < 1.2), skipping trade")
     return TradeGuardResult(True, "🛡️ SL Guard Active – Passed")

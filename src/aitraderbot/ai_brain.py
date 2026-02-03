@@ -270,7 +270,7 @@ def ai_evaluate_trade(
     should_trade = True
 
     # AI confidence gate (with autonomous confidence boost)
-    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 25
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 20
     min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False
@@ -304,7 +304,7 @@ def ai_evaluate_trade(
         reasons.append("Asiri volatilite, yeterli guven yok")
 
     # Risk level gate
-    if risk_decision.risk_level == "defensive" and ai_confidence < 60:
+    if risk_decision.risk_level == "defensive" and ai_confidence < 40:
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
@@ -572,12 +572,12 @@ def _ai_determine_direction(
 
     if long_score > short_score:
         confidence = (long_score / total) * 100
-        if confidence < 55:
+        if confidence < 52:
             return "none", confidence
         return "long", confidence
     elif short_score > long_score:
         confidence = (short_score / total) * 100
-        if confidence < 55:
+        if confidence < 52:
             return "none", confidence
         return "short", confidence
     else:
@@ -632,9 +632,9 @@ def _calculate_ai_confidence(
     # 8. Spread penalty
     spread_penalty = 0
     if analysis.liquidity.spread_quality == "extreme":
-        spread_penalty = 20
-    elif analysis.liquidity.spread_quality == "wide":
         spread_penalty = 10
+    elif analysis.liquidity.spread_quality == "wide":
+        spread_penalty = 5
 
     total = sum(components) - vol_penalty - spread_penalty
     return max(0, min(100, total))

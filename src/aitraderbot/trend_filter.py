@@ -35,15 +35,15 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     bearish_count = (candle_diffs < 0).sum()
     bullish_count = (candle_diffs > 0).sum()
 
-    # RSI blocks: tighter thresholds
-    if signal_direction == "buy" and rsi_value < 40:
+    # RSI blocks
+    if signal_direction == "buy" and rsi_value < 30:
         logger.info(
-            "Trend filter: buy blocked, RSI=%.1f bearish.", rsi_value,
+            "Trend filter: buy blocked, RSI=%.1f strongly bearish.", rsi_value,
         )
         return False
-    if signal_direction == "sell" and rsi_value > 60:
+    if signal_direction == "sell" and rsi_value > 70:
         logger.info(
-            "Trend filter: sell blocked, RSI=%.1f bullish.", rsi_value,
+            "Trend filter: sell blocked, RSI=%.1f strongly bullish.", rsi_value,
         )
         return False
 
@@ -55,19 +55,19 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
         logger.info("Trend filter: buy blocked in EMA downtrend.")
         return False
 
-    # Strong momentum contradiction blocks
-    if signal_direction == "buy" and momentum < -0.05:
+    # Strong momentum contradiction blocks (only block on very strong counter-momentum)
+    if signal_direction == "buy" and momentum < -0.20:
         logger.info("Trend filter: buy blocked, strong bearish momentum (%.2f%%).", momentum)
         return False
-    if signal_direction == "sell" and momentum > 0.05:
+    if signal_direction == "sell" and momentum > 0.20:
         logger.info("Trend filter: sell blocked, strong bullish momentum (%.2f%%).", momentum)
         return False
 
-    # Candle count contradiction: if 7+ of last 10 candles go against signal
-    if signal_direction == "buy" and bearish_count >= 7:
+    # Candle count contradiction: if 8+ of last 10 candles go against signal
+    if signal_direction == "buy" and bearish_count >= 8:
         logger.info("Trend filter: buy blocked, %d/10 bearish candles.", bearish_count)
         return False
-    if signal_direction == "sell" and bullish_count >= 7:
+    if signal_direction == "sell" and bullish_count >= 8:
         logger.info("Trend filter: sell blocked, %d/10 bullish candles.", bullish_count)
         return False
 

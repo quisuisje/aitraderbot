@@ -125,7 +125,7 @@ def analyze_market(
     volatility = _analyze_volatility(df)
     trend = _analyze_trend(df)
     momentum = _analyze_momentum(df)
-    liquidity = _analyze_liquidity(df, spread_pips)
+    liquidity = _analyze_liquidity(df, spread_pips, symbol)
     sr = _find_support_resistance(df, current_price)
 
     # Calculate composite scores
@@ -431,7 +431,7 @@ def _analyze_momentum(df: pd.DataFrame) -> MomentumProfile:
     )
 
 
-def _analyze_liquidity(df: pd.DataFrame, spread_pips: float | None) -> LiquidityProfile:
+def _analyze_liquidity(df: pd.DataFrame, spread_pips: float | None, symbol: str | None = None) -> LiquidityProfile:
     """Analyze market liquidity."""
     volumes = df["tick_volume"]
     vol_mean = float(volumes.rolling(20).mean().iloc[-1]) if len(volumes) >= 20 else float(volumes.mean())
@@ -462,14 +462,26 @@ def _analyze_liquidity(df: pd.DataFrame, spread_pips: float | None) -> Liquidity
     vol_spike = vol_strength > 2.0
 
     if spread_pips is not None:
-        if spread_pips <= 1.0:
-            spread_quality = "tight"
-        elif spread_pips <= 2.5:
-            spread_quality = "normal"
-        elif spread_pips <= 5.0:
-            spread_quality = "wide"
+        # GOLD/XAUUSD has naturally wider spreads (3-8 pips typical)
+        is_gold = symbol and symbol.upper() in {"GOLD", "XAUUSD"}
+        if is_gold:
+            if spread_pips <= 3.0:
+                spread_quality = "tight"
+            elif spread_pips <= 5.0:
+                spread_quality = "normal"
+            elif spread_pips <= 8.0:
+                spread_quality = "wide"
+            else:
+                spread_quality = "extreme"
         else:
-            spread_quality = "extreme"
+            if spread_pips <= 1.0:
+                spread_quality = "tight"
+            elif spread_pips <= 2.5:
+                spread_quality = "normal"
+            elif spread_pips <= 5.0:
+                spread_quality = "wide"
+            else:
+                spread_quality = "extreme"
     else:
         spread_quality = "normal"
 

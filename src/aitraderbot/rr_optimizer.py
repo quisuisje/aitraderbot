@@ -89,12 +89,12 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     # Final RR sanity check
     if tp_distance > 0 and sl_distance > 0:
         actual_rr = tp_distance / sl_distance
-        if actual_rr < 1.5:
+        if actual_rr < 1.2:
             logger.warning(
-                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.5",
+                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.2",
                 actual_rr,
             )
-            sl_distance = tp_distance / 1.5
+            sl_distance = tp_distance / 1.2
 
     direction = getattr(config, "trade_direction", "long")
     is_long = direction == "long"

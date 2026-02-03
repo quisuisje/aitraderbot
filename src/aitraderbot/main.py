@@ -97,6 +97,15 @@ from .ai_brain import (
     ai_get_dashboard_info,
     AITradeDecision,
 )
+from .ai_autonomous_controller import (
+    on_trade_completed as autonomous_on_trade_completed,
+    on_error as autonomous_on_error,
+    get_autonomous_status,
+    generate_status_report as generate_autonomous_report,
+)
+from .ai_wealth_manager import (
+    record_trade_result as wealth_record_trade,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -403,6 +412,11 @@ def run(config_path: str) -> None:
         logger.error("Unhandled exception", exc_info=(exc_type, exc, tb))
         if config.execution.notify_errors:
             send_telegram(config.telegram, f"⚠️ Unhandled error: {exc}")
+        # Notify autonomous controller of error
+        try:
+            autonomous_on_error(str(exc))
+        except Exception:
+            pass
 
     sys.excepthook = _log_unhandled_exception
 
@@ -473,6 +487,24 @@ def run(config_path: str) -> None:
                         logger.info("Feature health scan: %s", health_report.summary)
                 except Exception as exc:
                     logger.warning("Feature health scan failed: %s", exc)
+                    autonomous_on_error(f"Health scan failed: {exc}")
+
+                # Log autonomous AI status
+                try:
+                    ai_status = get_autonomous_status()
+                    _mode = ai_status.get("mode", "unknown")
+                    _wealth = ai_status.get("wealth", {})
+                    logger.info(
+                        "AI Otonom | Mod: %s | Bugun: %.1f pip | Drawdown: Lv%d | Compound: Lv%d | Uptime: %.1fh",
+                        _mode.upper(),
+                        _wealth.get("today_profit_pips", 0),
+                        _wealth.get("drawdown_level", 0),
+                        _wealth.get("compound_level", 0),
+                        ai_status.get("uptime_hours", 0),
+                    )
+                except Exception:
+                    pass
+
                 last_health_scan = now
             if (
                 config.execution.enable_end_of_day_routines
@@ -490,6 +522,14 @@ def run(config_path: str) -> None:
                     send_telegram(config.telegram, log_message)
                 last_config_opt_date = now.date()
                 last_end_of_day_date = now.date()
+                # Generate and send autonomous AI report
+                try:
+                    ai_report = generate_autonomous_report()
+                    logger.info("AI Otonom Raporu:\n%s", ai_report)
+                    if config.telegram.enabled:
+                        send_telegram(config.telegram, f"🤖 AI OTONOM RAPOR\n{ai_report}")
+                except Exception as exc:
+                    logger.warning("Autonomous report generation failed: %s", exc)
 
             adaptive_weights = load_weights()
             if config.learning.enabled:
@@ -582,6 +622,11 @@ def run(config_path: str) -> None:
                             # Record to AI brain memory
                             if config.ai_brain.enabled and trade.get("ai_controlled"):
                                 ai_record_trade_outcome(trade, "timeout", 0.0, duration_min)
+                            # Notify autonomous controller
+                            try:
+                                autonomous_on_trade_completed("timeout", 0.0, trade.get("session", "unknown"))
+                            except Exception:
+                                pass
                             _clear_open_trade(open_trades, symbol)
 
             if config.backtest_mode:
@@ -905,8 +950,14 @@ def run(config_path: str) -> None:
                             # Record trade outcome via AI
                             _is_long = open_trade.get("type") == "long"
                             _profit = (price - open_trade.get("open_price", price)) if _is_long else (open_trade.get("open_price", price) - price)
-                            ai_record_trade_outcome(open_trade, "timeout", _profit, _ai_pos_duration)
-                            _record_smart_learner_outcome(open_trade, "timeout")
+                            _result = "tp" if _profit > 0 else "sl"
+                            ai_record_trade_outcome(open_trade, _result, _profit, _ai_pos_duration)
+                            _record_smart_learner_outcome(open_trade, _result)
+                            # Notify autonomous controller
+                            try:
+                                autonomous_on_trade_completed(_result, _profit, open_trade.get("session", "unknown"))
+                            except Exception:
+                                pass
                             _clear_open_trade(open_trades, symbol)
                             notify_trade_close(symbol, "AI_CLOSE", _profit)
                         elif ai_pos_decision.action in ("move_sl", "trail") and ai_pos_decision.new_sl is not None:

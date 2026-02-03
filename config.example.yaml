@@ -101,6 +101,31 @@ ai_brain:
   min_rr_ratio: 1.5                   # Min risk/ödül oranı
   learning_rate: 0.15                  # Öğrenme hızı (0.05-0.30)
 
+# ===== AI OTONOM KONTROLCU =====
+# Bot tamamen kendi kendine calisir:
+# - Kendini iyilestirir (hata tespiti ve otomatik duzeltme)
+# - Strateji evrimi (evrimsel algoritma ile parametreleri optimize eder)
+# - Servet yonetimi (drawdown koruma, bilesik buyume, gunluk hedefler)
+# - Devre kesici (kritik sorunlarda otomatik durdurma)
+ai_autonomous:
+  enabled: true                        # Otonom mod ana anahtari
+  # Kendini iyilestirme
+  self_healing_interval: 900           # Tarama araligi (saniye)
+  auto_fix_signals: true               # Kotu sinyalleri otomatik duzelt
+  auto_fix_config: true                # Config sorunlarini otomatik duzelt
+  # Strateji evrimi
+  evolution_interval_trades: 30        # Her N islemde bir evrim calistir
+  evolution_population_size: 12        # Populasyon buyuklugu
+  min_fitness_to_apply: 30             # Evolved parametreleri uygulamak icin min fitness
+  # Servet yonetimi
+  daily_target_pips: 50                # Gunluk kar hedefi (pip)
+  daily_loss_limit_pips: -100          # Gunluk kayip limiti (pip)
+  weekly_target_pips: 300              # Haftalik kar hedefi (pip)
+  max_compound_level: 10               # Maksimum bilesik buyume seviyesi
+  # Devre kesici
+  circuit_breaker_enabled: true        # Devre kesici aktif
+  circuit_breaker_cooldown: 30         # Durdurma suresi (dakika)
+
 telegram:
   enabled: true
   token: "BOT_TOKEN"

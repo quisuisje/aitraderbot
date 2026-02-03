@@ -28,6 +28,16 @@ from .ai_market_analyzer import MarketAnalysis, analyze_market
 from .ai_memory import AIMemory, TradeRecord, OptimizedParams
 from .ai_risk_manager import AIRiskDecision, calculate_ai_risk
 from .ai_position_manager import PositionAction, evaluate_position
+from .ai_autonomous_controller import (
+    autonomous_tick,
+    on_trade_completed,
+    on_error,
+    get_autonomous_status,
+    generate_status_report,
+)
+from .ai_self_healer import get_signal_weight_adjustments
+from .ai_strategy_evolver import get_best_genome
+from .ai_wealth_manager import get_wealth_summary
 from .indicators import IndicatorSignals, evaluate_indicators, calculate_atr
 from .regime import detect_market_regime
 from .trend_strength import calculate_trend_strength
@@ -117,6 +127,51 @@ def ai_evaluate_trade(
     if timestamp is None:
         timestamp = datetime.now(timezone.utc)
 
+    # Step 0: Autonomous controller tick
+    _autonomous_directives: dict = {}
+    try:
+        recent_trades = memory.get_recent_trades(20)
+        recent_results = [t.get("result", "") for t in recent_trades if t.get("result") in ("tp", "sl", "timeout")]
+        _session = _detect_session(timestamp)
+        open_trades_snapshot = {}  # Will be populated from main loop if available
+        _autonomous_directives = autonomous_tick(
+            config=config,
+            memory=memory,
+            open_trades=open_trades_snapshot,
+            recent_results=recent_results,
+            session=_session,
+        )
+    except Exception as exc:
+        logger.warning("Autonomous controller tick failed: %s", exc)
+        on_error(str(exc))
+
+    # Check if autonomous controller blocks trading
+    if _autonomous_directives.get("allow_trade") is False:
+        _block_reasons = _autonomous_directives.get("alerts", ["Otonom kontrolcu durdurdu"])
+        return AITradeDecision(
+            should_trade=False,
+            direction="none",
+            confidence=0.0,
+            lot_multiplier=1.0,
+            tp_multiplier=1.0,
+            sl_multiplier=1.0,
+            rr_ratio=2.0,
+            max_duration_minutes=30,
+            use_trailing_stop=False,
+            trailing_activation=0.5,
+            risk_level="defensive",
+            features_override={},
+            signal_weights_override={},
+            market_analysis=analyze_market(df, symbol, current_price, spread_pips, timestamp),
+            market_regime="neutral",
+            session=_detect_session(timestamp),
+            ai_score=0.0,
+            strategy_score=strategy_score,
+            smart_learner_approved=False,
+            fingerprint=None,
+            reasons=[f"OTONOM DURDURMA: {r}" for r in _block_reasons],
+        )
+
     # Step 1: Deep market analysis
     analysis = analyze_market(df, symbol, current_price, spread_pips, timestamp)
 
@@ -188,12 +243,35 @@ def ai_evaluate_trade(
     features_override = _get_feature_overrides(optimal_params, analysis)
     signal_weights = _get_signal_weight_overrides(optimal_params, analysis, memory, regime_name, session)
 
+    # Step 10.5: Apply autonomous controller adjustments
+    # Apply evolved parameters if available
+    evolved = _autonomous_directives.get("evolved_params")
+    if evolved and evolved.get("fitness", 0) > 30:
+        # Blend evolved signal weights with AI-determined weights
+        evolved_sw = evolved.get("signal_weights", {})
+        for sig, ew in evolved_sw.items():
+            if sig in signal_weights:
+                signal_weights[sig] = signal_weights[sig] * 0.6 + ew * 0.4  # 60/40 blend
+        logger.debug("AI Brain: Evolved params blended (fitness=%.1f)", evolved.get("fitness", 0))
+
+    # Apply healer signal adjustments (suppress failing signals)
+    healer_adj = _autonomous_directives.get("signal_adjustments", {})
+    for sig, adj_mult in healer_adj.items():
+        if sig in signal_weights:
+            signal_weights[sig] *= adj_mult
+
+    # Apply wealth manager lot multiplier
+    autonomous_lot_mult = _autonomous_directives.get("lot_multiplier", 1.0)
+    autonomous_confidence_boost = _autonomous_directives.get("confidence_boost", 0)
+    autonomous_mode = _autonomous_directives.get("mode", "normal")
+
     # Step 11: Final trade decision
     reasons = []
     should_trade = True
 
-    # AI confidence gate
+    # AI confidence gate (with autonomous confidence boost)
     min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 25
+    min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False
         reasons.append(f"AI guven yetersiz ({ai_confidence:.0f} < {min_confidence})")
@@ -254,11 +332,18 @@ def ai_evaluate_trade(
         direction_confidence, smart_rec.confidence
     )
 
+    # Apply autonomous lot multiplier from wealth manager
+    final_lot_mult = risk_decision.lot_multiplier * autonomous_lot_mult
+
+    # Add autonomous mode to reasons
+    if autonomous_mode != "normal":
+        reasons.append(f"Otonom mod: {autonomous_mode.upper()}")
+
     return AITradeDecision(
         should_trade=should_trade,
         direction=ai_direction,
         confidence=round(ai_confidence, 1),
-        lot_multiplier=risk_decision.lot_multiplier,
+        lot_multiplier=final_lot_mult,
         tp_multiplier=risk_decision.tp_multiplier,
         sl_multiplier=risk_decision.sl_multiplier,
         rr_ratio=risk_decision.rr_ratio,
@@ -367,6 +452,12 @@ def ai_record_trade_outcome(
         record.symbol, result, profit_pips, duration_minutes,
     )
 
+    # Notify autonomous controller
+    try:
+        on_trade_completed(result, profit_pips, session)
+    except Exception as exc:
+        logger.warning("Autonomous controller notification failed: %s", exc)
+
     # Trigger optimization if enough new data
     perf = memory.get_performance_summary()
     total = perf.get("total_trades", 0)
@@ -380,7 +471,7 @@ def ai_get_dashboard_info() -> dict[str, Any]:
     perf = memory.get_performance_summary()
     recent_wr = memory.get_recent_win_rate(20)
 
-    return {
+    info = {
         "ai_active": True,
         "total_trades": perf.get("total_trades", 0),
         "total_tp": perf.get("total_tp", 0),
@@ -392,6 +483,32 @@ def ai_get_dashboard_info() -> dict[str, Any]:
         "current_streak": perf.get("current_streak", 0),
         "streak_type": perf.get("streak_type", "none"),
     }
+
+    # Add autonomous status
+    try:
+        autonomous = get_autonomous_status()
+        info["autonomous_mode"] = autonomous.get("mode", "unknown")
+        info["autonomous_uptime"] = autonomous.get("uptime_hours", 0)
+        info["circuit_breaker"] = autonomous.get("circuit_breaker", False)
+
+        wealth = autonomous.get("wealth", {})
+        info["today_profit_pips"] = wealth.get("today_profit_pips", 0)
+        info["drawdown_level"] = wealth.get("drawdown_level", 0)
+        info["drawdown_name"] = wealth.get("drawdown_name", "Normal")
+        info["compound_level"] = wealth.get("compound_level", 0)
+        info["wealth_lot_mult"] = wealth.get("lot_multiplier", 1.0)
+
+        evolver = autonomous.get("evolver", {})
+        info["evolution_gen"] = evolver.get("generation", 0)
+        info["best_fitness"] = evolver.get("best_fitness", 0)
+
+        healer = autonomous.get("healer", {})
+        info["total_fixes"] = healer.get("total_fixes", 0)
+        info["total_issues"] = healer.get("total_issues", 0)
+    except Exception:
+        info["autonomous_mode"] = "error"
+
+    return info
 
 
 # ============================================================================

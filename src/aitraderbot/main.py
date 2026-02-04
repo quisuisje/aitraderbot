@@ -26,6 +26,8 @@ from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
     ensure_symbol,
     get_open_positions_total,
+    get_positions_for_symbol,
+    get_closed_deals_since,
     get_rates,
     get_tick,
     initialize,
@@ -564,6 +566,131 @@ def run(config_path: str) -> None:
                             opened_at = opened_at.replace(tzinfo=timezone.utc)
                     except (TypeError, ValueError):
                         logger.warning("Invalid open_time in open trade file")
+
+                    # === CHECK IF MT5 CLOSED THE POSITION (TP/SL HIT) ===
+                    mt5_positions = get_positions_for_symbol(symbol)
+                    position_still_open = len(mt5_positions) > 0
+                    trade_closed_by_broker = not position_still_open and opened_at is not None
+
+                    if trade_closed_by_broker:
+                        # Position was closed by broker (TP or SL hit)
+                        duration_min = (datetime.now(timezone.utc) - opened_at).total_seconds() / 60 if opened_at else 0.0
+                        position_duration_minutes_by_symbol[symbol] = duration_min
+                        open_price = float(trade.get("open_price", 0.0))
+                        tp_price = float(trade.get("tp", 0.0))
+                        sl_price = float(trade.get("sl", 0.0))
+                        is_long = trade.get("type") == "long"
+
+                        # Try to get actual close price and profit from deal history
+                        close_price = 0.0
+                        actual_profit_usd = 0.0
+                        open_timestamp = int(opened_at.timestamp()) if opened_at else 0
+                        closed_deals = get_closed_deals_since(open_timestamp, symbol=symbol)
+                        if closed_deals:
+                            last_deal = closed_deals[-1]
+                            close_price = float(last_deal.get("price", 0.0))
+                            actual_profit_usd = float(last_deal.get("profit", 0.0))
+                        else:
+                            # Fallback: estimate from tick
+                            tick = get_tick(symbol)
+                            if tick:
+                                close_price = tick.bid if is_long else tick.ask
+
+                        # Determine if it was TP or SL
+                        if close_price > 0 and open_price > 0:
+                            pip_change = (close_price - open_price) if is_long else (open_price - close_price)
+                            # Check if close price is near TP or SL
+                            tp_dist = abs(close_price - tp_price) if tp_price > 0 else float("inf")
+                            sl_dist = abs(close_price - sl_price) if sl_price > 0 else float("inf")
+                            if actual_profit_usd > 0 or (tp_dist < sl_dist and pip_change > 0):
+                                result = "tp"
+                            elif actual_profit_usd < 0 or (sl_dist <= tp_dist and pip_change < 0):
+                                result = "sl"
+                            else:
+                                result = "tp" if pip_change > 0 else "sl"
+                        else:
+                            pip_change = 0.0
+                            result = "timeout"
+
+                        pip_change_display = pip_change / 0.01 if abs(pip_change) > 0 else 0.0  # Convert to pips
+
+                        signal_names = [
+                            name for name, active in trade.get("signals", {}).items() if active
+                        ]
+                        logger.info(
+                            "Trade closed by broker (%s) for %s: %s | %.2f pips | $%.2f | Duration: %.1f min",
+                            result.upper(), symbol, "TP HIT" if result == "tp" else "SL HIT",
+                            pip_change_display, actual_profit_usd, duration_min,
+                        )
+
+                        if trade.get("signals"):
+                            record_trade_result(
+                                signals=trade["signals"],
+                                score=trade.get("score", 0.0),
+                                result=result,
+                                duration_min=duration_min,
+                                timestamp=datetime.now(timezone.utc),
+                                open_time=opened_at or datetime.now(timezone.utc),
+                            )
+
+                        result_emoji = "✅" if result == "tp" else "❌"
+                        close_message = (
+                            f"{result_emoji} Trade Closed - {symbol}\n"
+                            f"Result: {result.upper()}\n"
+                            f"Profit: {pip_change_display:+.1f} pips (${actual_profit_usd:+.2f})\n"
+                            f"Open: {open_price:.2f} → Close: {close_price:.2f}\n"
+                            f"Signals: {', '.join(signal_names) if signal_names else 'N/A'}\n"
+                            f"Duration: {duration_min:.1f} min"
+                        )
+                        notify_trade_close(symbol, result.upper(), actual_profit_usd, duration_min)
+                        send_email(config.email, f"Trade Closed {symbol}", close_message)
+
+                        log_trade(
+                            {
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "symbol": symbol,
+                                "trade_type": trade.get("type"),
+                                "price": trade.get("open_price"),
+                                "tp_sl_result": result,
+                                "duration_minutes": duration_min,
+                                "signals": trade.get("signals"),
+                                "score": trade.get("score", 0.0),
+                                "confidence_score": trade.get("confidence_score", 0.0),
+                                "atr": trade.get("atr", 0.0),
+                                "tp_score": trade.get("tp_score", 0.0),
+                                "tp_distance": trade.get("tp_distance", 0.0),
+                                "pip_change": pip_change_display,
+                            }
+                        )
+                        log_tp_history(
+                            timestamp=datetime.now(timezone.utc),
+                            signals=signal_names,
+                            atr=float(trade.get("atr", 0.0)),
+                            tp_minutes=duration_min if result == "tp" else None,
+                            tp_score=float(trade.get("tp_confidence_score", 0.0)),
+                            confidence_score=float(trade.get("confidence_score", 0.0)),
+                            result=result,
+                        )
+                        record_signal_outcome(signal_names, result, datetime.now(timezone.utc))
+                        update_recovery_state(result)
+
+                        # Record to smart learner
+                        _record_smart_learner_outcome(trade, result, profit_pips=pip_change_display)
+                        # Record to AI brain memory
+                        if config.ai_brain.enabled and trade.get("ai_controlled"):
+                            ai_record_trade_outcome(trade, result, pip_change_display, duration_min)
+                        # Notify autonomous controller + wealth manager
+                        try:
+                            autonomous_on_trade_completed(result, pip_change_display, trade.get("session", "unknown"))
+                        except Exception:
+                            pass
+                        try:
+                            wealth_record_trade(result, pip_change_display, trade.get("session", "unknown"))
+                        except Exception:
+                            pass
+                        _clear_open_trade(open_trades, symbol)
+                        continue  # Skip timeout check since trade already closed
+
                     if opened_at:
                         duration_min = (datetime.now(timezone.utc) - opened_at).total_seconds() / 60
                         position_duration_minutes_by_symbol[symbol] = duration_min
@@ -583,13 +710,24 @@ def run(config_path: str) -> None:
                                     timestamp=datetime.now(timezone.utc),
                                     open_time=opened_at or datetime.now(timezone.utc),
                                 )
+                                # Get actual current P&L for timeout
+                                tick = get_tick(symbol)
+                                timeout_price = 0.0
+                                if tick:
+                                    timeout_price = tick.bid if trade.get("type") == "long" else tick.ask
+                                timeout_pip_change = 0.0
+                                if timeout_price > 0 and trade.get("open_price", 0) > 0:
+                                    op = float(trade["open_price"])
+                                    timeout_pip_change = ((timeout_price - op) if trade.get("type") == "long" else (op - timeout_price)) / 0.01
+
                                 close_message = (
-                                    f"📉 Trade Closed - {symbol}\n"
+                                    f"⏰ Trade Closed - {symbol}\n"
                                     f"Result: TIMEOUT\n"
+                                    f"P&L: {timeout_pip_change:+.1f} pips\n"
                                     f"Signals: {', '.join(signal_names) if signal_names else 'N/A'}\n"
                                     f"Duration: {duration_min:.1f} min"
                                 )
-                                notify_trade_close(symbol, "TIMEOUT", 0.0)
+                                notify_trade_close(symbol, "TIMEOUT", timeout_pip_change * 0.01)
                                 send_email(config.email, f"Trade Closed {symbol}", close_message)
                                 log_trade(
                                     {
@@ -605,7 +743,7 @@ def run(config_path: str) -> None:
                                         "atr": trade.get("atr", 0.0),
                                         "tp_score": trade.get("tp_score", 0.0),
                                         "tp_distance": trade.get("tp_distance", 0.0),
-                                        "pip_change": 0.0,
+                                        "pip_change": timeout_pip_change,
                                     }
                                 )
                                 log_tp_history(
@@ -1394,11 +1532,14 @@ def run(config_path: str) -> None:
                                 )
                                 notify_trade_open(
                                     symbol,
-                                    decision.trade_direction,
+                                    trade_direction,
                                     price,
                                     request["tp"],
                                     request["sl"],
                                     float(candidate.get("tp_confidence_score", 0.0)),
+                                    signals=signal_list,
+                                    rr_ratio=candidate.get("rr_ratio"),
+                                    ai_confidence=ai_dec.confidence if ai_dec else None,
                                 )
                                 send_email(config.email, f"Trade {symbol} {decision.trade_direction.upper()}", message)
                                 opportunity_started_at[symbol] = None

@@ -159,8 +159,20 @@ def _summarize_trades(df: pd.DataFrame) -> DailyTradeSummary:
     tp_count = len(tp_trades)
     sl_count = len(sl_trades)
     tp_rate = (tp_count / max(tp_count + sl_count, 1)) * 100
-    avg_tp_time = float(tp_trades["duration_minutes"].dropna().mean() or 0.0)
-    avg_tp_score = float(tp_trades["tp_score"].dropna().mean() or 0.0)
+
+    # Handle NaN values properly
+    tp_time_series = tp_trades["duration_minutes"].dropna()
+    avg_tp_time = float(tp_time_series.mean()) if not tp_time_series.empty else 0.0
+    tp_score_series = tp_trades["tp_score"].dropna()
+    avg_tp_score = float(tp_score_series.mean()) if not tp_score_series.empty else 0.0
+
+    # If no TP/SL, also count timeouts with positive/negative pip_change
+    if tp_count == 0 and sl_count == 0 and "pip_change" in df.columns:
+        pip_changes = pd.to_numeric(df["pip_change"], errors="coerce")
+        tp_count = int((pip_changes > 0).sum())
+        sl_count = int((pip_changes < 0).sum())
+        tp_rate = (tp_count / max(tp_count + sl_count, 1)) * 100
+
     return DailyTradeSummary(total, tp_count, sl_count, tp_rate, avg_tp_time, avg_tp_score)
 
 
@@ -256,12 +268,18 @@ def _render_report(
         else "No threshold breaches detected"
     )
 
+    # Format values safely (avoid "nan" in output)
+    import math
+    avg_tp_time_str = f"{trade_summary.avg_tp_time:.1f} min" if trade_summary.avg_tp_time > 0 and not math.isnan(trade_summary.avg_tp_time) else "N/A"
+    avg_tp_score_str = f"{trade_summary.avg_tp_score:.1f}" if trade_summary.avg_tp_score > 0 and not math.isnan(trade_summary.avg_tp_score) else "N/A"
+    tp_rate_str = f"{trade_summary.tp_rate:.1f}%" if not math.isnan(trade_summary.tp_rate) else "N/A"
+
     return (
         f"📊 Daily Strategy Report – {report_date.isoformat()}\n\n"
         f"🔹 Trades: {trade_summary.total_trades} opened | TP: {trade_summary.tp_count} ✅ | SL: "
         f"{trade_summary.sl_count} ❌\n"
-        f"🔹 TP Rate: {trade_summary.tp_rate:.1f}% | Avg TP Time: {trade_summary.avg_tp_time:.1f} min\n"
-        f"🔹 Avg TP Score: {trade_summary.avg_tp_score:.1f}\n\n"
+        f"🔹 TP Rate: {tp_rate_str} | Avg TP Time: {avg_tp_time_str}\n"
+        f"🔹 Avg TP Score: {avg_tp_score_str}\n\n"
         f"⏳ Missed: {missed_summary.total_missed} skipped | {missed_summary.actually_tp} were TP\n"
         f"• Reasons: {reasons_text}\n"
         f"• {alarm_line}\n\n"

@@ -86,6 +86,72 @@ def _clamp_volume(volume: float, vol_min: float, vol_max: float, vol_step: float
     return volume
 
 
+def get_positions_for_symbol(symbol: str) -> list[dict]:
+    """Return open positions for a specific symbol with full details."""
+    positions = mt5.positions_get(symbol=symbol)
+    if positions is None:
+        return []
+    result = []
+    for pos in positions:
+        result.append({
+            "ticket": pos.ticket,
+            "symbol": pos.symbol,
+            "type": "long" if pos.type == mt5.ORDER_TYPE_BUY else "short",
+            "volume": pos.volume,
+            "open_price": pos.price_open,
+            "current_price": pos.price_current,
+            "sl": pos.sl,
+            "tp": pos.tp,
+            "profit": pos.profit,
+            "swap": pos.swap,
+            "comment": pos.comment,
+            "time": pos.time,
+        })
+    return result
+
+
+def get_closed_deals_since(since_timestamp: int, symbol: str | None = None) -> list[dict]:
+    """Return deals (closed trades) since a given timestamp.
+
+    This checks the deal history to find trades closed by TP, SL, or manually.
+    """
+    from datetime import datetime, timezone, timedelta
+    # Fetch deals from the given timestamp to now
+    now = datetime.now(timezone.utc)
+    since_dt = datetime.fromtimestamp(since_timestamp, tz=timezone.utc)
+    # Add some buffer
+    since_dt = since_dt - timedelta(minutes=5)
+
+    deals = mt5.history_deals_get(since_dt, now)
+    if deals is None:
+        return []
+
+    result = []
+    for deal in deals:
+        # Only interested in deals that close positions (DEAL_ENTRY_OUT)
+        if deal.entry != mt5.DEAL_ENTRY_OUT:
+            continue
+        if symbol and deal.symbol != symbol:
+            continue
+        deal_type = "long" if deal.type == mt5.DEAL_TYPE_SELL else "short"  # Closing a buy = sell deal
+        result.append({
+            "ticket": deal.ticket,
+            "order": deal.order,
+            "position_id": deal.position_id,
+            "symbol": deal.symbol,
+            "type": deal_type,
+            "volume": deal.volume,
+            "price": deal.price,
+            "profit": deal.profit,
+            "swap": deal.swap,
+            "commission": deal.commission,
+            "comment": deal.comment,
+            "time": deal.time,
+            "reason": deal.reason,
+        })
+    return result
+
+
 def send_order(request: dict) -> mt5.OrderSendResult | None:
     # Risk doğrulaması: zorunlu alanları kontrol et
     required_keys = {"action", "symbol", "volume", "type", "sl", "tp"}

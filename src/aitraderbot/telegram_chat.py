@@ -1,0 +1,685 @@
+"""Telegram AI Chat Bot - Responds to questions in the Telegram group.
+
+Polls for incoming messages using the Telegram getUpdates API.
+When a user asks a question, the bot analyzes it and responds with
+intelligent, data-driven answers using real-time market analysis.
+
+Runs in a background thread so it doesn't block the main trading loop.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import ssl
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib import request
+from urllib.error import URLError
+
+logger = logging.getLogger(__name__)
+
+_listener_thread: threading.Thread | None = None
+_should_stop = threading.Event()
+_market_state: dict[str, Any] = {}
+_state_lock = threading.Lock()
+
+
+def update_market_state(state: dict[str, Any]) -> None:
+    """Update the shared market state from the main trading loop."""
+    with _state_lock:
+        _market_state.update(state)
+
+
+def get_market_state() -> dict[str, Any]:
+    """Get a copy of the current market state."""
+    with _state_lock:
+        return dict(_market_state)
+
+
+def start_telegram_listener(token: str, chat_id: str, ssl_context: ssl.SSLContext | None = None) -> None:
+    """Start the Telegram message listener in a background thread."""
+    global _listener_thread
+    if _listener_thread is not None and _listener_thread.is_alive():
+        logger.info("Telegram listener already running.")
+        return
+
+    _should_stop.clear()
+    _listener_thread = threading.Thread(
+        target=_poll_loop,
+        args=(token, chat_id, ssl_context),
+        daemon=True,
+        name="telegram-chat-listener",
+    )
+    _listener_thread.start()
+    logger.info("Telegram AI chat listener started.")
+
+
+def stop_telegram_listener() -> None:
+    """Stop the Telegram listener thread."""
+    _should_stop.set()
+    if _listener_thread is not None:
+        _listener_thread.join(timeout=10)
+    logger.info("Telegram AI chat listener stopped.")
+
+
+def _get_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
+    if ssl_context is not None:
+        return ssl_context
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except (ImportError, Exception):
+        pass
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    except Exception:
+        pass
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _poll_loop(token: str, chat_id: str, ssl_context: ssl.SSLContext | None) -> None:
+    """Long-polling loop to receive Telegram messages."""
+    ctx = _get_ssl_context(ssl_context)
+    offset = 0
+    bot_username = _get_bot_username(token, ctx)
+    logger.info("Telegram chat bot username: @%s", bot_username or "unknown")
+
+    while not _should_stop.is_set():
+        try:
+            updates = _get_updates(token, offset, ctx)
+            for update in updates:
+                update_id = update.get("update_id", 0)
+                if update_id >= offset:
+                    offset = update_id + 1
+
+                message = update.get("message")
+                if not message:
+                    continue
+
+                msg_chat_id = str(message.get("chat", {}).get("id", ""))
+                text = message.get("text", "")
+                if not text:
+                    continue
+
+                # Only respond in the configured chat
+                if msg_chat_id != str(chat_id):
+                    continue
+
+                # Check if the message is directed at the bot or is a question
+                should_respond = _should_respond_to_message(text, bot_username)
+                if should_respond:
+                    response = _generate_ai_response(text)
+                    _send_response(token, chat_id, response, message.get("message_id"), ctx)
+
+        except Exception as exc:
+            logger.warning("Telegram poll error: %s", exc)
+            time.sleep(5)
+            continue
+
+        time.sleep(2)  # Poll every 2 seconds
+
+
+def _get_bot_username(token: str, ctx: ssl.SSLContext) -> str | None:
+    """Get the bot's username via getMe API."""
+    try:
+        url = f"https://api.telegram.org/bot{token}/getMe"
+        req = request.Request(url)
+        with request.urlopen(req, timeout=10, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return data["result"].get("username", "")
+    except Exception as exc:
+        logger.warning("Failed to get bot username: %s", exc)
+    return None
+
+
+def _get_updates(token: str, offset: int, ctx: ssl.SSLContext) -> list[dict]:
+    """Get new messages from Telegram."""
+    url = f"https://api.telegram.org/bot{token}/getUpdates"
+    params = {
+        "offset": offset,
+        "timeout": 15,
+        "allowed_updates": ["message"],
+    }
+    payload = json.dumps(params).encode("utf-8")
+    req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        with request.urlopen(req, timeout=30, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return data.get("result", [])
+    except URLError as exc:
+        logger.debug("getUpdates error: %s", exc)
+    except Exception as exc:
+        logger.debug("getUpdates exception: %s", exc)
+    return []
+
+
+def _send_response(token: str, chat_id: str, text: str, reply_to: int | None, ctx: ssl.SSLContext) -> None:
+    """Send a response message to the Telegram chat."""
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload_data: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "Markdown",
+    }
+    if reply_to:
+        payload_data["reply_to_message_id"] = reply_to
+    payload = json.dumps(payload_data).encode("utf-8")
+    req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        with request.urlopen(req, timeout=10, context=ctx) as resp:
+            resp.read()
+    except Exception as exc:
+        # Retry without Markdown if parsing fails
+        try:
+            payload_data.pop("parse_mode", None)
+            payload = json.dumps(payload_data).encode("utf-8")
+            req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+            with request.urlopen(req, timeout=10, context=ctx) as resp:
+                resp.read()
+        except Exception as exc2:
+            logger.warning("Failed to send Telegram response: %s", exc2)
+
+
+def _should_respond_to_message(text: str, bot_username: str | None) -> bool:
+    """Determine if the bot should respond to this message."""
+    text_lower = text.lower().strip()
+
+    # Direct bot mention
+    if bot_username and f"@{bot_username.lower()}" in text_lower:
+        return True
+
+    # Question marks
+    if "?" in text:
+        return True
+
+    # Turkish question words and trading keywords
+    question_patterns = [
+        r"\b(ne|nedir|nasil|nasıl|neden|nereye|nereden|kaç|kac|kim)\b",
+        r"\b(what|how|why|when|where|which|should|will|can|is)\b",
+        r"\b(gold|altin|altın|xauusd|dolar|usd)\b",
+        r"\b(long|short|buy|sell|al|sat|yön|yon|sinyal|signal)\b",
+        r"\b(trend|analiz|analysis|piyasa|market|durum)\b",
+        r"\b(tp|sl|take.?profit|stop.?loss|kar|zarar)\b",
+        r"\b(bot|robot|yapay.?zeka|ai)\b",
+        r"\b(performans|performance|kazanc|kazanç|kayip|kayıp)\b",
+        r"\b(tahmin|prediction|forecast|beklenti)\b",
+        r"\b(destek|direnç|support|resistance)\b",
+        r"\b(volatilite|volatility|hacim|volume)\b",
+        r"\b(rsi|stochastic|bollinger|momentum)\b",
+    ]
+    for pattern in question_patterns:
+        if re.search(pattern, text_lower):
+            return True
+
+    return False
+
+
+def _generate_ai_response(question: str) -> str:
+    """Generate an intelligent response using current market data."""
+    state = get_market_state()
+    question_lower = question.lower().strip()
+
+    # Remove bot mention from question
+    question_clean = re.sub(r"@\w+", "", question_lower).strip()
+
+    # Determine question category and respond
+    if _is_direction_question(question_clean):
+        return _respond_direction(state)
+    elif _is_market_status_question(question_clean):
+        return _respond_market_status(state)
+    elif _is_performance_question(question_clean):
+        return _respond_performance(state)
+    elif _is_signal_question(question_clean):
+        return _respond_signals(state)
+    elif _is_risk_question(question_clean):
+        return _respond_risk(state)
+    elif _is_price_question(question_clean):
+        return _respond_price(state)
+    elif _is_support_resistance_question(question_clean):
+        return _respond_support_resistance(state)
+    elif _is_volatility_question(question_clean):
+        return _respond_volatility(state)
+    elif _is_position_question(question_clean):
+        return _respond_position(state)
+    elif _is_greeting(question_clean):
+        return _respond_greeting(state)
+    else:
+        return _respond_general(question_clean, state)
+
+
+def _is_direction_question(q: str) -> bool:
+    return bool(re.search(
+        r"(yön|yon|direction|long|short|buy|sell|al mı|sat mı|almalı|satmalı|"
+        r"almali|satmali|yukari|yukarı|asagi|aşağı|up|down|nereye|trend yönü|"
+        r"hangi yon|hangi yön|ne yapmalı|ne yapmali)",
+        q
+    ))
+
+
+def _is_market_status_question(q: str) -> bool:
+    return bool(re.search(
+        r"(piyasa|market|durum|status|nasıl|nasil|ne durumda|gold|altin|altın|"
+        r"xauusd|genel|özet|ozet|analiz|analysis)",
+        q
+    ))
+
+
+def _is_performance_question(q: str) -> bool:
+    return bool(re.search(
+        r"(performans|performance|kazanc|kazanç|kayip|kayıp|kar|zarar|profit|loss|"
+        r"win.?rate|başarı|basari|sonuç|sonuc|işlem|islem|trade|skor|score|"
+        r"kaç.*kazandı|kac.*kazandi|bugün|bugun|today|günlük|gunluk)",
+        q
+    ))
+
+
+def _is_signal_question(q: str) -> bool:
+    return bool(re.search(
+        r"(sinyal|signal|fvg|stochastic|bollinger|breakout|rsi|momentum|"
+        r"indikatör|indikator|indicator|gösterge|gosterge)",
+        q
+    ))
+
+
+def _is_risk_question(q: str) -> bool:
+    return bool(re.search(
+        r"(risk|lot|zarar|kayip|kayıp|drawdown|güven|guven|confidence|"
+        r"spread|tehlike|danger|güvenli|guvenli|safe)",
+        q
+    ))
+
+
+def _is_price_question(q: str) -> bool:
+    return bool(re.search(r"(fiyat|price|kur|kaç|kac|değer|deger|seviye|level)", q))
+
+
+def _is_support_resistance_question(q: str) -> bool:
+    return bool(re.search(
+        r"(destek|direnç|direnc|support|resistance|seviye|level|sr|s/r|pivot)",
+        q
+    ))
+
+
+def _is_volatility_question(q: str) -> bool:
+    return bool(re.search(
+        r"(volatilite|volatility|dalgalanma|atr|hareketlilik|oynaklık|oynaklik|hacim|volume)",
+        q
+    ))
+
+
+def _is_position_question(q: str) -> bool:
+    return bool(re.search(
+        r"(pozisyon|position|açık|acik|open|mevcut|current|trade|işlem|islem)",
+        q
+    ))
+
+
+def _is_greeting(q: str) -> bool:
+    return bool(re.search(
+        r"^(merhaba|selam|hello|hi|hey|sa|slm|günaydın|gunaydin|"
+        r"iyi\s*(akşam|aksam|gün|gun|gece))\b",
+        q
+    ))
+
+
+# ============================================================================
+# Response generators
+# ============================================================================
+
+def _respond_direction(state: dict) -> str:
+    """Respond to direction/trade questions."""
+    direction = state.get("ai_direction", state.get("trade_direction", "belirsiz"))
+    confidence = state.get("ai_confidence", state.get("confidence_score", 0))
+    price = state.get("current_price", 0)
+    rsi = state.get("rsi_value", 50)
+    momentum = state.get("momentum_score", 0)
+    phase = state.get("market_phase", "belirsiz")
+    micro_trend = state.get("micro_trend", "flat")
+    short_trend = state.get("short_trend", "flat")
+    medium_trend = state.get("medium_trend", "flat")
+
+    dir_emoji = "📈" if direction == "long" else "📉" if direction == "short" else "⏸"
+    dir_text = "YUKARI (LONG)" if direction == "long" else "ASAGI (SHORT)" if direction == "short" else "BELIRSIZ"
+
+    lines = [
+        f"🤖 *AI Yon Analizi*",
+        f"",
+        f"{dir_emoji} *Yon:* {dir_text}",
+        f"🎯 *Guven:* %{confidence:.0f}",
+        f"💰 *Fiyat:* {price:.2f}",
+        f"",
+        f"📊 *Trend Katmanlari:*",
+        f"  Mikro (5 mum): {_trend_emoji(micro_trend)} {micro_trend.upper()}",
+        f"  Kisa (20 mum): {_trend_emoji(short_trend)} {short_trend.upper()}",
+        f"  Orta (50 mum): {_trend_emoji(medium_trend)} {medium_trend.upper()}",
+        f"",
+        f"📈 RSI: {rsi:.1f} | Momentum: {momentum:.1f}",
+        f"🔄 Piyasa Fazi: {phase.upper()}",
+    ]
+
+    if confidence >= 70:
+        lines.append(f"\n✅ Guclu sinyal - Yuksek guvenle {dir_text}")
+    elif confidence >= 50:
+        lines.append(f"\n⚠️ Orta sinyal - Dikkatli olun")
+    else:
+        lines.append(f"\n❌ Zayif sinyal - Islem icin uygun degil")
+
+    return "\n".join(lines)
+
+
+def _respond_market_status(state: dict) -> str:
+    """Respond to market status questions."""
+    price = state.get("current_price", 0)
+    phase = state.get("market_phase", "belirsiz")
+    vol_regime = state.get("volatility_regime", "medium")
+    spread = state.get("spread_pips", 0)
+    trend_strength = state.get("trend_strength", 0)
+    trade_quality = state.get("trade_quality", 0)
+    buy_score = state.get("buy_score", 50)
+    sell_score = state.get("sell_score", 50)
+    direction = state.get("ai_direction", "belirsiz")
+    confidence = state.get("ai_confidence", 0)
+
+    vol_text = {"low": "Dusuk", "medium": "Normal", "high": "Yuksek", "extreme": "Asiri"}.get(vol_regime, vol_regime)
+
+    lines = [
+        f"🏦 *GOLD/XAUUSD Piyasa Analizi*",
+        f"",
+        f"💰 *Fiyat:* {price:.2f}",
+        f"📊 *Piyasa Fazi:* {phase.upper()}",
+        f"🌊 *Volatilite:* {vol_text}",
+        f"📉 *Spread:* {spread:.1f} pip",
+        f"💪 *Trend Gucu:* {trend_strength:.0f}/100",
+        f"⭐ *Islem Kalitesi:* {trade_quality:.0f}/100",
+        f"",
+        f"📈 *Alis Skoru:* {buy_score:.0f}/100",
+        f"📉 *Satis Skoru:* {sell_score:.0f}/100",
+        f"",
+        f"🤖 *AI Karari:* {direction.upper()} (%{confidence:.0f} guven)",
+    ]
+
+    if trade_quality >= 60:
+        lines.append("\n✅ Piyasa kosullari iyi - Islem yapilabilir")
+    elif trade_quality >= 40:
+        lines.append("\n⚠️ Piyasa kosullari orta - Dikkatli olun")
+    else:
+        lines.append("\n❌ Piyasa kosullari zayif - Bekleme modu")
+
+    return "\n".join(lines)
+
+
+def _respond_performance(state: dict) -> str:
+    """Respond to performance questions."""
+    total_trades = state.get("total_trades", 0)
+    total_tp = state.get("total_tp", 0)
+    total_sl = state.get("total_sl", 0)
+    total_profit = state.get("total_profit_pips", 0)
+    recent_wr = state.get("recent_win_rate", 0)
+    best_streak = state.get("best_streak", 0)
+    current_streak = state.get("current_streak", 0)
+    streak_type = state.get("streak_type", "none")
+    today_profit = state.get("today_profit_pips", 0)
+    drawdown = state.get("drawdown_level", 0)
+
+    wr = (total_tp / total_trades * 100) if total_trades > 0 else 0
+
+    streak_emoji = "🔥" if streak_type == "win" else "❄️" if streak_type == "loss" else "➖"
+
+    lines = [
+        f"📊 *Bot Performans Raporu*",
+        f"",
+        f"📈 *Toplam Islem:* {total_trades}",
+        f"✅ *TP (Kar):* {total_tp}",
+        f"❌ *SL (Zarar):* {total_sl}",
+        f"🎯 *Win Rate:* %{wr:.1f}",
+        f"🔄 *Son 20 WR:* %{recent_wr:.1f}",
+        f"",
+        f"💰 *Toplam Kar:* {total_profit:+.1f} pip",
+        f"📅 *Bugunki Kar:* {today_profit:+.1f} pip",
+        f"📉 *Drawdown:* %{drawdown:.1f}",
+        f"",
+        f"{streak_emoji} *Mevcut Seri:* {current_streak} ({streak_type})",
+        f"🏆 *En Iyi Seri:* {best_streak}",
+    ]
+    return "\n".join(lines)
+
+
+def _respond_signals(state: dict) -> str:
+    """Respond to signal questions."""
+    active = state.get("active_signals", [])
+    score = state.get("total_score", 0)
+    rsi = state.get("rsi_value", 50)
+    stoch_k = state.get("stochastic_k", 50)
+    vol_strength = state.get("volume_strength", 1.0)
+    fvg = state.get("fvg_active", False)
+    breakout = state.get("breakout_active", False)
+
+    signals_text = ", ".join(active) if active else "Yok"
+
+    lines = [
+        f"📡 *Aktif Sinyaller*",
+        f"",
+        f"🔔 *Aktif:* {signals_text}",
+        f"⭐ *Toplam Skor:* {score:.2f}",
+        f"",
+        f"📊 *Indikatör Degerleri:*",
+        f"  RSI: {rsi:.1f}",
+        f"  Stochastic K: {stoch_k:.1f}",
+        f"  Volume Gucu: {vol_strength:.2f}x",
+        f"  FVG: {'Aktif ✅' if fvg else 'Pasif ❌'}",
+        f"  Breakout: {'Aktif ✅' if breakout else 'Pasif ❌'}",
+    ]
+
+    if rsi > 70:
+        lines.append("\n⚠️ RSI asiri alim bolgesinde (>70)")
+    elif rsi < 30:
+        lines.append("\n⚠️ RSI asiri satim bolgesinde (<30)")
+
+    return "\n".join(lines)
+
+
+def _respond_risk(state: dict) -> str:
+    """Respond to risk questions."""
+    risk_level = state.get("risk_level", "normal")
+    lot_mult = state.get("lot_multiplier", 1.0)
+    spread = state.get("spread_pips", 0)
+    vol_regime = state.get("volatility_regime", "medium")
+    confidence = state.get("ai_confidence", 0)
+    drawdown = state.get("drawdown_level", 0)
+    autonomous_mode = state.get("autonomous_mode", "normal")
+
+    risk_emoji = {"aggressive": "🔴", "normal": "🟡", "cautious": "🟠", "defensive": "🔵"}.get(risk_level, "⚪")
+
+    lines = [
+        f"🛡 *Risk Durumu*",
+        f"",
+        f"{risk_emoji} *Risk Seviyesi:* {risk_level.upper()}",
+        f"📊 *Lot Carpani:* {lot_mult:.2f}x",
+        f"📉 *Spread:* {spread:.1f} pip",
+        f"🌊 *Volatilite:* {vol_regime.upper()}",
+        f"🎯 *AI Guven:* %{confidence:.0f}",
+        f"📉 *Drawdown:* %{drawdown:.1f}",
+        f"🤖 *Otonom Mod:* {autonomous_mode.upper()}",
+    ]
+
+    if vol_regime == "extreme":
+        lines.append("\n⚠️ DIKKAT: Asiri volatilite! Risk yuksek.")
+    if spread > 5:
+        lines.append("\n⚠️ DIKKAT: Spread cok genis!")
+    if drawdown > 10:
+        lines.append("\n⚠️ DIKKAT: Drawdown yuksek, defansif mod.")
+
+    return "\n".join(lines)
+
+
+def _respond_price(state: dict) -> str:
+    """Respond to price questions."""
+    price = state.get("current_price", 0)
+    support = state.get("nearest_support", 0)
+    resistance = state.get("nearest_resistance", 0)
+    direction = state.get("ai_direction", "belirsiz")
+
+    lines = [
+        f"💰 *GOLD Fiyat Bilgisi*",
+        f"",
+        f"💵 *Guncel Fiyat:* {price:.2f}",
+        f"🟢 *Destek:* {support:.2f}",
+        f"🔴 *Direnc:* {resistance:.2f}",
+        f"🤖 *AI Yonu:* {direction.upper()}",
+    ]
+    return "\n".join(lines)
+
+
+def _respond_support_resistance(state: dict) -> str:
+    """Respond to support/resistance questions."""
+    price = state.get("current_price", 0)
+    support = state.get("nearest_support", 0)
+    resistance = state.get("nearest_resistance", 0)
+    support_str = state.get("support_strength", 0)
+    resistance_str = state.get("resistance_strength", 0)
+    price_pos = state.get("price_position", 0.5)
+
+    lines = [
+        f"📐 *Destek & Direnc Seviyeleri*",
+        f"",
+        f"💵 *Fiyat:* {price:.2f}",
+        f"🟢 *Destek:* {support:.2f} (Guc: {support_str:.0f}/100)",
+        f"🔴 *Direnc:* {resistance:.2f} (Guc: {resistance_str:.0f}/100)",
+        f"📊 *Pozisyon:* %{price_pos * 100:.0f} (destek-direnc arasi)",
+    ]
+
+    if price_pos < 0.3:
+        lines.append("\n✅ Fiyat destege yakin - Alis icin uygun bolge")
+    elif price_pos > 0.7:
+        lines.append("\n⚠️ Fiyat dirence yakin - Satis icin uygun bolge")
+    else:
+        lines.append("\n➖ Fiyat ortada - Net sinyal yok")
+
+    return "\n".join(lines)
+
+
+def _respond_volatility(state: dict) -> str:
+    """Respond to volatility questions."""
+    atr = state.get("current_atr", 0)
+    atr_mean = state.get("atr_mean", 0)
+    vol_regime = state.get("volatility_regime", "medium")
+    vol_trend = state.get("volatility_trend", "stable")
+    squeeze = state.get("squeeze_detected", False)
+    vol_strength = state.get("volume_strength", 1.0)
+
+    vol_text = {"low": "Dusuk", "medium": "Normal", "high": "Yuksek", "extreme": "Asiri"}.get(vol_regime, vol_regime)
+    trend_text = {"expanding": "Artıyor", "contracting": "Azalıyor", "stable": "Stabil"}.get(vol_trend, vol_trend)
+
+    lines = [
+        f"🌊 *Volatilite Analizi*",
+        f"",
+        f"📊 *ATR:* {atr:.2f} (Ort: {atr_mean:.2f})",
+        f"🔥 *Rejim:* {vol_text}",
+        f"📈 *Trend:* {trend_text}",
+        f"📦 *Hacim Gucu:* {vol_strength:.2f}x",
+        f"🔄 *Squeeze:* {'EVET ⚠️' if squeeze else 'Hayir'}",
+    ]
+
+    if squeeze:
+        lines.append("\n🚨 Bollinger Squeeze tespit edildi! Buyuk hareket bekleniyor.")
+    if vol_regime == "extreme":
+        lines.append("\n⚠️ Asiri volatilite - Dikkatli islem yapin!")
+
+    return "\n".join(lines)
+
+
+def _respond_position(state: dict) -> str:
+    """Respond to open position questions."""
+    has_position = state.get("has_open_position", False)
+
+    if not has_position:
+        return "📭 *Pozisyon Durumu*\n\nSu anda acik pozisyon bulunmuyor."
+
+    pos_type = state.get("position_type", "")
+    entry_price = state.get("position_entry_price", 0)
+    current_price = state.get("current_price", 0)
+    tp = state.get("position_tp", 0)
+    sl = state.get("position_sl", 0)
+    profit_pips = state.get("position_profit_pips", 0)
+    elapsed = state.get("position_elapsed_minutes", 0)
+
+    dir_emoji = "📈" if pos_type.lower() in ("long", "buy") else "📉"
+    profit_emoji = "💚" if profit_pips > 0 else "❤️"
+
+    lines = [
+        f"📬 *Acik Pozisyon*",
+        f"",
+        f"{dir_emoji} *Yon:* {pos_type.upper()}",
+        f"💵 *Giris:* {entry_price:.2f}",
+        f"💰 *Guncel:* {current_price:.2f}",
+        f"🎯 *TP:* {tp:.2f}",
+        f"🛑 *SL:* {sl:.2f}",
+        f"{profit_emoji} *Kar/Zarar:* {profit_pips:+.1f} pip",
+        f"⏱ *Sure:* {elapsed:.0f} dk",
+    ]
+    return "\n".join(lines)
+
+
+def _respond_greeting(state: dict) -> str:
+    """Respond to greetings."""
+    price = state.get("current_price", 0)
+    direction = state.get("ai_direction", "belirsiz")
+    confidence = state.get("ai_confidence", 0)
+
+    return (
+        f"👋 Merhaba! Ben AI Trading Bot.\n\n"
+        f"💰 GOLD su an: {price:.2f}\n"
+        f"🤖 AI Yonu: {direction.upper()} (%{confidence:.0f} guven)\n\n"
+        f"Bana su sorulari sorabilirsiniz:\n"
+        f"  - Yon ne? / Long mu Short mu?\n"
+        f"  - Piyasa nasil?\n"
+        f"  - Performans nasil?\n"
+        f"  - Sinyaller ne?\n"
+        f"  - Risk durumu?\n"
+        f"  - Destek/direnc seviyeleri?\n"
+        f"  - Volatilite nasil?\n"
+        f"  - Acik pozisyon var mi?"
+    )
+
+
+def _respond_general(question: str, state: dict) -> str:
+    """General response for unclassified questions."""
+    price = state.get("current_price", 0)
+    direction = state.get("ai_direction", state.get("trade_direction", "belirsiz"))
+    confidence = state.get("ai_confidence", 0)
+    phase = state.get("market_phase", "belirsiz")
+    trade_quality = state.get("trade_quality", 0)
+    rsi = state.get("rsi_value", 50)
+    vol_regime = state.get("volatility_regime", "medium")
+
+    return (
+        f"🤖 *AI Trading Bot Ozeti*\n\n"
+        f"💰 Fiyat: {price:.2f}\n"
+        f"📊 Yon: {direction.upper()} (%{confidence:.0f} guven)\n"
+        f"🔄 Faz: {phase.upper()}\n"
+        f"📈 RSI: {rsi:.1f}\n"
+        f"🌊 Volatilite: {vol_regime.upper()}\n"
+        f"⭐ Kalite: {trade_quality:.0f}/100\n\n"
+        f"Daha detayli bilgi icin sorunuzu belirtin:\n"
+        f"yon, piyasa, performans, sinyal, risk, destek/direnc"
+    )
+
+
+def _trend_emoji(trend: str) -> str:
+    if trend in ("up", "bullish"):
+        return "🟢"
+    elif trend in ("down", "bearish"):
+        return "🔴"
+    return "⚪"

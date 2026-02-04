@@ -184,9 +184,9 @@ def get_lot_multiplier() -> float:
     if state.today_profit_pips >= state.daily_target_pips:
         dd_mult *= 0.5  # Half size after target reached
 
-    # Daily loss limit approaching? Reduce more
+    # Daily loss limit approaching? Log only (no lot reduction)
     if state.today_profit_pips <= state.daily_loss_limit_pips * 0.7:
-        dd_mult *= 0.3
+        logger.debug("Wealth: Gunluk kayip limiti yaklasiyor (%.0f pip)", state.today_profit_pips)
 
     return round(dd_mult * compound_mult, 3)
 
@@ -202,9 +202,12 @@ def should_allow_trade() -> tuple[bool, str]:
     """Check if wealth manager allows a new trade."""
     state = load_wealth_state()
 
-    # Daily loss limit
+    # Daily loss limit - disabled, only log for awareness
     if state.today_profit_pips <= state.daily_loss_limit_pips:
-        return False, f"Gunluk kayip limiti asildi ({state.today_profit_pips:.0f} pip)"
+        logger.info(
+            "Wealth Manager: Gunluk kayip %s pip (limit: %s) - sadece bilgi, engelleme yok",
+            state.today_profit_pips, state.daily_loss_limit_pips,
+        )
 
     # Emergency drawdown
     if state.drawdown_level >= 4:

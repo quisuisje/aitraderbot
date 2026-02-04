@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 LEARNER_DB_PATH = Path("smart_learner.json")
 MAX_PATTERNS = 500
 MIN_SAMPLES_FOR_DECISION = 3
+MIN_SAMPLES_FOR_BROAD = 5       # Broader patterns need more samples to be trusted
+MIN_SAMPLES_FOR_TREND_DIR = 10  # Broadest pattern needs even more evidence
 MIN_WIN_RATE_FOR_TRADE = 0.40
 ADAPTIVE_THRESHOLD_WINDOW = 20
 
@@ -126,16 +128,16 @@ def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
     broad = patterns.get(fingerprint.broad_key)
     trend_dir = patterns.get(fingerprint.trend_direction_key)
 
-    # Pick best available pattern data
+    # Pick best available pattern data (broader patterns need more samples)
     if exact and exact.get("total", 0) >= MIN_SAMPLES_FOR_DECISION:
         win_rate = exact["tp"] / exact["total"]
         samples = exact["total"]
         pattern_level = "exact"
-    elif broad and broad.get("total", 0) >= MIN_SAMPLES_FOR_DECISION:
+    elif broad and broad.get("total", 0) >= MIN_SAMPLES_FOR_BROAD:
         win_rate = broad["tp"] / broad["total"]
         samples = broad["total"]
         pattern_level = "broad"
-    elif trend_dir and trend_dir.get("total", 0) >= MIN_SAMPLES_FOR_DECISION:
+    elif trend_dir and trend_dir.get("total", 0) >= MIN_SAMPLES_FOR_TREND_DIR:
         win_rate = trend_dir["tp"] / trend_dir["total"]
         samples = trend_dir["total"]
         pattern_level = "trend_dir"

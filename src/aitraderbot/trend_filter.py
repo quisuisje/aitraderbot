@@ -10,17 +10,13 @@ logger = logging.getLogger(__name__)
 def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     """Check if the proposed trade direction aligns with the current trend.
 
-    Uses multiple confirmations: EMA slopes, RSI, and price momentum.
-    Stricter filtering to prevent counter-trend entries that cause large losses.
+    Uses RSI, price momentum, and candle structure (no EMA dependency).
+    Blocks only on strong contradictions to avoid false rejections.
     """
     if df.empty or len(df) < 10:
         return True
-    ema_20 = df["close"].ewm(span=20, adjust=False).mean()
-    ema_50 = df["close"].ewm(span=50, adjust=False).mean()
-    ema_20_slope = ema_20.iloc[-1] - ema_20.iloc[-4]
-    ema_50_slope = ema_50.iloc[-1] - ema_50.iloc[-4]
+
     rsi_value = _calculate_rsi(df)
-    trend = _resolve_trend_direction(ema_20_slope, ema_50_slope)
     signal_direction = _normalize_signal(signal)
 
     # Price momentum: check last 10 candles
@@ -32,34 +28,36 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
 
     # Count bearish/bullish candles in last 10
     candle_diffs = recent_closes.diff().dropna()
-    bearish_count = (candle_diffs < 0).sum()
-    bullish_count = (candle_diffs > 0).sum()
+    bearish_count = int((candle_diffs < 0).sum())
+    bullish_count = int((candle_diffs > 0).sum())
 
-    # RSI blocks
-    if signal_direction == "buy" and rsi_value < 30:
+    # RSI extreme zone blocks
+    if signal_direction == "buy" and rsi_value < 25:
         logger.info(
-            "Trend filter: buy blocked, RSI=%.1f strongly bearish.", rsi_value,
+            "Trend filter: buy blocked, RSI=%.1f extremely bearish.", rsi_value,
         )
         return False
-    if signal_direction == "sell" and rsi_value > 70:
+    if signal_direction == "sell" and rsi_value > 75:
         logger.info(
-            "Trend filter: sell blocked, RSI=%.1f strongly bullish.", rsi_value,
+            "Trend filter: sell blocked, RSI=%.1f extremely bullish.", rsi_value,
         )
         return False
 
-    # EMA trend contradiction blocks
-    if trend == "up" and signal_direction == "sell":
-        logger.info("Trend filter: sell blocked in EMA uptrend.")
+    # Multi-factor trend detection (replaces EMA)
+    trend = _detect_trend_from_momentum(momentum, rsi_value, bullish_count, bearish_count)
+
+    if trend == "strong_up" and signal_direction == "sell":
+        logger.info("Trend filter: sell blocked in strong uptrend (momentum=%.2f%%, RSI=%.1f).", momentum, rsi_value)
         return False
-    if trend == "down" and signal_direction == "buy":
-        logger.info("Trend filter: buy blocked in EMA downtrend.")
+    if trend == "strong_down" and signal_direction == "buy":
+        logger.info("Trend filter: buy blocked in strong downtrend (momentum=%.2f%%, RSI=%.1f).", momentum, rsi_value)
         return False
 
-    # Strong momentum contradiction blocks (only block on very strong counter-momentum)
-    if signal_direction == "buy" and momentum < -0.20:
+    # Strong momentum contradiction blocks
+    if signal_direction == "buy" and momentum < -0.15:
         logger.info("Trend filter: buy blocked, strong bearish momentum (%.2f%%).", momentum)
         return False
-    if signal_direction == "sell" and momentum > 0.20:
+    if signal_direction == "sell" and momentum > 0.15:
         logger.info("Trend filter: sell blocked, strong bullish momentum (%.2f%%).", momentum)
         return False
 
@@ -74,6 +72,49 @@ def is_trade_in_trend_direction(df: pd.DataFrame, signal: str) -> bool:
     return True
 
 
+def _detect_trend_from_momentum(
+    momentum: float,
+    rsi_value: float,
+    bullish_count: int,
+    bearish_count: int,
+) -> str:
+    """Detect trend direction from momentum, RSI, and candle structure."""
+    bull_signals = 0
+    bear_signals = 0
+
+    # Momentum direction
+    if momentum > 0.10:
+        bull_signals += 2
+    elif momentum > 0.03:
+        bull_signals += 1
+    elif momentum < -0.10:
+        bear_signals += 2
+    elif momentum < -0.03:
+        bear_signals += 1
+
+    # RSI direction
+    if rsi_value > 60:
+        bull_signals += 1
+    elif rsi_value < 40:
+        bear_signals += 1
+
+    # Candle structure
+    if bullish_count >= 7:
+        bull_signals += 1
+    elif bearish_count >= 7:
+        bear_signals += 1
+
+    if bull_signals >= 3:
+        return "strong_up"
+    if bear_signals >= 3:
+        return "strong_down"
+    if bull_signals > bear_signals:
+        return "up"
+    if bear_signals > bull_signals:
+        return "down"
+    return "flat"
+
+
 def _calculate_rsi(df: pd.DataFrame, period: int = 14) -> float:
     delta = df["close"].diff()
     gain = delta.clip(lower=0).rolling(window=period).mean()
@@ -84,14 +125,6 @@ def _calculate_rsi(df: pd.DataFrame, period: int = 14) -> float:
     if pd.isna(value):
         return 50.0
     return float(value)
-
-
-def _resolve_trend_direction(ema_20_slope: float, ema_50_slope: float) -> str:
-    if ema_20_slope > 0 and ema_50_slope > 0:
-        return "up"
-    if ema_20_slope < 0 and ema_50_slope < 0:
-        return "down"
-    return "flat"
 
 
 def _normalize_signal(signal: str) -> str:

@@ -108,6 +108,11 @@ from .ai_autonomous_controller import (
 from .ai_wealth_manager import (
     record_trade_result as wealth_record_trade,
 )
+from .telegram_chat import (
+    start_telegram_listener,
+    stop_telegram_listener,
+    update_market_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -450,6 +455,14 @@ def run(config_path: str) -> None:
     last_end_of_day_date: date | None = None
     last_health_scan: datetime | None = None
     HEALTH_SCAN_INTERVAL_SECONDS = 1800  # 30 minutes
+
+    # Start Telegram AI chat listener
+    if config.telegram.enabled and config.telegram.token and config.telegram.chat_id:
+        try:
+            start_telegram_listener(config.telegram.token, config.telegram.chat_id)
+            logger.info("Telegram AI chat listener started.")
+        except Exception as exc:
+            logger.warning("Failed to start Telegram chat listener: %s", exc)
 
     live = get_live()
     try:
@@ -1192,6 +1205,80 @@ def run(config_path: str) -> None:
                     for reason in ai_decision.reasons:
                         logger.info("  AI: %s", reason)
 
+                    # Update market state for Telegram AI chat bot
+                    try:
+                        _chat_state = {
+                            "current_price": price,
+                            "trade_direction": decision.trade_direction,
+                            "ai_direction": ai_decision.direction if ai_decision else decision.trade_direction,
+                            "ai_confidence": ai_decision.confidence if ai_decision else decision.confidence_score,
+                            "confidence_score": decision.confidence_score,
+                            "total_score": decision.score,
+                            "active_signals": list(decision.active_signals),
+                            "rsi_value": decision.signals.rsi_value,
+                            "price_momentum": decision.signals.price_momentum,
+                            "volume_strength": decision.signals.volume_strength,
+                            "stochastic_k": 0.0,
+                            "fvg_active": decision.signals.fvg,
+                            "breakout_active": decision.signals.breakout,
+                            "spread_pips": spread_pips,
+                            "trend_strength": trend_strength,
+                            "has_open_position": bool(open_trades.get(symbol)),
+                        }
+                        if ai_decision:
+                            _ma = ai_decision.market_analysis
+                            _chat_state.update({
+                                "market_phase": _ma.phase.phase,
+                                "volatility_regime": _ma.volatility.volatility_regime,
+                                "volatility_trend": _ma.volatility.volatility_trend,
+                                "current_atr": _ma.volatility.current_atr,
+                                "atr_mean": _ma.volatility.atr_mean,
+                                "squeeze_detected": _ma.volatility.squeeze_detected,
+                                "micro_trend": _ma.trend.micro_trend,
+                                "short_trend": _ma.trend.short_trend,
+                                "medium_trend": _ma.trend.medium_trend,
+                                "momentum_score": _ma.momentum.momentum_score,
+                                "buy_score": _ma.buy_score,
+                                "sell_score": _ma.sell_score,
+                                "trade_quality": _ma.trade_quality,
+                                "nearest_support": _ma.support_resistance.nearest_support,
+                                "nearest_resistance": _ma.support_resistance.nearest_resistance,
+                                "support_strength": _ma.support_resistance.support_strength,
+                                "resistance_strength": _ma.support_resistance.resistance_strength,
+                                "price_position": _ma.support_resistance.price_position,
+                                "risk_level": ai_decision.risk_level,
+                                "lot_multiplier": ai_decision.lot_multiplier,
+                            })
+                        # Add AI performance data
+                        _ai_info = ai_get_dashboard_info()
+                        _chat_state.update({
+                            "total_trades": _ai_info.get("total_trades", 0),
+                            "total_tp": _ai_info.get("total_tp", 0),
+                            "total_sl": _ai_info.get("total_sl", 0),
+                            "total_profit_pips": _ai_info.get("total_profit_pips", 0),
+                            "recent_win_rate": _ai_info.get("recent_win_rate", 0),
+                            "best_streak": _ai_info.get("best_streak", 0),
+                            "current_streak": _ai_info.get("current_streak", 0),
+                            "streak_type": _ai_info.get("streak_type", "none"),
+                            "today_profit_pips": _ai_info.get("today_profit_pips", 0),
+                            "drawdown_level": _ai_info.get("drawdown_level", 0),
+                            "autonomous_mode": _ai_info.get("autonomous_mode", "normal"),
+                        })
+                        # Open position info
+                        _open = open_trades.get(symbol)
+                        if _open:
+                            _chat_state.update({
+                                "position_type": _open.get("type", ""),
+                                "position_entry_price": _open.get("open_price", 0),
+                                "position_tp": _open.get("tp", 0),
+                                "position_sl": _open.get("sl", 0),
+                                "position_profit_pips": _open.get("profit_pips", 0),
+                                "position_elapsed_minutes": position_duration_minutes_by_symbol.get(symbol, 0),
+                            })
+                        update_market_state(_chat_state)
+                    except Exception:
+                        pass  # Never let chat state update break the main loop
+
                 candidates.append(
                     {
                         "symbol": symbol,
@@ -1713,6 +1800,10 @@ def run(config_path: str) -> None:
                 last_report_date = current_date
             time.sleep(data_check_seconds)
     finally:
+        try:
+            stop_telegram_listener()
+        except Exception:
+            pass
         live.stop()
         shutdown()
 

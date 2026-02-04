@@ -102,8 +102,12 @@ def evaluate_strategy(
     if features.use_breakout and signals.breakout:
         active_signals.append("Breakout")
         total_score += weights["breakout"]
-    if signals.ema_20 and signals.ema_50:
-        active_signals.append("EMA Trend")
+    # RSI trend confirmation (replaces EMA trend signal)
+    if signals.rsi_value > 55 and is_long:
+        active_signals.append("RSI Trend")
+        total_score += 0.4
+    elif signals.rsi_value < 45 and is_short:
+        active_signals.append("RSI Trend")
         total_score += 0.4
 
     heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
@@ -215,50 +219,150 @@ def build_order_request(
 
 
 def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | None = None) -> str:
-    if signals.ema_20 == 0.0 and signals.ema_50 == 0.0:
+    """Smart multi-factor direction detection without EMA dependency.
+
+    Uses 7 independent factors with weighted scoring for fast, accurate
+    direction finding:
+      1. RSI momentum & zones (weight: 3) - primary momentum indicator
+      2. Price momentum (weight: 3) - immediate price action
+      3. Candle body analysis (weight: 2) - order flow proxy
+      4. Higher-high / lower-low structure (weight: 2) - market structure
+      5. Stochastic cross direction (weight: 1) - mean-reversion timing
+      6. Bollinger band position (weight: 1) - volatility context
+      7. Volume-weighted direction (weight: 1) - smart money confirmation
+    """
+    long_score = 0.0
+    short_score = 0.0
+
+    # Factor 1: RSI momentum & zones (weight: 3)
+    rsi = signals.rsi_value
+    if rsi > 60:
+        long_score += 3.0
+    elif rsi > 55:
+        long_score += 2.0
+    elif rsi > 50:
+        long_score += 1.0
+    elif rsi < 40:
+        short_score += 3.0
+    elif rsi < 45:
+        short_score += 2.0
+    elif rsi < 50:
+        short_score += 1.0
+
+    # Factor 2: Price momentum (weight: 3)
+    pm = signals.price_momentum
+    if pm > 0.05:
+        long_score += 3.0
+    elif pm > 0.02:
+        long_score += 2.0
+    elif pm > 0.005:
+        long_score += 1.0
+    elif pm < -0.05:
+        short_score += 3.0
+    elif pm < -0.02:
+        short_score += 2.0
+    elif pm < -0.005:
+        short_score += 1.0
+
+    if df is not None and len(df) >= 20:
+        closes = df["close"].values
+        highs = df["high"].values
+        lows = df["low"].values
+        opens = df["open"].values if "open" in df.columns else closes
+        volumes = df["tick_volume"].values if "tick_volume" in df.columns else None
+
+        # Factor 3: Candle body analysis - order flow proxy (weight: 2)
+        # Analyze last 5 candle bodies: strong bodies = conviction
+        body_sum = 0.0
+        for i in range(-5, 0):
+            body = closes[i] - opens[i]
+            candle_range = highs[i] - lows[i]
+            if candle_range > 0:
+                body_ratio = abs(body) / candle_range
+                if body_ratio > 0.6:  # Strong body = conviction candle
+                    body_sum += body
+                else:
+                    body_sum += body * 0.5  # Weak body = less conviction
+        if body_sum > 0:
+            long_score += min(2.0, abs(body_sum) / (closes[-1] * 0.001) * 2.0)
+        elif body_sum < 0:
+            short_score += min(2.0, abs(body_sum) / (closes[-1] * 0.001) * 2.0)
+
+        # Factor 4: Higher-high/lower-low market structure (weight: 2)
+        # Check last 3 swing points
+        recent_highs = highs[-10:]
+        recent_lows = lows[-10:]
+        hh_count = 0
+        ll_count = 0
+        for i in range(2, len(recent_highs)):
+            if recent_highs[i] > recent_highs[i - 2]:
+                hh_count += 1
+            if recent_lows[i] < recent_lows[i - 2]:
+                ll_count += 1
+        if hh_count >= 3 and hh_count > ll_count:
+            long_score += 2.0
+        elif hh_count >= 2 and hh_count > ll_count:
+            long_score += 1.0
+        if ll_count >= 3 and ll_count > hh_count:
+            short_score += 2.0
+        elif ll_count >= 2 and ll_count > hh_count:
+            short_score += 1.0
+
+        # Factor 5: Volume-weighted direction (weight: 1)
+        if volumes is not None and len(volumes) >= 10:
+            vol_weighted_dir = 0.0
+            total_vol = 0.0
+            for i in range(-10, 0):
+                direction = 1.0 if closes[i] > opens[i] else -1.0
+                vol_weighted_dir += direction * volumes[i]
+                total_vol += volumes[i]
+            if total_vol > 0:
+                vwap_dir = vol_weighted_dir / total_vol
+                if vwap_dir > 0.3:
+                    long_score += 1.0
+                elif vwap_dir < -0.3:
+                    short_score += 1.0
+
+        # Factor 6: Last 3 candle acceleration (weight: 1)
+        # Are candles getting bigger in one direction?
+        if len(closes) >= 4:
+            c1 = closes[-3] - opens[-3]
+            c2 = closes[-2] - opens[-2]
+            c3 = closes[-1] - opens[-1]
+            if c1 > 0 and c2 > 0 and c3 > 0 and c3 > c2 > c1:
+                long_score += 1.0  # Accelerating bullish
+            elif c1 < 0 and c2 < 0 and c3 < 0 and c3 < c2 < c1:
+                short_score += 1.0  # Accelerating bearish
+
+    # Factor 7: Stochastic zone (weight: 1)
+    if signals.stochastic:  # Oversold
+        long_score += 1.0
+    if signals.stochastic_overbought:
+        short_score += 1.0
+
+    # Factor 8: Bollinger band position (weight: 1)
+    if signals.bollinger:  # Below lower band
+        long_score += 1.0
+    if signals.bollinger_upper:  # Above upper band
+        short_score += 1.0
+
+    # Decision with minimum threshold
+    total = long_score + short_score
+    if total == 0:
         return "none"
 
-    # Multi-factor direction scoring instead of just EMA cross
-    long_score = 0
-    short_score = 0
-
-    # Factor 1: EMA cross (weight: 1)
-    if signals.ema_20 > signals.ema_50:
-        long_score += 1
-    else:
-        short_score += 1
-
-    # Factor 2: RSI momentum (weight: 1)
-    if signals.rsi_value > 55:
-        long_score += 1
-    elif signals.rsi_value < 45:
-        short_score += 1
-
-    # Factor 3: Price momentum - recent candle direction (weight: 2, most important)
-    if signals.price_momentum > 0.02:
-        long_score += 2
-    elif signals.price_momentum < -0.02:
-        short_score += 2
-    elif signals.price_momentum > 0:
-        long_score += 1
-    elif signals.price_momentum < 0:
-        short_score += 1
-
-    # Factor 4: Last 5 candles direction (weight: 1)
-    if df is not None and len(df) >= 6:
-        recent_closes = df["close"].iloc[-6:]
-        up_candles = (recent_closes.diff().dropna() > 0).sum()
-        if up_candles >= 4:
-            long_score += 1
-        elif up_candles <= 1:
-            short_score += 1
-
     if long_score > short_score:
+        dominance = long_score / total
+        if dominance < 0.55:
+            return "none"  # Not enough conviction
         return "long"
     elif short_score > long_score:
+        dominance = short_score / total
+        if dominance < 0.55:
+            return "none"
         return "short"
-    # Tie: use EMA as tiebreaker
-    return "long" if signals.ema_20 > signals.ema_50 else "short"
+
+    return "none"  # Tie = no trade, don't guess
 
 
 def _build_combo_reason(active_signals: list[str]) -> str:

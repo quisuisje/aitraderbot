@@ -521,20 +521,20 @@ def _ai_determine_direction(
     signals: IndicatorSignals,
     smart_rec: Any,
 ) -> tuple[str, float]:
-    """AI determines trade direction using multiple factors.
+    """AI determines trade direction using multiple factors (no EMA dependency).
 
     Returns (direction, confidence).
     """
     scores = {"long": 0.0, "short": 0.0}
 
-    # Factor 1: Market analysis direction (weight: 35%)
+    # Factor 1: Market analysis direction (weight: 30%)
     if analysis.recommended_direction == "long":
-        scores["long"] += analysis.buy_score * 0.35
+        scores["long"] += analysis.buy_score * 0.30
     elif analysis.recommended_direction == "short":
-        scores["short"] += analysis.sell_score * 0.35
+        scores["short"] += analysis.sell_score * 0.30
     else:
-        scores["long"] += analysis.buy_score * 0.20
-        scores["short"] += analysis.sell_score * 0.20
+        scores["long"] += analysis.buy_score * 0.15
+        scores["short"] += analysis.sell_score * 0.15
 
     # Factor 2: Traditional strategy direction (weight: 25%)
     if strategy_direction == "long":
@@ -542,24 +542,58 @@ def _ai_determine_direction(
     elif strategy_direction == "short":
         scores["short"] += 25
 
-    # Factor 3: Trend alignment (weight: 20%)
-    if analysis.trend.ema_alignment == "bullish":
-        scores["long"] += 20
-    elif analysis.trend.ema_alignment == "bearish":
-        scores["short"] += 20
-    else:
+    # Factor 3: Multi-timeframe trend (weight: 20%) - replaces EMA alignment
+    # Use micro + short + medium trends from market analyzer
+    trend = analysis.trend
+    trend_points = {"long": 0.0, "short": 0.0}
+
+    # Micro trend (most recent, weight: 8)
+    if trend.micro_trend == "up":
+        trend_points["long"] += 8
+    elif trend.micro_trend == "down":
+        trend_points["short"] += 8
+
+    # Short trend (weight: 7)
+    if trend.short_trend == "up":
+        trend_points["long"] += 7
+    elif trend.short_trend == "down":
+        trend_points["short"] += 7
+
+    # Medium trend (weight: 5)
+    if trend.medium_trend == "up":
+        trend_points["long"] += 5
+    elif trend.medium_trend == "down":
+        trend_points["short"] += 5
+
+    scores["long"] += trend_points["long"]
+    scores["short"] += trend_points["short"]
+
+    # Factor 4: Momentum + RSI divergence (weight: 15%)
+    mom = analysis.momentum
+    if mom.momentum_score > 20:
+        scores["long"] += min(mom.momentum_score * 0.15, 15)
+    elif mom.momentum_score < -20:
+        scores["short"] += min(abs(mom.momentum_score) * 0.15, 15)
+
+    # RSI divergence is a strong reversal signal
+    if mom.rsi_divergence == "bullish_div":
+        scores["long"] += 8
+    elif mom.rsi_divergence == "bearish_div":
+        scores["short"] += 8
+
+    # Factor 5: Market phase (weight: 5%)
+    phase = analysis.phase.phase
+    if phase == "markup":
         scores["long"] += 5
+    elif phase == "markdown":
         scores["short"] += 5
+    elif phase == "accumulation":
+        scores["long"] += 3
+    elif phase == "distribution":
+        scores["short"] += 3
 
-    # Factor 4: Momentum (weight: 15%)
-    if analysis.momentum.momentum_score > 20:
-        scores["long"] += min(analysis.momentum.momentum_score * 0.15, 15)
-    elif analysis.momentum.momentum_score < -20:
-        scores["short"] += min(abs(analysis.momentum.momentum_score) * 0.15, 15)
-
-    # Factor 5: Smart learner direction preference (weight: 5%)
+    # Factor 6: Smart learner direction preference (weight: 5%)
     if smart_rec.should_trade and smart_rec.confidence > 60:
-        # Smart learner approved this direction
         if strategy_direction in ("long", "short"):
             scores[strategy_direction] += 5
 
@@ -572,12 +606,12 @@ def _ai_determine_direction(
 
     if long_score > short_score:
         confidence = (long_score / total) * 100
-        if confidence < 52:
+        if confidence < 54:
             return "none", confidence
         return "long", confidence
     elif short_score > long_score:
         confidence = (short_score / total) * 100
-        if confidence < 52:
+        if confidence < 54:
             return "none", confidence
         return "short", confidence
     else:

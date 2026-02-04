@@ -61,10 +61,15 @@ def _is_spread_low(spread_pips: float | None) -> bool:
 
 
 def _is_trend_aligned(signals: IndicatorSignals, trade_direction: str) -> bool:
+    """Check trend alignment using RSI and price momentum instead of EMA."""
     if trade_direction == "long":
-        return signals.ema_20 > signals.ema_50
+        rsi_ok = signals.rsi_value > 48
+        momentum_ok = signals.price_momentum > -0.01
+        return rsi_ok and momentum_ok
     if trade_direction == "short":
-        return signals.ema_20 < signals.ema_50
+        rsi_ok = signals.rsi_value < 52
+        momentum_ok = signals.price_momentum < 0.01
+        return rsi_ok and momentum_ok
     return False
 
 

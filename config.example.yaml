@@ -11,7 +11,7 @@ timeframe: "M1"
 backtest_mode: false
 
 execution:
-  interval_seconds: 10
+  interval_seconds: 5
   enable_auto_trade: true
   enable_end_of_day_routines: true
   max_cpu_load_ratio: 1.0
@@ -24,7 +24,7 @@ risk:
   use_atr: true
   atr_multiplier: 1.0
   time_limit_minutes: 30
-  cooldown_minutes: 3
+  cooldown_minutes: 1
   atr_high_threshold: 5.0
   atr_lot_reduction: 0.3
   spread_max: 5.0
@@ -74,7 +74,7 @@ filters:
 
 learning:
   enabled: true
-  update_interval_minutes: 30
+  update_interval_minutes: 15
   signal_weight_adjustment_rate: 0.15
 
 # ===== AI BRAIN - Yapay Zeka Merkezi Kontrol =====
@@ -91,8 +91,8 @@ ai_brain:
   override_risk: true                  # AI lot/TP/SL ayarlarını kontrol eder
   override_features: true              # AI hangi sinyalleri kullanacağını belirler
   override_filters: true               # AI eşik değerlerini dinamik ayarlar
-  min_trades_for_optimization: 5       # Optimizasyon için min işlem sayısı
-  optimization_interval_trades: 10     # Her N işlemde bir optimize et
+  min_trades_for_optimization: 3       # Optimizasyon için min işlem sayısı
+  optimization_interval_trades: 5      # Her N işlemde bir optimize et
   min_ai_confidence: 25                # AI min güven skoru (0-100)
   min_trade_quality: 25                # Min piyasa kalitesi (0-100)
   max_lot_multiplier: 2.0             # AI max lot çarpanı
@@ -110,11 +110,11 @@ ai_brain:
 ai_autonomous:
   enabled: true                        # Otonom mod ana anahtari
   # Kendini iyilestirme
-  self_healing_interval: 900           # Tarama araligi (saniye)
+  self_healing_interval: 300           # Tarama araligi (saniye)
   auto_fix_signals: true               # Kotu sinyalleri otomatik duzelt
   auto_fix_config: true                # Config sorunlarini otomatik duzelt
   # Strateji evrimi
-  evolution_interval_trades: 30        # Her N islemde bir evrim calistir
+  evolution_interval_trades: 15        # Her N islemde bir evrim calistir
   evolution_population_size: 12        # Populasyon buyuklugu
   min_fitness_to_apply: 30             # Evolved parametreleri uygulamak icin min fitness
   # Servet yonetimi

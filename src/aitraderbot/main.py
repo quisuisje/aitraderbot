@@ -118,7 +118,7 @@ TIMEFRAMES = {
     "H1": mt5.TIMEFRAME_H1,
     "H4": mt5.TIMEFRAME_H4,
 }
-DATA_CHECK_SECONDS = 60
+DATA_CHECK_SECONDS = 5
 OPEN_TRADES_PATH = Path("open_trades.json")
 BACKTEST_PATH = Path("logs/backtest.csv")
 BACKTEST_HEADERS = ["time", "signals", "score", "action", "TP/SL", "duration"]
@@ -169,7 +169,7 @@ def _ensure_mt5_connection(account) -> bool:
                 return True
         except Exception as exc:
             logger.warning("MT5 reconnect attempt %s failed: %s", attempt, exc)
-        time.sleep(5)
+        time.sleep(2)
     return False
 
 
@@ -449,7 +449,7 @@ def run(config_path: str) -> None:
     last_config_opt_date: date | None = None
     last_end_of_day_date: date | None = None
     last_health_scan: datetime | None = None
-    HEALTH_SCAN_INTERVAL_SECONDS = 1800  # 30 minutes
+    HEALTH_SCAN_INTERVAL_SECONDS = 600  # 10 minutes
 
     live = get_live()
     try:
@@ -545,7 +545,7 @@ def run(config_path: str) -> None:
 
             for symbol in config.symbols:
                 last_eval = last_timeframe_evaluation.get(symbol)
-                if last_eval is None or (datetime.now(timezone.utc) - last_eval).total_seconds() >= 1800:
+                if last_eval is None or (datetime.now(timezone.utc) - last_eval).total_seconds() >= 600:
                     active_timeframes[symbol] = evaluate_best_timeframe(symbol, config.features, TIMEFRAMES)
                     last_timeframe_evaluation[symbol] = datetime.now(timezone.utc)
                     logger.info("Active timeframe selected for %s: %s", symbol, active_timeframes[symbol])

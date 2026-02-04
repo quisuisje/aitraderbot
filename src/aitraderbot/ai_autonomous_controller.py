@@ -47,10 +47,10 @@ logger = logging.getLogger(__name__)
 CONTROLLER_STATE_PATH = Path("ai_controller_state.json")
 
 # How often to run each subsystem
-HEAL_INTERVAL_SECONDS = 900     # 15 minutes
-EVOLVE_INTERVAL_TRADES = 30     # Every 30 trades
-EVOLVE_INTERVAL_SECONDS = 3600  # Or every hour at minimum
-REPORT_INTERVAL_SECONDS = 1800  # 30 minute status reports
+HEAL_INTERVAL_SECONDS = 300     # 5 minutes
+EVOLVE_INTERVAL_TRADES = 15     # Every 15 trades
+EVOLVE_INTERVAL_SECONDS = 1800  # Or every 30 minutes at minimum
+REPORT_INTERVAL_SECONDS = 900   # 15 minute status reports
 
 
 @dataclass

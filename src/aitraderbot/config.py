@@ -29,7 +29,7 @@ class RiskConfig:
     use_atr: bool = True
     atr_multiplier: float = 1.2
     time_limit_minutes: int = 60
-    cooldown_minutes: int = 3
+    cooldown_minutes: int = 1
     stop_loss_points: int = 200
     take_profit_points: int = 300
     rr_ratio: float = 2.0
@@ -92,13 +92,13 @@ class FiltersConfig:
 @dataclass(frozen=True)
 class LearningConfig:
     enabled: bool = True
-    update_interval_minutes: int = 60
+    update_interval_minutes: int = 15
     signal_weight_adjustment_rate: float = 0.1
 
 
 @dataclass(frozen=True)
 class ExecutionConfig:
-    interval_seconds: int = 30
+    interval_seconds: int = 5
     enable_auto_trade: bool = True
     enable_end_of_day_routines: bool = True
     max_cpu_load_ratio: float = 1.0
@@ -116,8 +116,8 @@ class AIBrainConfig:
     override_features: bool = True  # AI decides which signals to use
     override_filters: bool = True  # AI sets confidence/score thresholds
     # AI learning parameters
-    min_trades_for_optimization: int = 5  # Min trades before AI starts optimizing
-    optimization_interval_trades: int = 10  # Re-optimize every N trades
+    min_trades_for_optimization: int = 3  # Min trades before AI starts optimizing
+    optimization_interval_trades: int = 5  # Re-optimize every N trades
     # AI confidence thresholds
     min_ai_confidence: int = 25  # Min AI confidence to allow trade
     min_trade_quality: int = 25  # Min market quality to trade
@@ -161,7 +161,7 @@ def load_config(path: str) -> BotConfig:
         "use_atr": True,
         "atr_multiplier": 1.2,
         "time_limit_minutes": 60,
-        "cooldown_minutes": 3,
+        "cooldown_minutes": 1,
         "atr_high_threshold": 0.0,
         "atr_lot_reduction": 0.5,
         "spread_max": 0.0,
@@ -205,14 +205,14 @@ def load_config(path: str) -> BotConfig:
     learning_data = data.get("learning", {}) or {}
     learning_config = {
         "enabled": bool(learning_data.get("enabled", True)),
-        "update_interval_minutes": int(learning_data.get("update_interval_minutes", 60)),
+        "update_interval_minutes": int(learning_data.get("update_interval_minutes", 15)),
         "signal_weight_adjustment_rate": float(
             learning_data.get("signal_weight_adjustment_rate", 0.1)
         ),
     }
     execution_data = data.get("execution", {}) or {}
     execution_config = {
-        "interval_seconds": int(execution_data.get("interval_seconds", 30)),
+        "interval_seconds": int(execution_data.get("interval_seconds", 5)),
         "enable_auto_trade": bool(execution_data.get("enable_auto_trade", True)),
         "enable_end_of_day_routines": bool(
             execution_data.get("enable_end_of_day_routines", True)

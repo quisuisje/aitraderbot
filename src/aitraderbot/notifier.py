@@ -166,20 +166,36 @@ def notify_trade_open(
     tp: float,
     sl: float,
     score: float,
+    signals: list[str] | None = None,
+    rr_ratio: float | None = None,
+    ai_confidence: float | None = None,
 ) -> None:
-    message = (
-        f"🚀 Trade Opened: {symbol} {direction.upper()}\n"
-        f"Price: {price:.2f}\n"
-        f"TP: {tp:.2f} | SL: {sl:.2f}\n"
-        f"TP Score: {score:.0f} ✅"
-    )
+    tp_distance = abs(tp - price)
+    sl_distance = abs(price - sl)
+    actual_rr = tp_distance / sl_distance if sl_distance > 0 else 0.0
+    rr_display = rr_ratio if rr_ratio is not None else actual_rr
+    signals_text = ", ".join(signals) if signals else "N/A"
+    direction_emoji = "📈" if direction.lower() == "long" else "📉"
+
+    lines = [
+        f"🚀 Trade Opened: {symbol} {direction_emoji} {direction.upper()}",
+        f"Price: {price:.2f}",
+        f"TP: {tp:.2f} ({tp_distance:.2f}) | SL: {sl:.2f} ({sl_distance:.2f})",
+        f"RR: {rr_display:.2f} | Score: {score:.0f}",
+        f"Signals: {signals_text}",
+    ]
+    if ai_confidence is not None:
+        lines.append(f"AI Confidence: {ai_confidence:.0f}")
+
+    message = "\n".join(lines)
     send_telegram_message(message)
 
 
-def notify_trade_close(symbol: str, result: str, profit_usd: float) -> None:
+def notify_trade_close(symbol: str, result: str, profit_usd: float, duration_min: float = 0.0) -> None:
     normalized = result.upper()
-    emoji = "✅" if normalized in {"TP", "PROFIT"} else "⚠️" if normalized == "TIMEOUT" else "❌"
-    message = f"{emoji} Trade Closed ({normalized}): {symbol} {profit_usd:+.2f} USD"
+    emoji = "✅" if normalized in {"TP", "PROFIT"} else "⏰" if normalized == "TIMEOUT" else "🤖" if normalized == "AI_CLOSE" else "❌"
+    duration_text = f" | {duration_min:.1f} min" if duration_min > 0 else ""
+    message = f"{emoji} Trade Closed ({normalized}): {symbol} {profit_usd:+.2f} USD{duration_text}"
     send_telegram_message(message)
 
 
@@ -214,5 +230,8 @@ def build_trade_message(
 
 
 def build_daily_report_message(report_text: str, risk_score: float | None = None) -> str:
-    risk_line = f"\nRisk Score: {risk_score:.1f}/10" if risk_score is not None else ""
+    import math
+    risk_line = ""
+    if risk_score is not None and not math.isnan(risk_score):
+        risk_line = f"\nRisk Score: {risk_score:.1f}/10"
     return f"📊 Gün Sonu Raporu\n{report_text}{risk_line}"

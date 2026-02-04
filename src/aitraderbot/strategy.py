@@ -55,8 +55,19 @@ def evaluate_strategy(
 
     # Direction-aware signal scoring: only count signals that align with direction
     if features.use_fvg and signals.fvg:
-        active_signals.append("FVG")
-        total_score += weights["fvg"]
+        # FVG is now direction-aware: bullish FVG supports long, bearish FVG supports short
+        if signals.fvg_bullish and is_long:
+            active_signals.append("FVG")
+            total_score += weights["fvg"]
+        elif signals.fvg_bearish and is_short:
+            active_signals.append("FVG")
+            total_score += weights["fvg"]
+        elif signals.fvg_bullish and is_short:
+            # Bullish FVG but trying to sell = contradictory, penalize
+            total_score -= weights["fvg"] * 0.5
+        elif signals.fvg_bearish and is_long:
+            # Bearish FVG but trying to buy = contradictory, penalize
+            total_score -= weights["fvg"] * 0.5
     if features.use_stochastic:
         # Oversold stochastic = buy signal only, overbought = sell signal only
         if signals.stochastic and is_long:

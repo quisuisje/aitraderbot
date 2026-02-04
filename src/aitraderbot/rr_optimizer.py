@@ -86,15 +86,25 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     if sl_distance <= 0:
         sl_distance = tp_distance / max(rr_ratio, 0.5)
 
-    # Final RR sanity check
+    # Final RR sanity check - enforce minimum 1.5 RR for profitable trading
     if tp_distance > 0 and sl_distance > 0:
         actual_rr = tp_distance / sl_distance
-        if actual_rr < 1.2:
+        if actual_rr < 1.5:
             logger.warning(
-                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.2",
+                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.5",
                 actual_rr,
             )
-            sl_distance = tp_distance / 1.2
+            sl_distance = tp_distance / 1.5
+
+    # Enforce minimum distances for GOLD to avoid spread-eating trades
+    min_distance = pip_value * 200  # At least 200 pips ($2.00 for GOLD)
+    if tp_distance < min_distance:
+        logger.warning(
+            "TP distance too small (%.4f < %.4f). Adjusting to minimum.",
+            tp_distance, min_distance,
+        )
+        tp_distance = min_distance
+        sl_distance = tp_distance / max(rr_ratio, 1.5)
 
     direction = getattr(config, "trade_direction", "long")
     is_long = direction == "long"

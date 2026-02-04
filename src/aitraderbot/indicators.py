@@ -21,6 +21,8 @@ class IndicatorSignals:
     bollinger_upper: bool = False
     rsi_value: float = 50.0
     price_momentum: float = 0.0
+    fvg_bullish: bool = False
+    fvg_bearish: bool = False
 
 
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
@@ -39,12 +41,23 @@ def calculate_bollinger(df: pd.DataFrame, window: int = 20, num_std: float = 2.0
     return upper, lower
 
 
-def detect_fvg(df: pd.DataFrame, lookback: int = 3) -> pd.Series:
+def detect_fvg(df: pd.DataFrame, lookback: int = 3) -> tuple[pd.Series, pd.Series]:
+    """Detect Fair Value Gaps using proper 3-candle pattern.
+
+    A bullish FVG occurs when candle[i]'s low is above candle[i-2]'s high,
+    meaning candle[i-1] created an upward gap that price may fill.
+    A bearish FVG is the opposite: candle[i]'s high is below candle[i-2]'s low.
+
+    Returns (bullish_fvg, bearish_fvg) Series.
+    """
     if len(df) < lookback + 2:
-        return pd.Series([False] * len(df), index=df.index)
-    gap_up = df["low"].shift(1) > df["high"].shift(2)
-    gap_down = df["high"].shift(1) < df["low"].shift(2)
-    return gap_up | gap_down
+        empty = pd.Series([False] * len(df), index=df.index)
+        return empty, empty.copy()
+    # Bullish FVG: current candle low > high of 2 candles ago (gap up)
+    bullish_fvg = df["low"] > df["high"].shift(2)
+    # Bearish FVG: current candle high < low of 2 candles ago (gap down)
+    bearish_fvg = df["high"] < df["low"].shift(2)
+    return bullish_fvg, bearish_fvg
 
 
 def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
@@ -94,7 +107,10 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     atr_value = atr_series.iloc[-1]
     if pd.isna(atr_value):
         atr_value = 0.0
-    fvg_signal = bool(detect_fvg(df).iloc[-1])
+    fvg_bullish_series, fvg_bearish_series = detect_fvg(df)
+    fvg_bullish = bool(fvg_bullish_series.iloc[-1])
+    fvg_bearish = bool(fvg_bearish_series.iloc[-1])
+    fvg_signal = fvg_bullish or fvg_bearish
 
     k_percent, d_percent = calculate_stochastic(df)
     stochastic_signal = bool(k_percent.iloc[-1] < 20 and d_percent.iloc[-1] < 20)
@@ -143,6 +159,8 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         bollinger_upper=bollinger_upper,
         rsi_value=rsi_value,
         price_momentum=price_momentum,
+        fvg_bullish=fvg_bullish,
+        fvg_bearish=fvg_bearish,
     )
 
 

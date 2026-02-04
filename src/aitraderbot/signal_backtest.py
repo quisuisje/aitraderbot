@@ -43,7 +43,8 @@ def is_signal_backtested(df: pd.DataFrame, signal_type: str) -> bool:
 
 def _build_signal_mask(df: pd.DataFrame, signal_type: str) -> pd.Series | None:
     if signal_type == "fvg":
-        return detect_fvg(df)
+        bullish, bearish = detect_fvg(df)
+        return bullish | bearish
     if signal_type == "stochastic":
         k_percent, d_percent = calculate_stochastic(df)
         return (k_percent < 20) & (d_percent < 20)

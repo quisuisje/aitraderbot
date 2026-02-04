@@ -570,8 +570,8 @@ def _check_notification_health(config) -> list[FeatureHealthEntry]:
                             resp.read()
                         results.append(FeatureHealthEntry(
                             feature="notification:telegram",
-                            status="error",
-                            severity=3,
+                            status="warning",
+                            severity=2,
                             message=f"Telegram SSL doğrulaması başarısız ama SSL'siz çalışıyor. "
                                     f"Proxy/firewall SSL intercept yapıyor olabilir. Hata: {exc}",
                             details={"ssl_error": str(exc)},

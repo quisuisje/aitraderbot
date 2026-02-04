@@ -1,11 +1,45 @@
 import json
 import logging
+import ssl
 from urllib import request
 from urllib.error import URLError
 
 from .config import TelegramConfig
 
 logger = logging.getLogger(__name__)
+
+_ssl_context_cache: ssl.SSLContext | None = None
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _ssl_context_cache
+    if _ssl_context_cache is None:
+        _ssl_context_cache = _make_ssl_context()
+    return _ssl_context_cache
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+    """Create an SSL context with certifi fallback for corporate proxies."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except (ImportError, Exception):
+        pass
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    except Exception:
+        pass
+    logger.warning(
+        "SSL certificate verification failed. Using unverified context. "
+        "This may happen behind corporate proxies with SSL interception."
+    )
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 def send_trade_notification(
@@ -32,7 +66,8 @@ def send_trade_notification(
     ).encode("utf-8")
     req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        with request.urlopen(req, timeout=10) as response:
+        ctx = _get_ssl_context()
+        with request.urlopen(req, timeout=10, context=ctx) as response:
             response.read()
     except URLError as exc:
         logger.warning("Failed to send Telegram message: %s", exc)

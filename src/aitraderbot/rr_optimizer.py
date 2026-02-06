@@ -5,6 +5,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Track warnings that have already been emitted to avoid log spam
+_warned_max_tp_clamp: set[str] = set()
+_warned_rr_too_low: set[str] = set()
+
 
 def _pip_value_for_symbol(symbol: str | None) -> float:
     """Return the pip value for a given symbol.
@@ -39,13 +43,16 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     # If ATR-based TP would be clamped to < 50% of ATR, the clamp is
     # clearly misconfigured for this instrument and we ignore it.
     atr_based_tp_floor = atr_value * 0.5
+    _sym_key = symbol or "default"
     if max_tp_distance > 0 and max_tp_distance < atr_based_tp_floor:
-        logger.warning(
-            "max_tp_pips clamp (%.2f distance) is < 50%% of ATR (%.2f). "
-            "Ignoring max_tp_pips clamp to prevent unreachable TP.",
-            max_tp_distance,
-            atr_value,
-        )
+        if _sym_key not in _warned_max_tp_clamp:
+            logger.warning(
+                "max_tp_pips clamp (%.2f distance) is < 50%% of ATR (%.2f). "
+                "Ignoring max_tp_pips clamp to prevent unreachable TP.",
+                max_tp_distance,
+                atr_value,
+            )
+            _warned_max_tp_clamp.add(_sym_key)
         max_tp_distance = 0.0  # disable the clamp
     if min_tp_distance > 0 and min_tp_distance > atr_value * 2.0:
         logger.warning(
@@ -90,10 +97,12 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     if tp_distance > 0 and sl_distance > 0:
         actual_rr = tp_distance / sl_distance
         if actual_rr < 1.5:
-            logger.warning(
-                "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.5",
-                actual_rr,
-            )
+            if _sym_key not in _warned_rr_too_low:
+                logger.warning(
+                    "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.5",
+                    actual_rr,
+                )
+                _warned_rr_too_low.add(_sym_key)
             sl_distance = tp_distance / 1.5
 
     # Enforce minimum distances for GOLD to avoid spread-eating trades

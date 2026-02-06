@@ -289,10 +289,11 @@ def ai_evaluate_trade(
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
-    # Market quality gate - only hard-block on very poor quality.
+    # Market quality gate - only hard-block on truly terrible conditions.
     # AI confidence already factors in trade_quality, so only block if
-    # conditions are truly terrible.
-    if analysis.trade_quality < 15:
+    # conditions are extremely poor.  Threshold of 10 allows trading in
+    # moderately unfavorable conditions that AI can still profit from.
+    if analysis.trade_quality < 10:
         should_trade = False
         reasons.append(f"Piyasa kalitesi cok dusuk ({analysis.trade_quality:.0f})")
 
@@ -312,14 +313,14 @@ def ai_evaluate_trade(
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
     # Direction alignment - only block on very weak direction scores.
-    # The buy/sell scores start at 50 baseline, so anything above 40 shows
-    # some directional conviction.  Previous threshold of 30 was too
-    # aggressive and blocked many valid opportunities.
+    # The buy/sell scores start at 50 baseline.  A score of 35 means the
+    # market has modest conviction in this direction, which is sufficient
+    # when other indicators confirm.  Lower threshold = fewer missed trades.
     if should_trade and ai_direction != "none":
-        if ai_direction == "long" and analysis.buy_score < 40:
+        if ai_direction == "long" and analysis.buy_score < 35:
             should_trade = False
             reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
-        elif ai_direction == "short" and analysis.sell_score < 40:
+        elif ai_direction == "short" and analysis.sell_score < 35:
             should_trade = False
             reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
 
@@ -782,7 +783,7 @@ def _detect_session(timestamp: datetime | None) -> str:
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     hour = timestamp.astimezone(timezone.utc).hour
-    if 7 <= hour < 12:
+    if 7 <= hour < 13:
         return "london"
     elif 13 <= hour < 22:
         return "ny"

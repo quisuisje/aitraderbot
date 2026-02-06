@@ -66,13 +66,23 @@ def evaluate_position(
             urgency=90.0,
         )
 
-    # Time-based exit
+    # Time-based exit - close only if trade is losing or barely moving.
+    # If the trade is in profit (progress > 0), give it more time to reach TP.
     time_ratio = elapsed_minutes / max_duration_minutes if max_duration_minutes > 0 else 1.0
-    if time_ratio >= 1.0 and progress < 0.3:
+    if time_ratio >= 1.5 and progress < 0.1:
+        # Way overtime and barely any profit -> close
         return PositionAction(
             action="close",
             new_sl=None,
-            reason=f"Sure doldu ({elapsed_minutes:.0f}dk), yetersiz ilerleme ({progress*100:.0f}%)",
+            reason=f"Sure asimi ({elapsed_minutes:.0f}dk), yetersiz ilerleme ({progress*100:.0f}%)",
+            urgency=85.0,
+        )
+    elif time_ratio >= 1.0 and progress < -0.1:
+        # Time expired and in a loss -> close to prevent further damage
+        return PositionAction(
+            action="close",
+            new_sl=None,
+            reason=f"Sure doldu ({elapsed_minutes:.0f}dk), zararda ({progress*100:.0f}%)",
             urgency=80.0,
         )
 

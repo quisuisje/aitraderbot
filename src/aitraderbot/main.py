@@ -24,6 +24,7 @@ from .momentum_spike import is_momentum_spike
 from .cooldown_guard import is_cooldown_passed
 from .micro_filter import micro_opportunity_detected
 from .mt5_client import (
+    close_position,
     ensure_symbol,
     get_open_positions_total,
     get_positions_for_symbol,
@@ -31,6 +32,7 @@ from .mt5_client import (
     get_rates,
     get_tick,
     initialize,
+    modify_position_sl,
     send_order,
     shutdown,
 )
@@ -762,6 +764,12 @@ def run(config_path: str) -> None:
                         position_duration_minutes_by_symbol[symbol] = duration_min
                         if duration_min >= config.risk.time_limit_minutes:
                             logger.info("Trade expired without TP for %s", symbol)
+                            # CRITICAL: Actually close the position in MT5
+                            if not config.backtest_mode:
+                                try:
+                                    close_position(symbol, comment="timeout-close")
+                                except Exception as _close_exc:
+                                    logger.error("Failed to close timed-out position for %s: %s", symbol, _close_exc)
                             if trade.get("signals"):
                                 signal_names = [
                                     name
@@ -1156,6 +1164,12 @@ def run(config_path: str) -> None:
                         )
                         if ai_pos_decision.action == "close":
                             logger.info("AI Brain KAPAT karari (%s): %s", symbol, ai_pos_decision.reason)
+                            # CRITICAL: Actually close the position in MT5
+                            if not config.backtest_mode:
+                                try:
+                                    close_position(symbol, comment="ai-close")
+                                except Exception as _close_exc:
+                                    logger.error("Failed to close AI position for %s: %s", symbol, _close_exc)
                             # Record trade outcome via AI
                             _is_long = open_trade.get("type") == "long"
                             _profit = (price - open_trade.get("open_price", price)) if _is_long else (open_trade.get("open_price", price) - price)
@@ -1175,6 +1189,15 @@ def run(config_path: str) -> None:
                                 symbol, ai_pos_decision.action,
                                 ai_pos_decision.new_sl, ai_pos_decision.reason,
                             )
+                            # Actually modify SL in MT5
+                            if not config.backtest_mode:
+                                _ticket = open_trade.get("ticket")
+                                _tp = open_trade.get("tp", 0.0)
+                                if _ticket:
+                                    try:
+                                        modify_position_sl(symbol, _ticket, ai_pos_decision.new_sl, _tp)
+                                    except Exception as _mod_exc:
+                                        logger.error("Failed to modify SL in MT5 for %s: %s", symbol, _mod_exc)
                             open_trade["sl"] = ai_pos_decision.new_sl
                             _save_open_trades(open_trades)
                         else:
@@ -1184,12 +1207,21 @@ def run(config_path: str) -> None:
                         new_sl = adjust_trailing_stop(open_trade, price)
                         if new_sl is not None:
                             logger.info("Trailing stop updated for %s: %.5f", symbol, new_sl)
+                            # Actually modify SL in MT5
+                            if not config.backtest_mode:
+                                _ticket = open_trade.get("ticket")
+                                _tp = open_trade.get("tp", 0.0)
+                                if _ticket:
+                                    try:
+                                        modify_position_sl(symbol, _ticket, new_sl, _tp)
+                                    except Exception as _mod_exc:
+                                        logger.error("Failed to modify trailing SL in MT5 for %s: %s", symbol, _mod_exc)
                             _save_open_trades(open_trades)
                     scale_decision = evaluate_scale_opportunity(open_trade, price)
                     if scale_decision.should_scale:
                         open_positions = get_open_positions_total()
                         if open_positions < config.risk.max_positions:
-                            base_lot = calculate_dynamic_lot(atr_value, spread, config.risk)
+                            base_lot = calculate_dynamic_lot(atr_value, spread_pips or 0.0, config.risk)
                             if base_lot is not None:
                                 base_lot *= lot_multiplier
                                 base_lot = adjust_lot_for_risk(base_lot, risk_score)
@@ -1595,7 +1627,7 @@ def run(config_path: str) -> None:
                 else:
                     open_positions = get_open_positions_total()
                     if open_positions < config.risk.max_positions and open_trade is None:
-                        lot_size = calculate_dynamic_lot(atr_value, spread, config.risk)
+                        lot_size = calculate_dynamic_lot(atr_value, spread_pips or 0.0, config.risk)
                         if lot_size is None:
                             logger.info("Spread too high for %s, skipping trade", symbol)
                         elif risk_score.mode == "block":
@@ -1716,7 +1748,7 @@ def run(config_path: str) -> None:
                                     result="open",
                                 )
                                 open_trade_payload = {
-                                    "ticket": int(datetime.now(timezone.utc).timestamp()),
+                                    "ticket": order_result.order if order_result else int(datetime.now(timezone.utc).timestamp()),
                                     "open_time": datetime.now(timezone.utc).isoformat(),
                                     "symbol": symbol,
                                     "type": trade_direction,
@@ -1753,6 +1785,7 @@ def run(config_path: str) -> None:
                                     "ai_trailing_activation": ai_dec.trailing_activation if ai_dec else 0.5,
                                     "trend_strength": candidate.get("trend_strength", 50.0),
                                     "regime": ai_dec.market_regime if ai_dec else "neutral",
+                                    "session": ai_dec.session if ai_dec else "unknown",
                                     "spread_pips": spread_pips or 0.0,
                                     "active_signal_names": list(decision.active_signals),
                                     "volume_strength": decision.signals.volume_strength,

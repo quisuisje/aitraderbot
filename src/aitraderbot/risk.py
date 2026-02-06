@@ -3,8 +3,15 @@ from __future__ import annotations
 from .config import RiskConfig
 
 
-def calculate_dynamic_lot(atr: float, spread: float, risk: RiskConfig) -> float | None:
-    if risk.spread_max and spread > risk.spread_max:
+def calculate_dynamic_lot(atr: float, spread_pips: float, risk: RiskConfig) -> float | None:
+    """Calculate lot size with spread and ATR filters.
+
+    Args:
+        atr: Current ATR value (price distance).
+        spread_pips: Current spread in pips (same unit as risk.spread_max).
+        risk: Risk configuration.
+    """
+    if risk.spread_max and spread_pips > risk.spread_max:
         return None
     lot = risk.lot_size
     if risk.atr_high_threshold and atr > risk.atr_high_threshold:

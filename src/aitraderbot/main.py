@@ -81,7 +81,7 @@ from .tp_scorer import score_tp_feasibility
 from .trade_guard import TradeGuardResult, evaluate_trade_guard
 from .trend_filter import is_trade_in_trend_direction
 from .trend_strength import calculate_trend_strength
-from .rr_optimizer import get_dynamic_tp_sl
+from .rr_optimizer import get_dynamic_tp_sl, _pip_value_for_symbol
 from .signal_history_checker import is_signal_historically_successful
 from .missed_trade_analyzer import (
     analyze_missed_trades,
@@ -142,10 +142,10 @@ TIMEFRAME_MINUTES = {
 }
 
 
-def _calculate_tp_distance(atr_value: float, risk_config) -> float:
+def _calculate_tp_distance(atr_value: float, risk_config, symbol: str | None = None) -> float:
     if risk_config.use_atr:
         return atr_value * risk_config.atr_multiplier * risk_config.rr_ratio
-    return risk_config.take_profit_points * 0.01
+    return risk_config.take_profit_points * _pip_value_for_symbol(symbol)
 
 
 def _is_cpu_overloaded(max_load_ratio: float) -> bool:
@@ -431,15 +431,17 @@ def _simulate_trade_outcome(
     risk,
     timeframe_minutes: int,
     atr_series,
+    symbol: str | None = None,
 ) -> tuple[str, float, float]:
     price = df["close"].iloc[start_index]
     atr_value = atr_series.iloc[start_index]
+    pip_value = _pip_value_for_symbol(symbol)
     if risk.use_atr and atr_value and not pd.isna(atr_value):
         sl_distance = atr_value * risk.atr_multiplier
         tp_distance = atr_value * risk.atr_multiplier * risk.rr_ratio
     else:
-        sl_distance = risk.stop_loss_points * 0.01
-        tp_distance = risk.take_profit_points * 0.01
+        sl_distance = risk.stop_loss_points * pip_value
+        tp_distance = risk.take_profit_points * pip_value
     is_long = direction == "long"
     tp = price + tp_distance if is_long else price - tp_distance
     sl = price - sl_distance if is_long else price + sl_distance
@@ -680,7 +682,7 @@ def run(config_path: str) -> None:
                             pip_change = 0.0
                             result = "timeout"
 
-                        pip_change_display = pip_change / 0.01 if abs(pip_change) > 0 else 0.0  # Convert to pips
+                        pip_change_display = pip_change / _pip_value_for_symbol(symbol) if abs(pip_change) > 0 else 0.0  # Convert to pips
 
                         signal_names = [
                             name for name, active in trade.get("signals", {}).items() if active
@@ -792,7 +794,7 @@ def run(config_path: str) -> None:
                                 timeout_pip_change = 0.0
                                 if timeout_price > 0 and trade.get("open_price", 0) > 0:
                                     op = float(trade["open_price"])
-                                    timeout_pip_change = ((timeout_price - op) if trade.get("type") == "long" else (op - timeout_price)) / 0.01
+                                    timeout_pip_change = ((timeout_price - op) if trade.get("type") == "long" else (op - timeout_price)) / _pip_value_for_symbol(symbol)
 
                                 close_message = (
                                     f"⏰ Trade Closed - {symbol}\n"
@@ -801,7 +803,7 @@ def run(config_path: str) -> None:
                                     f"Signals: {', '.join(signal_names) if signal_names else 'N/A'}\n"
                                     f"Duration: {duration_min:.1f} min"
                                 )
-                                notify_trade_close(symbol, "TIMEOUT", timeout_pip_change * 0.01)
+                                notify_trade_close(symbol, "TIMEOUT", timeout_pip_change * _pip_value_for_symbol(symbol))
                                 send_email(config.email, f"Trade Closed {symbol}", close_message)
                                 log_trade(
                                     {
@@ -903,6 +905,7 @@ def run(config_path: str) -> None:
                             config.risk,
                             timeframe_minutes,
                             atr_series,
+                            symbol=symbol,
                         )
                         signals_list = [
                             name
@@ -1106,8 +1109,8 @@ def run(config_path: str) -> None:
                         signal_history_ok = False
                         break
                 tp_reachable = True
-                tp_distance = _calculate_tp_distance(atr_value, config.risk)
-                sl_distance = atr_value * config.risk.atr_multiplier if config.risk.use_atr else config.risk.stop_loss_points * 0.01
+                tp_distance = _calculate_tp_distance(atr_value, config.risk, symbol=symbol)
+                sl_distance = atr_value * config.risk.atr_multiplier if config.risk.use_atr else config.risk.stop_loss_points * _pip_value_for_symbol(symbol)
                 if decision.trade_direction in {"long", "short"}:
                     tp_target = price + tp_distance if decision.trade_direction == "long" else price - tp_distance
                     tp_reachable = is_tp_reachable(price, tp_target, atr_series, tick)

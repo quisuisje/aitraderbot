@@ -152,11 +152,36 @@ class BotConfig:
 
 def _read_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
+        return yaml.safe_load(handle) or {}
+
+
+def _require_keys(data: dict[str, Any], required: list[str], context: str) -> None:
+    missing = [key for key in required if key not in data]
+    if missing:
+        missing_str = ", ".join(missing)
+        raise ValueError(f"Missing required {context} keys: {missing_str}")
+
+
+def _validate_root_config(data: dict[str, Any]) -> None:
+    _require_keys(
+        data,
+        ["account", "symbol", "timeframe", "risk", "features", "dashboard", "logging"],
+        "config",
+    )
+    _require_keys(data["account"], ["login", "password", "server"], "account")
+    _require_keys(data["risk"], ["max_positions", "lot_size"], "risk")
+    _require_keys(
+        data["features"],
+        ["use_fvg", "use_stochastic", "use_bollinger", "use_volume", "micro_scalping"],
+        "features",
+    )
+    _require_keys(data["dashboard"], ["refresh_seconds"], "dashboard")
+    _require_keys(data["logging"], ["file", "level"], "logging")
 
 
 def load_config(path: str) -> BotConfig:
     data = _read_yaml(Path(path))
+    _validate_root_config(data)
     risk_data = {
         "use_atr": True,
         "atr_multiplier": 1.2,
@@ -168,12 +193,12 @@ def load_config(path: str) -> BotConfig:
         "rr_ratio": 2.0,
         "min_tp_pips": 200.0,
         "max_tp_pips": 1500.0,
-        **data["risk"],
+        **(data.get("risk") or {}),
     }
     features_data = {
         "micro_scalping": False,
         "use_breakout": True,
-        **data["features"],
+        **(data.get("features") or {}),
     }
     telegram_data = data.get("telegram", {}) or {}
     telegram_config = {
@@ -243,9 +268,9 @@ def load_config(path: str) -> BotConfig:
     risk_data = _validate_risk_for_symbols(risk_data, symbols_str)
     return BotConfig(
         account=AccountConfig(**data["account"]),
-        symbol=data["symbol"],
+        symbol=str(data["symbol"]),
         symbols=[str(symbol) for symbol in symbols],
-        timeframe=data["timeframe"],
+        timeframe=str(data["timeframe"]),
         backtest_mode=bool(data.get("backtest_mode", False)),
         risk=RiskConfig(**risk_data),
         features=FeaturesConfig(**features_data),

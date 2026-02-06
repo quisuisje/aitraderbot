@@ -6,6 +6,9 @@ Dynamically adjusts:
 - Risk per trade based on account performance
 - Position limits based on market regime
 - Cooldown periods based on win/loss streaks
+- Kelly Criterion for optimal position sizing
+- Trap-aware risk adjustment
+- Order flow-informed risk parameters
 """
 
 from __future__ import annotations
@@ -148,20 +151,85 @@ def _determine_risk_level(
         return "defensive"
 
 
+def _calculate_kelly_fraction(memory: AIMemory, min_trades: int = 20) -> float:
+    """Calculate Kelly Criterion fraction for optimal position sizing.
+
+    Kelly formula: f* = (bp - q) / b
+    where:
+        f* = fraction of capital to bet
+        b  = odds (average win / average loss)
+        p  = probability of winning
+        q  = probability of losing (1 - p)
+
+    We use a half-Kelly approach for safety (f*/2), which provides
+    ~75% of optimal growth with much lower variance.
+    """
+    perf = memory.get_performance_summary()
+    total = perf.get("total_trades", 0)
+    if total < min_trades:
+        return 1.0  # Not enough data, return neutral
+
+    tp_count = perf.get("total_tp", 0)
+    sl_count = perf.get("total_sl", 0)
+    total_decided = tp_count + sl_count
+    if total_decided == 0:
+        return 1.0
+
+    win_rate = tp_count / total_decided
+    loss_rate = 1 - win_rate
+
+    # Calculate average win/loss ratio from recent trades
+    recent = memory.get_recent_trades(50)
+    wins = [t.get("profit_pips", 0) for t in recent if t.get("result") == "tp" and t.get("profit_pips", 0) > 0]
+    losses = [abs(t.get("profit_pips", 0)) for t in recent if t.get("result") == "sl" and t.get("profit_pips", 0) < 0]
+
+    avg_win = sum(wins) / len(wins) if wins else 1.0
+    avg_loss = sum(losses) / len(losses) if losses else 1.0
+    if avg_loss == 0:
+        avg_loss = 1.0
+
+    odds = avg_win / avg_loss  # b = win/loss ratio
+
+    # Kelly formula
+    kelly = (odds * win_rate - loss_rate) / odds
+
+    # Half-Kelly for safety
+    half_kelly = kelly / 2
+
+    # Clamp to reasonable range
+    # Negative Kelly = don't bet (edge is against us)
+    if half_kelly <= 0:
+        return 0.3  # Minimum sizing
+
+    # Convert Kelly fraction to lot multiplier (0.3 - 2.0 range)
+    return max(0.3, min(2.0, 0.5 + half_kelly * 3.0))
+
+
 def _calculate_lot_multiplier(
     risk_level: str,
     ai_confidence: float,
     analysis: MarketAnalysis,
     memory: AIMemory,
 ) -> float:
-    """Calculate lot size multiplier."""
+    """Calculate lot size multiplier using Kelly Criterion + multi-factor adjustment."""
+    # Start with Kelly-based sizing
+    kelly_mult = _calculate_kelly_fraction(memory)
+
     base_multipliers = {
         "aggressive": 1.5,
         "normal": 1.0,
         "cautious": 0.7,
         "defensive": 0.4,
     }
-    mult = base_multipliers.get(risk_level, 1.0)
+    risk_mult = base_multipliers.get(risk_level, 1.0)
+
+    # Blend Kelly with risk level (Kelly has 40% weight when enough data)
+    perf = memory.get_performance_summary()
+    has_enough_data = perf.get("total_trades", 0) >= 20
+    if has_enough_data:
+        mult = kelly_mult * 0.4 + risk_mult * 0.6
+    else:
+        mult = risk_mult
 
     # Confidence adjustment
     if ai_confidence >= 80:
@@ -179,11 +247,22 @@ def _calculate_lot_multiplier(
     elif analysis.volatility.volatility_regime == "high":
         mult *= 0.7
 
+    # Trap risk adjustment (NEW)
+    if analysis.trap_analysis:
+        if analysis.trap_analysis.trap_risk_score > 60:
+            mult *= 0.6  # High trap risk = reduce size significantly
+        elif analysis.trap_analysis.trap_risk_score > 30:
+            mult *= 0.85
+
+    # Order flow confirmation bonus (NEW)
+    if analysis.order_flow and analysis.order_flow.institutional_confidence > 70:
+        mult *= 1.1  # Institutional backing = slightly larger position
+
     # Check regime-specific optimization
     regime_stats = memory.get_regime_stats(analysis.phase.phase)
     if regime_stats and regime_stats.get("total_trades", 0) >= 10:
         learned_mult = regime_stats.get("best_lot_multiplier", 1.0)
-        mult = mult * 0.7 + learned_mult * 0.3  # Blend with learned
+        mult = mult * 0.7 + learned_mult * 0.3
 
     return max(0.3, min(2.0, mult))
 
@@ -219,10 +298,29 @@ def _calculate_tp_sl_multipliers(
     # Risk level adjustment
     if risk_level == "aggressive":
         tp_mult *= 1.2
-        sl_mult *= 0.9  # Tighter SL, wider TP
+        sl_mult *= 0.9
     elif risk_level == "defensive":
         tp_mult *= 0.8
-        sl_mult *= 1.1  # Wider SL, tighter TP
+        sl_mult *= 1.1
+
+    # Supply/demand zone awareness (NEW)
+    if analysis.pattern_analysis:
+        pat = analysis.pattern_analysis
+        # If nearest supply zone is close, cap TP below it
+        if pat.nearest_supply and pat.nearest_supply.strength > 60:
+            tp_mult = min(tp_mult, 1.2)  # Don't target through strong supply
+        if pat.nearest_demand and pat.nearest_demand.strength > 60:
+            tp_mult = min(tp_mult, 1.2)
+
+    # Trap-aware SL (NEW): if stop hunts detected, widen SL slightly
+    if analysis.trap_analysis:
+        stop_hunts = [t for t in analysis.trap_analysis.traps_detected if t.trap_type == "stop_hunt"]
+        if stop_hunts:
+            sl_mult *= 1.15  # Widen SL to survive stop hunts
+
+    # Order flow conviction (NEW): if strong institutional flow, extend TP
+    if analysis.order_flow and analysis.order_flow.institutional_confidence > 70:
+        tp_mult *= 1.15  # Let it run with institutional support
 
     # Learned adjustment
     regime_stats = memory.get_regime_stats(analysis.phase.phase)

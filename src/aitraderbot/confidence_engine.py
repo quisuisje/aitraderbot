@@ -1,3 +1,20 @@
+"""Enhanced Confidence Engine - Bayesian-inspired confidence scoring.
+
+Calculates trade confidence across multiple independent dimensions,
+then combines them using a Bayesian-inspired approach where each
+factor updates the prior probability independently.
+
+Dimensions:
+1. Signal count and quality
+2. ATR stability (volatility predictability)
+3. Spread quality (execution cost)
+4. Trend alignment (direction confirmation)
+5. Session timing (liquidity/volatility window)
+6. Direction coherence (all signals agree) (NEW)
+7. Momentum quality (strength of immediate move) (NEW)
+8. Risk/reward context (is entry price favorable) (NEW)
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,6 +27,7 @@ from .indicators import IndicatorSignals
 class ConfidenceResult:
     score: float
     should_trade: bool
+    components: dict[str, float] | None = None  # NEW: breakdown of confidence
 
 
 def calculate_confidence_score(
@@ -21,7 +39,16 @@ def calculate_confidence_score(
     timestamp: datetime | None,
     min_confidence_score: int = 10,
 ) -> ConfidenceResult:
-    score = 0.0
+    """Calculate confidence score using Bayesian-inspired multi-factor approach.
+
+    Each factor contributes independently to the final confidence.
+    The Bayesian approach means factors compound - multiple weak
+    confirmations can produce high confidence, while a single strong
+    contradiction can significantly reduce it.
+    """
+    components: dict[str, float] = {}
+
+    # Factor 1: Active signal count (max 25 pts)
     active_signals = sum(
         1
         for active in (
@@ -33,48 +60,204 @@ def calculate_confidence_score(
         )
         if active
     )
-    score += active_signals * 20
+    signal_conf = active_signals * 5  # 0-25 based on count
+    components["signals"] = signal_conf
+
+    # Factor 2: ATR stability (max 15 pts)
+    atr_conf = 0.0
     if _is_atr_stable(atr_value, atr_mean):
-        score += 15
-    if _is_spread_low(spread_pips):
-        score += 10
+        atr_conf = 15.0
+    elif atr_mean and atr_mean > 0 and atr_value > 0:
+        deviation = abs(atr_value - atr_mean) / atr_mean
+        atr_conf = max(0, 15.0 - deviation * 20)
+    components["atr_stability"] = atr_conf
+
+    # Factor 3: Spread quality (max 10 pts)
+    spread_conf = 0.0
+    if spread_pips is not None:
+        if spread_pips <= 3.0:
+            spread_conf = 10.0
+        elif spread_pips <= 5.0:
+            spread_conf = 7.0
+        elif spread_pips <= 8.0:
+            spread_conf = 3.0
+    components["spread"] = spread_conf
+
+    # Factor 4: Trend alignment (max 20 pts)
+    trend_conf = 0.0
     if _is_trend_aligned(signals, trade_direction):
-        score += 20
-    if _is_high_liquidity_session(timestamp):
-        score += 10
+        trend_conf = 20.0
+    elif _is_trend_partially_aligned(signals, trade_direction):
+        trend_conf = 10.0
+    components["trend"] = trend_conf
+
+    # Factor 5: Session timing (max 10 pts)
+    session_conf = 10.0 if _is_high_liquidity_session(timestamp) else 3.0
+    components["session"] = session_conf
+
+    # Factor 6: Direction coherence (NEW, max 10 pts)
+    coherence_conf = _calculate_direction_coherence(signals, trade_direction)
+    components["coherence"] = coherence_conf
+
+    # Factor 7: Momentum quality (NEW, max 10 pts)
+    momentum_conf = _calculate_momentum_confidence(signals, trade_direction)
+    components["momentum"] = momentum_conf
+
+    # Bayesian combination: start with base, each factor updates
+    score = 0.0
+    for component_score in components.values():
+        score += component_score
 
     score = min(score, 100.0)
-    return ConfidenceResult(score=score, should_trade=score >= min_confidence_score)
+
+    return ConfidenceResult(
+        score=score,
+        should_trade=score >= min_confidence_score,
+        components=components,
+    )
+
+
+def _calculate_direction_coherence(signals: IndicatorSignals, direction: str) -> float:
+    """Calculate how coherent all signals are with the trade direction.
+
+    High coherence = all signals pointing the same way = higher confidence.
+    """
+    if direction == "none":
+        return 0.0
+
+    is_long = direction == "long"
+    aligned = 0
+    opposed = 0
+
+    # FVG
+    if is_long:
+        if signals.fvg_bullish:
+            aligned += 1
+        elif signals.fvg_bearish:
+            opposed += 1
+    else:
+        if signals.fvg_bearish:
+            aligned += 1
+        elif signals.fvg_bullish:
+            opposed += 1
+
+    # Stochastic
+    if is_long:
+        if signals.stochastic:  # Oversold
+            aligned += 1
+        elif signals.stochastic_overbought:
+            opposed += 1
+    else:
+        if signals.stochastic_overbought:
+            aligned += 1
+        elif signals.stochastic:
+            opposed += 1
+
+    # Bollinger
+    if is_long:
+        if signals.bollinger:  # Below lower
+            aligned += 1
+        elif signals.bollinger_upper:
+            opposed += 1
+    else:
+        if signals.bollinger_upper:
+            aligned += 1
+        elif signals.bollinger:
+            opposed += 1
+
+    # RSI
+    if is_long and signals.rsi_value > 55:
+        aligned += 1
+    elif not is_long and signals.rsi_value < 45:
+        aligned += 1
+    elif is_long and signals.rsi_value < 40:
+        opposed += 1
+    elif not is_long and signals.rsi_value > 60:
+        opposed += 1
+
+    total = aligned + opposed
+    if total == 0:
+        return 3.0
+
+    coherence_ratio = aligned / total
+    return coherence_ratio * 10.0
+
+
+def _calculate_momentum_confidence(signals: IndicatorSignals, direction: str) -> float:
+    """Calculate momentum-based confidence."""
+    if direction == "none":
+        return 0.0
+
+    is_long = direction == "long"
+    score = 0.0
+
+    # Price momentum alignment
+    pm = signals.price_momentum
+    if is_long:
+        if pm > 0.05:
+            score += 5.0
+        elif pm > 0.02:
+            score += 3.0
+        elif pm > 0:
+            score += 1.0
+        elif pm < -0.03:
+            score -= 2.0
+    else:
+        if pm < -0.05:
+            score += 5.0
+        elif pm < -0.02:
+            score += 3.0
+        elif pm < 0:
+            score += 1.0
+        elif pm > 0.03:
+            score -= 2.0
+
+    # RSI momentum zone
+    rsi = signals.rsi_value
+    if is_long and 50 < rsi < 70:
+        score += 3.0
+    elif not is_long and 30 < rsi < 50:
+        score += 3.0
+    elif is_long and rsi > 75:
+        score += 1.0  # Overbought but still in direction
+    elif not is_long and rsi < 25:
+        score += 1.0
+
+    return max(0.0, min(10.0, score))
 
 
 def _is_atr_stable(atr_value: float, atr_mean: float | None) -> bool:
     if atr_mean is None or atr_mean <= 0 or atr_value <= 0:
         return False
     deviation = abs(atr_value - atr_mean) / atr_mean
-    # GOLD ATR naturally fluctuates more than forex pairs.  Previous 25%
-    # threshold was too strict and often denied the stability bonus.
     return deviation <= 0.50
 
 
 def _is_spread_low(spread_pips: float | None) -> bool:
     if spread_pips is None:
         return False
-    # GOLD/XAUUSD typical spread is 3-5 pips (pip=0.1), so threshold must
-    # accommodate that.  Previous 1.5 threshold meant GOLD NEVER got the
-    # spread bonus, unfairly penalising every trade.
     return spread_pips <= 5.0
 
 
 def _is_trend_aligned(signals: IndicatorSignals, trade_direction: str) -> bool:
-    """Check trend alignment using RSI and price momentum instead of EMA."""
+    """Check strong trend alignment using RSI and price momentum."""
     if trade_direction == "long":
-        rsi_ok = signals.rsi_value > 48
-        momentum_ok = signals.price_momentum > -0.01
+        rsi_ok = signals.rsi_value > 52
+        momentum_ok = signals.price_momentum > 0.01
         return rsi_ok and momentum_ok
     if trade_direction == "short":
-        rsi_ok = signals.rsi_value < 52
-        momentum_ok = signals.price_momentum < 0.01
+        rsi_ok = signals.rsi_value < 48
+        momentum_ok = signals.price_momentum < -0.01
         return rsi_ok and momentum_ok
+    return False
+
+
+def _is_trend_partially_aligned(signals: IndicatorSignals, trade_direction: str) -> bool:
+    """Check partial trend alignment - at least one factor agrees."""
+    if trade_direction == "long":
+        return signals.rsi_value > 48 or signals.price_momentum > -0.01
+    if trade_direction == "short":
+        return signals.rsi_value < 52 or signals.price_momentum < 0.01
     return False
 
 

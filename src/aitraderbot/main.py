@@ -993,7 +993,12 @@ def run(config_path: str) -> None:
                         momentum_spike = is_momentum_spike(df, tick)
                         micro_opportunity = micro_opportunity or momentum_spike
                 atr_series = calculate_atr(df)
-                atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
+                _atr_rolling = atr_series.rolling(window=50).mean().iloc[-1] if not atr_series.empty else float("nan")
+                if pd.isna(_atr_rolling):
+                    # Not enough data for 50-bar rolling mean; fall back to simple mean
+                    atr_mean = float(atr_series.dropna().mean()) if not atr_series.dropna().empty else 0.0
+                else:
+                    atr_mean = float(_atr_rolling)
                 decision = evaluate_strategy(
                     df,
                     profile_features,
@@ -1211,7 +1216,8 @@ def run(config_path: str) -> None:
 
                 # Build smart learner fingerprint
                 atr_series_for_mean = calculate_atr(df)
-                atr_mean_val = float(atr_series_for_mean.rolling(window=50).mean().iloc[-1]) if len(atr_series_for_mean) >= 50 else float(atr_series_for_mean.mean())
+                _mean_raw = atr_series_for_mean.rolling(window=50).mean().iloc[-1] if len(atr_series_for_mean) >= 50 else atr_series_for_mean.mean()
+                atr_mean_val = float(_mean_raw) if not pd.isna(_mean_raw) else float(atr_series_for_mean.dropna().mean() if not atr_series_for_mean.dropna().empty else 0.0)
                 fingerprint = build_fingerprint(
                     trend_strength=trend_strength,
                     atr_value=atr_value,
@@ -1641,6 +1647,16 @@ def run(config_path: str) -> None:
                                 trend_strength,
                                 lot_size=lot_size,
                             )
+                            # Apply AI SL multiplier: TP was scaled by ai_tp_mult,
+                            # but SL should use ai_sl_mult instead.  Correct the SL
+                            # distance ratio after the order is built.
+                            if ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
+                                _current_sl_dist = abs(price - request["sl"])
+                                _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
+                                if trade_direction == "long":
+                                    request["sl"] = price - _corrected_sl_dist
+                                else:
+                                    request["sl"] = price + _corrected_sl_dist
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             if ai_brain_active and ai_dec:
                                 logger.info("AI Brain karar: %s", ai_dec.reason_text)

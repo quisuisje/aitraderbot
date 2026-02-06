@@ -104,7 +104,7 @@ def _determine_risk_level(
     elif analysis.volatility.volatility_regime == "high":
         score -= 10
     elif analysis.volatility.volatility_regime == "low":
-        score -= 5
+        score += 5  # Low volatility = safer conditions, boost risk score
 
     if analysis.liquidity.spread_quality == "extreme":
         score -= 20

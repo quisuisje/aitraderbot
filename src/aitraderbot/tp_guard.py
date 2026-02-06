@@ -51,7 +51,7 @@ def calculate_tp_confidence_score(
             spread_pips = float(df["spread_pips"].iloc[-1])
         except (TypeError, ValueError):
             spread_pips = None
-    if spread_pips is not None and spread_pips < 1.5:
+    if spread_pips is not None and spread_pips < 5.0:
         score += 10.0
 
     if len(df) >= 2:

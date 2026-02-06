@@ -129,7 +129,11 @@ def evaluate_strategy(
     # trade_direction already determined above for directional scoring
     if atr_mean is None:
         atr_series = calculate_atr(df)
-        atr_mean = float(atr_series.rolling(window=50).mean().iloc[-1]) if not atr_series.empty else 0.0
+        _rolling_val = atr_series.rolling(window=50).mean().iloc[-1] if not atr_series.empty else float("nan")
+        if pd.isna(_rolling_val):
+            atr_mean = float(atr_series.dropna().mean()) if not atr_series.dropna().empty else 0.0
+        else:
+            atr_mean = float(_rolling_val)
     confidence = calculate_confidence_score(
         signals=signals,
         atr_value=signals.atr,

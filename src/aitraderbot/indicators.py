@@ -28,7 +28,11 @@ class IndicatorSignals:
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
     low_min = df["low"].rolling(window=k_window).min()
     high_max = df["high"].rolling(window=k_window).max()
-    k_percent = 100 * (df["close"] - low_min) / (high_max - low_min)
+    denom = high_max - low_min
+    # Guard against division by zero in flat markets
+    denom = denom.replace(0, np.nan)
+    k_percent = 100 * (df["close"] - low_min) / denom
+    k_percent = k_percent.fillna(50.0)  # Flat market → neutral stochastic
     d_percent = k_percent.rolling(window=d_window).mean()
     return k_percent, d_percent
 

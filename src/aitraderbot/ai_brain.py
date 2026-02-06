@@ -281,17 +281,20 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("AI yon belirleyemedi")
 
-    # Smart learner veto
-    if not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
+    # Smart learner veto - require meaningful sample size to block trades.
+    # With only 5 samples, the smart learner's data is too noisy to veto.
+    if not smart_rec.should_trade and smart_rec.pattern_samples >= 10:
         should_trade = False
         reasons.append(f"Smart learner engelledi: {smart_rec.reason}")
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
-    # Market quality gate
-    if analysis.trade_quality < 25:
+    # Market quality gate - only hard-block on very poor quality.
+    # AI confidence already factors in trade_quality, so only block if
+    # conditions are truly terrible.
+    if analysis.trade_quality < 15:
         should_trade = False
-        reasons.append(f"Piyasa kalitesi dusuk ({analysis.trade_quality:.0f})")
+        reasons.append(f"Piyasa kalitesi cok dusuk ({analysis.trade_quality:.0f})")
 
     # Spread gate
     if analysis.liquidity.spread_quality == "extreme":
@@ -308,12 +311,15 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
-    # Direction alignment
+    # Direction alignment - only block on very weak direction scores.
+    # The buy/sell scores start at 50 baseline, so anything above 40 shows
+    # some directional conviction.  Previous threshold of 30 was too
+    # aggressive and blocked many valid opportunities.
     if should_trade and ai_direction != "none":
-        if ai_direction == "long" and analysis.buy_score < 30:
+        if ai_direction == "long" and analysis.buy_score < 40:
             should_trade = False
             reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
-        elif ai_direction == "short" and analysis.sell_score < 30:
+        elif ai_direction == "short" and analysis.sell_score < 40:
             should_trade = False
             reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
 
@@ -646,6 +652,11 @@ def _calculate_ai_confidence(
 
     # 5. Recent performance (weight: 10%)
     recent_wr = memory.get_recent_win_rate(20)
+    # When no trade history yet, default to 50% instead of 0% to avoid
+    # making the first trades impossible due to artificially low confidence.
+    perf_summary = memory.get_performance_summary()
+    if perf_summary.get("total_trades", 0) == 0:
+        recent_wr = 0.5
     components.append(recent_wr * 100 * 0.10)
 
     # 6. Regime familiarity (weight: 10%)

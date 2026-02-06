@@ -115,6 +115,12 @@ def _poll_loop(token: str, chat_id: str, ssl_context: ssl.SSLContext | None) -> 
                 if msg_chat_id != str(chat_id):
                     continue
 
+                # Handle /commands first (always visible in group chats)
+                command_response = _handle_command(text, bot_username)
+                if command_response:
+                    _send_response(token, chat_id, command_response, message.get("message_id"), ctx)
+                    continue
+
                 # Check if the message is directed at the bot or is a question
                 should_respond = _should_respond_to_message(text, bot_username)
                 if should_respond:
@@ -180,16 +186,95 @@ def _send_response(token: str, chat_id: str, text: str, reply_to: int | None, ct
     try:
         with request.urlopen(req, timeout=10, context=ctx) as resp:
             resp.read()
+            logger.debug("Telegram response sent successfully (Markdown)")
     except Exception as exc:
+        logger.debug("Markdown send failed: %s, retrying plain text", exc)
         # Retry without Markdown if parsing fails
         try:
             payload_data.pop("parse_mode", None)
+            # Also try without reply_to in case the original message was deleted
+            payload_data.pop("reply_to_message_id", None)
             payload = json.dumps(payload_data).encode("utf-8")
             req = request.Request(url, data=payload, headers={"Content-Type": "application/json"})
             with request.urlopen(req, timeout=10, context=ctx) as resp:
                 resp.read()
+                logger.debug("Telegram response sent successfully (plain text)")
         except Exception as exc2:
             logger.warning("Failed to send Telegram response: %s", exc2)
+
+
+def _handle_command(text: str, bot_username: str | None) -> str | None:
+    """Handle /commands. Returns response text or None if not a command.
+
+    Commands always work in group chats regardless of privacy mode settings.
+    This ensures the bot is responsive even when privacy mode is enabled.
+    """
+    text_stripped = text.strip()
+    if not text_stripped.startswith("/"):
+        return None
+
+    # Strip bot username from command (e.g. /durum@mybotname -> /durum)
+    cmd = text_stripped.split()[0].lower()
+    if bot_username and f"@{bot_username.lower()}" in cmd:
+        cmd = cmd.split("@")[0]
+
+    state = get_market_state()
+
+    command_map = {
+        "/durum": lambda: _respond_market_status(state),
+        "/status": lambda: _respond_market_status(state),
+        "/yon": lambda: _respond_direction(state),
+        "/direction": lambda: _respond_direction(state),
+        "/performans": lambda: _respond_performance(state),
+        "/performance": lambda: _respond_performance(state),
+        "/sinyal": lambda: _respond_signals(state),
+        "/signals": lambda: _respond_signals(state),
+        "/risk": lambda: _respond_risk(state),
+        "/fiyat": lambda: _respond_price(state),
+        "/price": lambda: _respond_price(state),
+        "/destek": lambda: _respond_support_resistance(state),
+        "/sr": lambda: _respond_support_resistance(state),
+        "/volatilite": lambda: _respond_volatility(state),
+        "/vol": lambda: _respond_volatility(state),
+        "/pozisyon": lambda: _respond_position(state),
+        "/position": lambda: _respond_position(state),
+        "/yardim": lambda: _respond_help(),
+        "/help": lambda: _respond_help(),
+        "/start": lambda: _respond_help(),
+    }
+
+    handler = command_map.get(cmd)
+    if handler:
+        return handler()
+
+    # Unknown command - show help
+    if cmd.startswith("/"):
+        return _respond_help()
+
+    return None
+
+
+def _respond_help() -> str:
+    """Return help text listing all available commands."""
+    return (
+        "🤖 *AI Trading Bot - Komutlar*\n"
+        "\n"
+        "/durum - Piyasa durumu ve analiz\n"
+        "/yon - AI yon analizi (long/short)\n"
+        "/performans - Bot performans raporu\n"
+        "/sinyal - Aktif sinyaller\n"
+        "/risk - Risk durumu\n"
+        "/fiyat - Guncel fiyat bilgisi\n"
+        "/destek - Destek & direnc seviyeleri\n"
+        "/volatilite - Volatilite analizi\n"
+        "/pozisyon - Acik pozisyon durumu\n"
+        "/yardim - Bu yardim mesaji\n"
+        "\n"
+        "Ayrica soru sorabilirsiniz:\n"
+        "  Gold ne durumda?\n"
+        "  Long mu short mu?\n"
+        "  Win rate kac?"
+    )
 
 
 def _should_respond_to_message(text: str, bot_username: str | None) -> bool:

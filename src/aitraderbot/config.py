@@ -102,7 +102,7 @@ class ExecutionConfig:
     enable_auto_trade: bool = True
     enable_end_of_day_routines: bool = True
     max_cpu_load_ratio: float = 1.0
-    max_consecutive_sl: int = 3
+    max_consecutive_sl: int = 5
     notify_errors: bool = False
 
 
@@ -218,7 +218,7 @@ def load_config(path: str) -> BotConfig:
             execution_data.get("enable_end_of_day_routines", True)
         ),
         "max_cpu_load_ratio": float(execution_data.get("max_cpu_load_ratio", 1.0)),
-        "max_consecutive_sl": int(execution_data.get("max_consecutive_sl", 3)),
+        "max_consecutive_sl": int(execution_data.get("max_consecutive_sl", 5)),
         "notify_errors": bool(execution_data.get("notify_errors", False)),
     }
     ai_brain_data = data.get("ai_brain", {}) or {}

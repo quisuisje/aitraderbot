@@ -303,17 +303,17 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("Asiri volatilite, yeterli guven yok")
 
-    # Risk level gate
-    if risk_decision.risk_level == "defensive" and ai_confidence < 40:
+    # Risk level gate (lowered threshold to prevent permanent blocking)
+    if risk_decision.risk_level == "defensive" and ai_confidence < 25:
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
     # Direction alignment
     if should_trade and ai_direction != "none":
-        if ai_direction == "long" and analysis.buy_score < 40:
+        if ai_direction == "long" and analysis.buy_score < 30:
             should_trade = False
             reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
-        elif ai_direction == "short" and analysis.sell_score < 40:
+        elif ai_direction == "short" and analysis.sell_score < 30:
             should_trade = False
             reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
 
@@ -606,12 +606,12 @@ def _ai_determine_direction(
 
     if long_score > short_score:
         confidence = (long_score / total) * 100
-        if confidence < 54:
+        if confidence < 52:
             return "none", confidence
         return "long", confidence
     elif short_score > long_score:
         confidence = (short_score / total) * 100
-        if confidence < 54:
+        if confidence < 52:
             return "none", confidence
         return "short", confidence
     else:

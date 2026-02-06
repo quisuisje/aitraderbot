@@ -118,9 +118,9 @@ def _determine_risk_level(
     elif analysis.trade_quality < 30:
         score -= 15
 
-    # Streak impact
+    # Streak impact (capped to prevent permanent defensive lockout)
     if streak_type == "sl":
-        score -= streak_count * 10
+        score -= min(streak_count * 5, 20)  # Max -20 from streaks
     elif streak_type == "tp":
         score += min(streak_count * 5, 15)
 

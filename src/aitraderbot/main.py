@@ -4,7 +4,7 @@ import logging
 import os
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -178,7 +178,12 @@ def _ensure_mt5_connection(account) -> bool:
     return False
 
 
-def _consecutive_sl_count(trades_path: Path) -> int:
+def _consecutive_sl_count(trades_path: Path, max_hours: float = 4.0) -> int:
+    """Count consecutive SL results, only within the last *max_hours*.
+
+    Old SL streaks should not permanently block trading.  Only SL trades
+    that happened within the recent window count towards the streak.
+    """
     if not trades_path.exists():
         return 0
     try:
@@ -187,15 +192,63 @@ def _consecutive_sl_count(trades_path: Path) -> int:
     except (OSError, csv.Error) as exc:
         logger.warning("Failed to read trades for SL streak: %s", exc)
         return 0
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_hours)
     streak = 0
     for row in reversed(rows):
         result = str(row.get("tp_sl_result") or row.get("result") or "").lower()
+        # Check if trade is within the time window
+        close_time_str = row.get("close_time") or row.get("time") or ""
+        if close_time_str:
+            try:
+                close_time = datetime.fromisoformat(close_time_str.replace("Z", "+00:00"))
+                if close_time.tzinfo is None:
+                    close_time = close_time.replace(tzinfo=timezone.utc)
+                if close_time < cutoff:
+                    break  # Older trades are outside the window
+            except (ValueError, TypeError):
+                pass
         if result == "sl":
             streak += 1
             continue
         if result:
             break
     return streak
+
+
+def _sl_streak_cooldown_passed(trades_path: Path, cooldown_minutes: float = 30.0) -> bool:
+    """Return True if enough time has passed since the last SL trade.
+
+    After a streak of SL losses, the bot should pause for *cooldown_minutes*
+    then resume trading instead of staying blocked forever.
+    """
+    if not trades_path.exists():
+        return True
+    try:
+        with trades_path.open("r", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error):
+        return True
+    if not rows:
+        return True
+
+    # Find the last SL trade time
+    for row in reversed(rows):
+        result = str(row.get("tp_sl_result") or row.get("result") or "").lower()
+        if result == "sl":
+            close_time_str = row.get("close_time") or row.get("time") or ""
+            if close_time_str:
+                try:
+                    close_time = datetime.fromisoformat(close_time_str.replace("Z", "+00:00"))
+                    if close_time.tzinfo is None:
+                        close_time = close_time.replace(tzinfo=timezone.utc)
+                    elapsed = (datetime.now(timezone.utc) - close_time).total_seconds() / 60
+                    return elapsed >= cooldown_minutes
+                except (ValueError, TypeError):
+                    return True
+            return True
+        break
+    return True
 
 
 def _load_open_trades() -> dict[str, dict]:
@@ -1517,9 +1570,9 @@ def run(config_path: str) -> None:
                             "total_score": f"{candidate['total_score']:.1f}",
                         }
                     )
-                elif sl_streak >= config.execution.max_consecutive_sl:
+                elif sl_streak >= config.execution.max_consecutive_sl and not _sl_streak_cooldown_passed(TRADES_PATH, cooldown_minutes=30.0):
                     logger.warning(
-                        "SL streak limit reached (%s); pausing trades for %s",
+                        "SL streak limit reached (%s); pausing trades for %s (cooldown active)",
                         sl_streak,
                         symbol,
                     )
@@ -1528,7 +1581,7 @@ def run(config_path: str) -> None:
                             "time": datetime.now(timezone.utc).isoformat(),
                             "symbol": symbol,
                             "signals": _summarize_signals(decision.signals),
-                            "reason": "SL serisi koruması",
+                            "reason": "SL serisi koruması (bekleme süresi)",
                             "tp_score": f"{candidate['tp_score']:.1f}",
                             "total_score": f"{candidate['total_score']:.1f}",
                         }

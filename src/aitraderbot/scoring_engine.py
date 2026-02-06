@@ -28,7 +28,8 @@ def calculate_total_score(
 ) -> ScoreBreakdown:
     signal_score = _score_signals(signals)
     time_score = 10.0 if time_quality_ok else 0.0
-    trend_score = min(trend_strength, 100.0) * 0.2
+    _safe_trend = trend_strength if trend_strength == trend_strength else 50.0  # NaN guard
+    trend_score = min(_safe_trend, 100.0) * 0.2
     candle_score = 10.0 if candle_ok else 0.0
     spread_score = _score_spread(spread_pips)
     volume_score = _score_volume(volume_strength)
@@ -67,10 +68,14 @@ def _score_signals(signals: IndicatorSignals) -> float:
 def _score_spread(spread_pips: float | None) -> float:
     if spread_pips is None:
         return 0.0
-    if spread_pips <= 1.0:
+    # GOLD/XAUUSD uses pip_value=0.1 so typical spread = 3-5 pips.
+    # Previous thresholds (<=1.0/<=1.8) meant GOLD always scored 0.
+    if spread_pips <= 3.0:
         return 10.0
-    if spread_pips <= 1.8:
+    if spread_pips <= 5.0:
         return 6.0
+    if spread_pips <= 8.0:
+        return 3.0
     return 0.0
 
 

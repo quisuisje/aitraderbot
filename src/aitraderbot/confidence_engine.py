@@ -51,13 +51,18 @@ def _is_atr_stable(atr_value: float, atr_mean: float | None) -> bool:
     if atr_mean is None or atr_mean <= 0 or atr_value <= 0:
         return False
     deviation = abs(atr_value - atr_mean) / atr_mean
-    return deviation <= 0.25
+    # GOLD ATR naturally fluctuates more than forex pairs.  Previous 25%
+    # threshold was too strict and often denied the stability bonus.
+    return deviation <= 0.50
 
 
 def _is_spread_low(spread_pips: float | None) -> bool:
     if spread_pips is None:
         return False
-    return spread_pips <= 1.5
+    # GOLD/XAUUSD typical spread is 3-5 pips (pip=0.1), so threshold must
+    # accommodate that.  Previous 1.5 threshold meant GOLD NEVER got the
+    # spread bonus, unfairly penalising every trade.
+    return spread_pips <= 5.0
 
 
 def _is_trend_aligned(signals: IndicatorSignals, trade_direction: str) -> bool:

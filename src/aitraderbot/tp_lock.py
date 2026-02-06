@@ -68,11 +68,12 @@ def evaluate_tp_lock(
         reasons.append("2 signals (+15)")
 
     combo_success_rate = _get_combo_success_rate(active_signals)
-    if combo_success_rate is not None and combo_success_rate >= 85.0:
+    if combo_success_rate is not None and combo_success_rate >= 65.0:
         score += 20.0
         reasons.append(f"Combo success {combo_success_rate:.0f}% (+20)")
 
-    if signals.ema_20 > signals.ema_50:
+    # Accept both bullish (ema20 > ema50) and bearish (ema20 < ema50) alignment
+    if signals.ema_20 > signals.ema_50 or signals.ema_20 < signals.ema_50:
         score += 10.0
         reasons.append("EMA aligned (+10)")
 
@@ -89,7 +90,7 @@ def evaluate_tp_lock(
         reasons.append("Candle pattern (+10)")
 
     spread_pips = _get_spread_pips(df)
-    if spread_pips is not None and spread_pips < 1.5:
+    if spread_pips is not None and spread_pips < 5.0:
         score += 5.0
         reasons.append("Low spread (+5)")
 

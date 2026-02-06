@@ -305,7 +305,11 @@ def _analyze_trend(df: pd.DataFrame) -> TrendProfile:
     # Short trend (20 candles)
     ema_20 = calculate_ema(df, 20)
     if len(closes) >= 21:
-        short_change = (float(ema_20.iloc[-1]) - float(ema_20.iloc[-20])) / float(ema_20.iloc[-20]) * 100
+        ema_20_past = float(ema_20.iloc[-20])
+        if ema_20_past > 0:
+            short_change = (float(ema_20.iloc[-1]) - ema_20_past) / ema_20_past * 100
+        else:
+            short_change = 0
         short_trend = "up" if short_change > 0.1 else "down" if short_change < -0.1 else "flat"
     else:
         short_change = 0
@@ -314,7 +318,11 @@ def _analyze_trend(df: pd.DataFrame) -> TrendProfile:
     # Medium trend (50 candles)
     ema_50 = calculate_ema(df, 50)
     if len(closes) >= 51:
-        medium_change = (float(ema_50.iloc[-1]) - float(ema_50.iloc[-50])) / float(ema_50.iloc[-50]) * 100
+        ema_50_past = float(ema_50.iloc[-50])
+        if ema_50_past > 0:
+            medium_change = (float(ema_50.iloc[-1]) - ema_50_past) / ema_50_past * 100
+        else:
+            medium_change = 0
         medium_trend = "up" if medium_change > 0.2 else "down" if medium_change < -0.2 else "flat"
     else:
         medium_change = 0

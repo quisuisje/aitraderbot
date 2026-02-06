@@ -72,10 +72,14 @@ def evaluate_tp_lock(
         score += 20.0
         reasons.append(f"Combo success {combo_success_rate:.0f}% (+20)")
 
-    # Accept both bullish (ema20 > ema50) and bearish (ema20 < ema50) alignment
-    if signals.ema_20 > signals.ema_50 or signals.ema_20 < signals.ema_50:
-        score += 10.0
-        reasons.append("EMA aligned (+10)")
+    # EMA alignment: meaningful separation between EMA20 and EMA50 indicates
+    # a clear trend, making TP more likely.  Require > 0.01% separation to
+    # filter out noise (flat/choppy markets where EMAs converge).
+    if signals.ema_50 > 0:
+        ema_separation = abs(signals.ema_20 - signals.ema_50) / signals.ema_50
+        if ema_separation > 0.0001:
+            score += 10.0
+            reasons.append("EMA aligned (+10)")
 
     if _is_atr_within_tp_range(atr, config):
         score += 10.0

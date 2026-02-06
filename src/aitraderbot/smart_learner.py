@@ -335,7 +335,7 @@ def _detect_session(timestamp: datetime | None) -> str:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
     hour = timestamp.astimezone(timezone.utc).hour
 
-    if 7 <= hour < 12:
+    if 7 <= hour < 13:
         return "london"
     elif 13 <= hour < 22:
         return "ny"

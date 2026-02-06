@@ -152,6 +152,84 @@ def get_closed_deals_since(since_timestamp: int, symbol: str | None = None) -> l
     return result
 
 
+def close_position(symbol: str, ticket: int | None = None, comment: str = "ai-traderbot-close") -> bool:
+    """Close an open position by symbol (or specific ticket).
+
+    Finds the open position for the given symbol, then sends a market order
+    in the opposite direction to close it.  Returns True on success.
+    """
+    positions = mt5.positions_get(symbol=symbol)
+    if positions is None or len(positions) == 0:
+        logger.warning("close_position: no open positions for %s", symbol)
+        return False
+
+    closed_any = False
+    for pos in positions:
+        if ticket is not None and pos.ticket != ticket:
+            continue
+        # Determine close direction: closing a BUY = SELL, closing a SELL = BUY
+        close_type = mt5.ORDER_TYPE_SELL if pos.type == mt5.ORDER_TYPE_BUY else mt5.ORDER_TYPE_BUY
+        tick = mt5.symbol_info_tick(symbol)
+        if tick is None:
+            logger.error("close_position: cannot get tick for %s", symbol)
+            continue
+        close_price = tick.bid if pos.type == mt5.ORDER_TYPE_BUY else tick.ask
+
+        request = {
+            "action": mt5.TRADE_ACTION_DEAL,
+            "symbol": symbol,
+            "volume": pos.volume,
+            "type": close_type,
+            "position": pos.ticket,
+            "price": close_price,
+            "deviation": 20,
+            "comment": comment,
+            "type_time": mt5.ORDER_TIME_GTC,
+            "type_filling": mt5.ORDER_FILLING_IOC,
+        }
+        logger.info("Closing position ticket=%s for %s: %s", pos.ticket, symbol, request)
+        result = mt5.order_send(request)
+        if result is None:
+            logger.error("close_position order_send returned None: %s", mt5.last_error())
+            continue
+        if result.retcode != mt5.TRADE_RETCODE_DONE:
+            logger.error(
+                "close_position failed: retcode=%s, comment=%s",
+                result.retcode, result.comment,
+            )
+        else:
+            logger.info(
+                "Position closed: ticket=%s, volume=%.2f, price=%.5f, profit=%.2f",
+                pos.ticket, pos.volume, close_price, pos.profit,
+            )
+            closed_any = True
+    return closed_any
+
+
+def modify_position_sl(symbol: str, ticket: int, new_sl: float, tp: float) -> bool:
+    """Modify the SL of an open position in MT5."""
+    request = {
+        "action": mt5.TRADE_ACTION_SLTP,
+        "symbol": symbol,
+        "position": ticket,
+        "sl": new_sl,
+        "tp": tp,
+    }
+    logger.info("Modifying SL for ticket=%s: new_sl=%.5f", ticket, new_sl)
+    result = mt5.order_send(request)
+    if result is None:
+        logger.error("modify_position_sl returned None: %s", mt5.last_error())
+        return False
+    if result.retcode != mt5.TRADE_RETCODE_DONE:
+        logger.error(
+            "modify_position_sl failed: retcode=%s, comment=%s",
+            result.retcode, result.comment,
+        )
+        return False
+    logger.info("SL modified successfully for ticket=%s", ticket)
+    return True
+
+
 def send_order(request: dict) -> mt5.OrderSendResult | None:
     # Risk doğrulaması: zorunlu alanları kontrol et
     required_keys = {"action", "symbol", "volume", "type", "sl", "tp"}

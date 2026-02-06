@@ -137,13 +137,13 @@ def record_trade_result(
 
     # Update daily
     state.today_trades += 1
-    state.today_profit_pips += profit_pips
+    state.today_profit_pips = round(state.today_profit_pips + profit_pips, 2)
     state.today_peak_profit = max(state.today_peak_profit, state.today_profit_pips)
 
     # Update total
-    state.total_profit_pips += profit_pips
+    state.total_profit_pips = round(state.total_profit_pips + profit_pips, 2)
     state.total_trades += 1
-    state.current_balance_pips += profit_pips
+    state.current_balance_pips = round(state.current_balance_pips + profit_pips, 2)
 
     # Update peak and drawdown
     if state.current_balance_pips > state.peak_balance_pips:
@@ -205,7 +205,7 @@ def should_allow_trade() -> tuple[bool, str]:
     # Daily loss limit - disabled, only log for awareness
     if state.today_profit_pips <= state.daily_loss_limit_pips:
         logger.info(
-            "Wealth Manager: Gunluk kayip %s pip (limit: %s) - sadece bilgi, engelleme yok",
+            "Wealth Manager: Gunluk kayip %.2f pip (limit: %.2f) - sadece bilgi, engelleme yok",
             state.today_profit_pips, state.daily_loss_limit_pips,
         )
 

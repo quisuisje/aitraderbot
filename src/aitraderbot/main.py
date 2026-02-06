@@ -1294,7 +1294,7 @@ def run(config_path: str) -> None:
                         ai_decision.risk_level,
                     )
                     for reason in ai_decision.reasons:
-                        logger.info("  AI: %s", reason)
+                        logger.debug("  AI: %s", reason)
 
                     # Update market state for Telegram AI chat bot
                     try:
@@ -1438,7 +1438,7 @@ def run(config_path: str) -> None:
                         continue
 
                     if not ai_dec.should_trade:
-                        logger.info(
+                        logger.debug(
                             "AI Brain REDDETTI (%s): %s",
                             item["symbol"], ai_dec.reason_text,
                         )

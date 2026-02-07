@@ -496,7 +496,13 @@ def run(config_path: str) -> None:
 
     sys.excepthook = _log_unhandled_exception
 
-    initialize(config.account)
+    try:
+        initialize(config.account)
+    except RuntimeError as exc:
+        logger.error("Failed to initialize MT5: %s", exc)
+        if config.execution.notify_errors:
+            send_telegram(config.telegram, f"⚠️ MT5 init failed: {exc}")
+        return
     unavailable_symbols: list[str] = []
     for symbol in config.symbols:
         try:

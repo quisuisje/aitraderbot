@@ -126,6 +126,35 @@ ai_autonomous:
   circuit_breaker_enabled: true        # Devre kesici aktif
   circuit_breaker_cooldown: 30         # Durdurma suresi (dakika)
 
+# ===== NANOSCALPER MODU =====
+# M1/M5/M15 agresif scalping modu.
+# Hizli giris-cikis, kucuk lot, siki TP/SL.
+# Telegram'dan /ns komutu ile acilip kapatilabilir.
+nanoscalper:
+  enabled: false                       # Nanoscalper ana anahtari (true/false)
+  mode: "M5"                          # Aktif mod: "M1", "M5", "M15"
+  m1_enabled: true                     # M1 scalping izni
+  m5_enabled: true                     # M5 scalping izni
+  m15_enabled: true                    # M15 scalping izni
+  lot_size: 0.05                       # Varsayilan lot (min 0.05)
+  min_lot_size: 0.05                   # Minimum lot
+  max_lot_size: 1.0                    # Maksimum lot
+  # AI-kontrollu TP/SL (her mod icin ATR carpani)
+  m1_tp_atr_mult: 0.4                 # M1: siki TP (0.4x ATR)
+  m1_sl_atr_mult: 0.3                 # M1: siki SL (0.3x ATR)
+  m1_max_duration: 5                   # M1: max 5 dk tut
+  m5_tp_atr_mult: 0.6                 # M5: orta TP (0.6x ATR)
+  m5_sl_atr_mult: 0.4                 # M5: orta SL (0.4x ATR)
+  m5_max_duration: 15                  # M5: max 15 dk tut
+  m15_tp_atr_mult: 0.8                # M15: genis TP (0.8x ATR)
+  m15_sl_atr_mult: 0.5                # M15: genis SL (0.5x ATR)
+  m15_max_duration: 30                 # M15: max 30 dk tut
+  # Scalper ozel esikler
+  min_confidence: 15                   # Dusuk guven esigi (hiz icin)
+  min_rr_ratio: 1.2                    # Dusuk RR (hizli scalp icin)
+  cooldown_seconds: 30                 # Islemler arasi bekleme
+  max_trades_per_hour: 10              # Saatlik max islem
+
 # ===== BACKTEST MODU =====
 # Hafta sonlari veya piyasa kapali iken gecmis verileri test eder.
 # Acilip kapatilabilir. Test sirasinda sanal islem sinyallerini

@@ -350,7 +350,8 @@ def ai_evaluate_trade(
     should_trade = True
 
     # AI confidence gate (with autonomous confidence boost)
-    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 20
+    # Use lower default threshold (15) to let more opportunities through
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 15
     min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False
@@ -362,15 +363,15 @@ def ai_evaluate_trade(
         reasons.append("AI yon belirleyemedi")
 
     # Smart learner veto - require meaningful sample size to block trades.
-    # With only 5 samples, the smart learner's data is too noisy to veto.
-    if not smart_rec.should_trade and smart_rec.pattern_samples >= 10:
+    # With fewer than 15 samples, the smart learner's data is too noisy to veto.
+    if not smart_rec.should_trade and smart_rec.pattern_samples >= 15:
         should_trade = False
         reasons.append(f"Smart learner engelledi: {smart_rec.reason}")
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
-    # Market quality gate
-    if analysis.trade_quality < 10:
+    # Market quality gate (very low threshold - only block truly dead markets)
+    if analysis.trade_quality < 5:
         should_trade = False
         reasons.append(f"Piyasa kalitesi cok dusuk ({analysis.trade_quality:.0f})")
 
@@ -379,47 +380,47 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("Spread cok yuksek")
 
-    # Volatility gate
-    if analysis.volatility.volatility_regime == "extreme" and ai_confidence < 70:
+    # Volatility gate (only block extreme volatility with very low confidence)
+    if analysis.volatility.volatility_regime == "extreme" and ai_confidence < 50:
         should_trade = False
         reasons.append("Asiri volatilite, yeterli guven yok")
 
-    # Risk level gate
-    if risk_decision.risk_level == "defensive" and ai_confidence < 25:
+    # Risk level gate (only block defensive with very low confidence)
+    if risk_decision.risk_level == "defensive" and ai_confidence < 15:
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
-    # Direction alignment
+    # Direction alignment (lowered threshold to catch more opportunities)
     if should_trade and ai_direction != "none":
-        if ai_direction == "long" and analysis.buy_score < 35:
+        if ai_direction == "long" and analysis.buy_score < 25:
             should_trade = False
             reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
-        elif ai_direction == "short" and analysis.sell_score < 35:
+        elif ai_direction == "short" and analysis.sell_score < 25:
             should_trade = False
             reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
 
-    # === NEW: Trap safety gate ===
+    # === Trap safety gate (relaxed to avoid blocking good trades) ===
     if should_trade and analysis.trap_analysis:
         trap = analysis.trap_analysis
-        # Block if whipsaw detected (market chaos)
-        if any(t.trap_type == "whipsaw" and t.confidence >= 70 for t in trap.traps_detected):
+        # Block only on very confident whipsaw (market chaos)
+        if any(t.trap_type == "whipsaw" and t.confidence >= 80 for t in trap.traps_detected):
             should_trade = False
             reasons.append("Whipsaw tespit edildi - piyasa kaosu")
-        # Block if trap direction contradicts our direction
+        # Block only when trap risk is very high and contradicts direction
         elif trap.recommended_direction != "none":
-            if (ai_direction == "long" and trap.recommended_direction == "short" and trap.trap_risk_score > 50):
+            if (ai_direction == "long" and trap.recommended_direction == "short" and trap.trap_risk_score > 65):
                 should_trade = False
                 reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
-            elif (ai_direction == "short" and trap.recommended_direction == "long" and trap.trap_risk_score > 50):
+            elif (ai_direction == "short" and trap.recommended_direction == "long" and trap.trap_risk_score > 65):
                 should_trade = False
                 reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
 
-    # === NEW: Confluence gate ===
+    # === Confluence gate (relaxed - only block F grade) ===
     if should_trade and confluence_result:
-        if confluence_result.confluence_grade == "F":
+        if confluence_result.confluence_grade == "F" and ai_confidence < 40:
             should_trade = False
             reasons.append(f"Confluence yetersiz: {confluence_result.confluence_grade} ({confluence_result.aligned_factors}/{len(confluence_result.factors)} uyumlu)")
-        elif confluence_result.confluence_grade == "D" and ai_confidence < 50:
+        elif confluence_result.confluence_grade == "D" and ai_confidence < 30:
             should_trade = False
             reasons.append(f"Dusuk confluence + dusuk guven: {confluence_result.confluence_grade}")
         else:
@@ -478,10 +479,10 @@ def ai_evaluate_trade(
                 spread_pips=spread_pips,
             )
 
-            if entry_result.score < 25:
+            if entry_result.score < 15:
                 should_trade = False
                 reasons.append(f"Giris kalitesi cok dusuk ({entry_result.score:.0f})")
-            elif entry_result.wait_for_pullback and entry_result.score < 45:
+            elif entry_result.wait_for_pullback and entry_result.score < 30:
                 should_trade = False
                 reasons.append(f"Pullback beklenmeli ({entry_result.expected_pullback_level:.2f})")
             else:
@@ -694,44 +695,46 @@ def _ai_determine_direction(
     elif strategy_direction == "short":
         scores["short"] += 25
 
-    # Factor 3: Multi-timeframe trend (weight: 20%) - replaces EMA alignment
+    # Factor 3: Multi-timeframe trend (weight: 25%) - replaces EMA alignment
     # Use micro + short + medium trends from market analyzer
+    # Increased weights to make direction more decisive
     trend = analysis.trend
     trend_points = {"long": 0.0, "short": 0.0}
 
-    # Micro trend (most recent, weight: 8)
+    # Micro trend (most recent, highest weight: 10)
     if trend.micro_trend == "up":
-        trend_points["long"] += 8
+        trend_points["long"] += 10
     elif trend.micro_trend == "down":
-        trend_points["short"] += 8
+        trend_points["short"] += 10
 
-    # Short trend (weight: 7)
+    # Short trend (weight: 9)
     if trend.short_trend == "up":
-        trend_points["long"] += 7
+        trend_points["long"] += 9
     elif trend.short_trend == "down":
-        trend_points["short"] += 7
+        trend_points["short"] += 9
 
-    # Medium trend (weight: 5)
+    # Medium trend (weight: 6)
     if trend.medium_trend == "up":
-        trend_points["long"] += 5
+        trend_points["long"] += 6
     elif trend.medium_trend == "down":
-        trend_points["short"] += 5
+        trend_points["short"] += 6
 
     scores["long"] += trend_points["long"]
     scores["short"] += trend_points["short"]
 
-    # Factor 4: Momentum + RSI divergence (weight: 15%)
+    # Factor 4: Momentum + RSI divergence (weight: 20%)
+    # Increased sensitivity to catch fast moves
     mom = analysis.momentum
-    if mom.momentum_score > 20:
-        scores["long"] += min(mom.momentum_score * 0.15, 15)
-    elif mom.momentum_score < -20:
-        scores["short"] += min(abs(mom.momentum_score) * 0.15, 15)
+    if mom.momentum_score > 15:
+        scores["long"] += min(mom.momentum_score * 0.20, 20)
+    elif mom.momentum_score < -15:
+        scores["short"] += min(abs(mom.momentum_score) * 0.20, 20)
 
-    # RSI divergence is a strong reversal signal
+    # RSI divergence is a strong reversal signal (boosted)
     if mom.rsi_divergence == "bullish_div":
-        scores["long"] += 8
+        scores["long"] += 10
     elif mom.rsi_divergence == "bearish_div":
-        scores["short"] += 8
+        scores["short"] += 10
 
     # Factor 5: Market phase (weight: 5%)
     phase = analysis.phase.phase
@@ -792,12 +795,12 @@ def _ai_determine_direction(
 
     if long_score > short_score:
         confidence = (long_score / total) * 100
-        if confidence < 52:
+        if confidence < 48:
             return "none", confidence
         return "long", confidence
     elif short_score > long_score:
         confidence = (short_score / total) * 100
-        if confidence < 52:
+        if confidence < 48:
             return "none", confidence
         return "short", confidence
     else:
@@ -847,43 +850,43 @@ def _calculate_ai_confidence(
     else:
         components.append(40 * 0.10)  # Unknown regime = moderate
 
-    # 7. Volatility penalty
+    # 7. Volatility penalty (reduced to avoid over-penalizing)
     vol_penalty = 0
     if analysis.volatility.volatility_regime == "extreme":
-        vol_penalty = 15
+        vol_penalty = 10
     elif analysis.volatility.volatility_regime == "high":
-        vol_penalty = 5
+        vol_penalty = 3
 
-    # 8. Spread penalty
+    # 8. Spread penalty (reduced)
     spread_penalty = 0
     if analysis.liquidity.spread_quality == "extreme":
-        spread_penalty = 10
+        spread_penalty = 7
     elif analysis.liquidity.spread_quality == "wide":
-        spread_penalty = 5
+        spread_penalty = 3
 
-    # 9. Trap risk penalty (NEW)
+    # 9. Trap risk penalty (reduced - traps are informational, not blocking)
     trap_penalty = 0
     if analysis.trap_analysis:
-        if analysis.trap_analysis.trap_risk_score > 60:
-            trap_penalty = 10
-        elif analysis.trap_analysis.trap_risk_score > 30:
-            trap_penalty = 4
+        if analysis.trap_analysis.trap_risk_score > 70:
+            trap_penalty = 7
+        elif analysis.trap_analysis.trap_risk_score > 40:
+            trap_penalty = 3
 
-    # 10. Order flow bonus (NEW)
+    # 10. Order flow bonus (increased to reward institutional alignment)
     flow_bonus = 0
     if analysis.order_flow:
         if analysis.order_flow.institutional_confidence > 60:
-            flow_bonus += 3
+            flow_bonus += 5
         if abs(analysis.order_flow.flow_score) > 30:
-            flow_bonus += 2
+            flow_bonus += 3
 
-    # 11. Pattern bonus (NEW)
+    # 11. Pattern bonus (increased to reward clear patterns)
     pattern_bonus = 0
     if analysis.pattern_analysis:
         if analysis.pattern_analysis.current_structure in ("bullish", "bearish"):
-            pattern_bonus += 2
+            pattern_bonus += 4
         if analysis.pattern_analysis.at_demand_zone or analysis.pattern_analysis.at_supply_zone:
-            pattern_bonus += 3
+            pattern_bonus += 5
 
     total = sum(components) - vol_penalty - spread_penalty - trap_penalty + flow_bonus + pattern_bonus
     return max(0, min(100, total))

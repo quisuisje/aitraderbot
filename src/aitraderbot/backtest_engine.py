@@ -29,9 +29,15 @@ from .backtest_telegram import (
     send_backtest_signal,
     send_backtest_start,
     send_backtest_trade_result,
+    send_nanoscalper_backtest_summary,
 )
 from .config import BotConfig
 from .indicators import calculate_atr, normalize_rates
+from .nanoscalper import (
+    calculate_nanoscalper_tp_sl,
+    get_nanoscalper_params,
+    NanoscalperParams,
+)
 from .regime import detect_market_regime
 from .rr_optimizer import get_dynamic_tp_sl, _pip_value_for_symbol
 from .schedule import apply_profile, select_strategy_profile
@@ -151,6 +157,27 @@ def run_backtest(config: BotConfig) -> BacktestResult:
     timeframes = bt_config.timeframes or [config.timeframe]
     initial_balance = bt_config.initial_balance
 
+    # Nanoscalper mode
+    ns_config = config.nanoscalper
+    ns_active = ns_config.enabled
+    ns_params: NanoscalperParams | None = None
+    if ns_active:
+        ns_params = get_nanoscalper_params(ns_config)
+        # Override timeframes with nanoscalper mode if enabled
+        ns_timeframes = []
+        if ns_config.m1_enabled:
+            ns_timeframes.append("M1")
+        if ns_config.m5_enabled:
+            ns_timeframes.append("M5")
+        if ns_config.m15_enabled:
+            ns_timeframes.append("M15")
+        if ns_timeframes:
+            timeframes = ns_timeframes
+        logger.info(
+            "Nanoscalper backtest active: mode=%s, lot=%.2f, timeframes=%s",
+            ns_config.mode, ns_params.lot_size, timeframes,
+        )
+
     # Notify start via Telegram
     if bt_config.send_signals_to_telegram and config.telegram.enabled:
         send_backtest_start(
@@ -160,6 +187,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
             end_date=end_dt.strftime("%Y-%m-%d"),
             timeframes=timeframes,
             initial_balance=initial_balance,
+            nanoscalper_mode=ns_config.mode if ns_active else None,
         )
 
     all_trades: list[BacktestTrade] = []
@@ -200,6 +228,13 @@ def run_backtest(config: BotConfig) -> BacktestResult:
             atr_series = calculate_atr(df)
             pip_value = _pip_value_for_symbol(symbol)
             lot_size = config.risk.lot_size
+
+            # Nanoscalper: use nanoscalper lot size and get mode params for this TF
+            ns_tf_params: NanoscalperParams | None = None
+            if ns_active:
+                ns_tf_params = get_nanoscalper_params(ns_config, mode=tf_name)
+                lot_size = ns_tf_params.lot_size
+                max_bars_per_trade = max(1, int(ns_tf_params.max_duration_minutes / tf_minutes))
 
             # Select strategy profile
             active_profile_name, active_profile = select_strategy_profile(
@@ -266,12 +301,19 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 regime = detect_market_regime(subset)
 
                 # TP/SL calculation
-                rr_context = SimpleNamespace(
-                    risk=config.risk, trade_direction=decision.trade_direction
-                )
-                tp_price, sl_price = get_dynamic_tp_sl(
-                    entry_price, trend_strength, atr_value, rr_context, symbol=symbol
-                )
+                if ns_active and ns_tf_params:
+                    # Nanoscalper: AI-based tight TP/SL for scalping
+                    tp_price, sl_price = calculate_nanoscalper_tp_sl(
+                        entry_price, decision.trade_direction, atr_value,
+                        ns_tf_params, symbol=symbol,
+                    )
+                else:
+                    rr_context = SimpleNamespace(
+                        risk=config.risk, trade_direction=decision.trade_direction
+                    )
+                    tp_price, sl_price = get_dynamic_tp_sl(
+                        entry_price, trend_strength, atr_value, rr_context, symbol=symbol
+                    )
 
                 # Fallback if TP/SL equal to entry
                 if tp_price == entry_price or sl_price == entry_price:
@@ -302,7 +344,11 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     trend_strength,
                 )
                 tp_score = float(tp_result["tp_score"])
-                if tp_score < config.filters.min_tp_score:
+                # Nanoscalper uses lower threshold for fast entries
+                tp_threshold = config.filters.min_tp_score
+                if ns_active:
+                    tp_threshold = min(tp_threshold, 4.0)
+                if tp_score < tp_threshold:
                     continue
 
                 # Build signal list
@@ -338,6 +384,8 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                         rr_ratio=rr_ratio,
                         tp_distance=tp_distance,
                         sl_distance=sl_distance,
+                        lot_size=lot_size,
+                        nanoscalper=ns_active,
                     )
 
                 # Simulate the trade
@@ -401,6 +449,10 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                         bar_time=close_time,
                         signals=signal_list,
                         running_balance=running_balance,
+                        lot_size=lot_size,
+                        nanoscalper=ns_active,
+                        tp_price=tp_price,
+                        sl_price=sl_price,
                     )
 
                 # Skip forward past trade duration to avoid overlapping trades
@@ -453,5 +505,27 @@ def run_backtest(config: BotConfig) -> BacktestResult:
     if bt_config.send_report_to_telegram and config.telegram.enabled:
         send_backtest_report(config.telegram, report_text)
         send_backtest_complete(config.telegram, short_summary)
+
+        # Nanoscalper summary per timeframe
+        if ns_active:
+            for tf_name in timeframes:
+                tf_trades = [t for t in all_trades if t.timeframe == tf_name]
+                if tf_trades:
+                    tf_tp = sum(1 for t in tf_trades if t.result == "tp")
+                    tf_sl = sum(1 for t in tf_trades if t.result == "sl")
+                    tf_total = len(tf_trades)
+                    tf_profit = sum(t.profit_usd for t in tf_trades)
+                    tf_wr = (tf_tp / tf_total * 100) if tf_total > 0 else 0.0
+                    _ns_lot = ns_params.lot_size if ns_params else config.risk.lot_size
+                    send_nanoscalper_backtest_summary(
+                        config.telegram,
+                        mode=tf_name,
+                        total_trades=tf_total,
+                        tp_count=tf_tp,
+                        sl_count=tf_sl,
+                        total_profit_usd=tf_profit,
+                        win_rate=tf_wr,
+                        lot_size=_ns_lot,
+                    )
 
     return bt_result

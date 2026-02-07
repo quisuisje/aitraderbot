@@ -131,6 +131,34 @@ class AIBrainConfig:
 
 
 @dataclass(frozen=True)
+class NanoscalperConfig:
+    """Configuration for the nanoscalper mode (M1/M5/M15 aggressive scalping)."""
+    enabled: bool = False                # Nanoscalper master switch
+    mode: str = "M5"                     # Active mode: "M1", "M5", "M15"
+    m1_enabled: bool = True              # Allow M1 scalping
+    m5_enabled: bool = True              # Allow M5 scalping
+    m15_enabled: bool = True             # Allow M15 scalping
+    lot_size: float = 0.05              # Default lot size (min 0.05)
+    min_lot_size: float = 0.05          # Minimum lot size
+    max_lot_size: float = 1.0           # Maximum lot size
+    # AI-controlled TP/SL per mode
+    m1_tp_atr_mult: float = 0.4         # M1: tight TP (0.4x ATR)
+    m1_sl_atr_mult: float = 0.3         # M1: tight SL (0.3x ATR)
+    m1_max_duration: int = 5            # M1: max 5 min hold
+    m5_tp_atr_mult: float = 0.6         # M5: medium TP (0.6x ATR)
+    m5_sl_atr_mult: float = 0.4         # M5: medium SL (0.4x ATR)
+    m5_max_duration: int = 15           # M5: max 15 min hold
+    m15_tp_atr_mult: float = 0.8        # M15: wider TP (0.8x ATR)
+    m15_sl_atr_mult: float = 0.5        # M15: wider SL (0.5x ATR)
+    m15_max_duration: int = 30          # M15: max 30 min hold
+    # Scalper-specific thresholds
+    min_confidence: int = 15            # Lower confidence for speed
+    min_rr_ratio: float = 1.2           # Lower RR for quick scalps
+    cooldown_seconds: int = 30          # Fast cooldown between trades
+    max_trades_per_hour: int = 10       # Limit overtrading
+
+
+@dataclass(frozen=True)
 class BacktestConfig:
     """Configuration for the historical backtest mode."""
     enabled: bool = False
@@ -162,6 +190,7 @@ class BotConfig:
     ai_brain: AIBrainConfig
     strategy_profiles: dict[str, dict[str, Any]]
     backtest: BacktestConfig = BacktestConfig()
+    nanoscalper: NanoscalperConfig = NanoscalperConfig()
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -298,6 +327,32 @@ def load_config(path: str) -> BotConfig:
             backtest_data.get("send_report_to_telegram", True)
         ),
     }
+    # Nanoscalper config
+    ns_data = data.get("nanoscalper", {}) or {}
+    nanoscalper_config = {
+        "enabled": bool(ns_data.get("enabled", False)),
+        "mode": str(ns_data.get("mode", "M5")),
+        "m1_enabled": bool(ns_data.get("m1_enabled", True)),
+        "m5_enabled": bool(ns_data.get("m5_enabled", True)),
+        "m15_enabled": bool(ns_data.get("m15_enabled", True)),
+        "lot_size": max(0.05, float(ns_data.get("lot_size", 0.05))),
+        "min_lot_size": float(ns_data.get("min_lot_size", 0.05)),
+        "max_lot_size": float(ns_data.get("max_lot_size", 1.0)),
+        "m1_tp_atr_mult": float(ns_data.get("m1_tp_atr_mult", 0.4)),
+        "m1_sl_atr_mult": float(ns_data.get("m1_sl_atr_mult", 0.3)),
+        "m1_max_duration": int(ns_data.get("m1_max_duration", 5)),
+        "m5_tp_atr_mult": float(ns_data.get("m5_tp_atr_mult", 0.6)),
+        "m5_sl_atr_mult": float(ns_data.get("m5_sl_atr_mult", 0.4)),
+        "m5_max_duration": int(ns_data.get("m5_max_duration", 15)),
+        "m15_tp_atr_mult": float(ns_data.get("m15_tp_atr_mult", 0.8)),
+        "m15_sl_atr_mult": float(ns_data.get("m15_sl_atr_mult", 0.5)),
+        "m15_max_duration": int(ns_data.get("m15_max_duration", 30)),
+        "min_confidence": int(ns_data.get("min_confidence", 15)),
+        "min_rr_ratio": float(ns_data.get("min_rr_ratio", 1.2)),
+        "cooldown_seconds": int(ns_data.get("cooldown_seconds", 30)),
+        "max_trades_per_hour": int(ns_data.get("max_trades_per_hour", 10)),
+    }
+
     symbols = data.get("symbols") or [data["symbol"]]
     symbols_str = [str(s) for s in symbols]
     risk_data = _validate_risk_for_symbols(risk_data, symbols_str)
@@ -319,6 +374,7 @@ def load_config(path: str) -> BotConfig:
         ai_brain=AIBrainConfig(**ai_brain_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
         backtest=BacktestConfig(**backtest_config),
+        nanoscalper=NanoscalperConfig(**nanoscalper_config),
     )
 
 

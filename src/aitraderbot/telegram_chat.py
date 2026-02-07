@@ -20,6 +20,15 @@ from typing import Any
 from urllib import request
 from urllib.error import URLError
 
+from .nanoscalper import (
+    toggle_nanoscalper,
+    set_nanoscalper_mode,
+    set_nanoscalper_lot,
+    toggle_nanoscalper_timeframe,
+    format_nanoscalper_status,
+    is_nanoscalper_active,
+)
+
 logger = logging.getLogger(__name__)
 
 _listener_thread: threading.Thread | None = None
@@ -220,6 +229,10 @@ def _handle_command(text: str, bot_username: str | None) -> str | None:
 
     state = get_market_state()
 
+    # Extract arguments for commands that need them
+    cmd_parts = text_stripped.split()
+    cmd_args = cmd_parts[1:] if len(cmd_parts) > 1 else []
+
     command_map = {
         "/durum": lambda: _respond_market_status(state),
         "/status": lambda: _respond_market_status(state),
@@ -238,6 +251,8 @@ def _handle_command(text: str, bot_username: str | None) -> str | None:
         "/vol": lambda: _respond_volatility(state),
         "/pozisyon": lambda: _respond_position(state),
         "/position": lambda: _respond_position(state),
+        "/nanoscalper": lambda: _respond_nanoscalper(cmd_args),
+        "/ns": lambda: _respond_nanoscalper(cmd_args),
         "/yardim": lambda: _respond_help(),
         "/help": lambda: _respond_help(),
         "/start": lambda: _respond_help(),
@@ -268,12 +283,70 @@ def _respond_help() -> str:
         "/destek - Destek & direnc seviyeleri\n"
         "/volatilite - Volatilite analizi\n"
         "/pozisyon - Acik pozisyon durumu\n"
+        "\n"
+        "⚡ *Nanoscalper Komutlari:*\n"
+        "/ns - Nanoscalper durumu\n"
+        "/ns on - Nanoscalper ac\n"
+        "/ns off - Nanoscalper kapat\n"
+        "/ns m1 - M1 moduna gec\n"
+        "/ns m5 - M5 moduna gec\n"
+        "/ns m15 - M15 moduna gec\n"
+        "/ns lot 0.10 - Lot ayarla\n"
+        "/ns m1 on/off - M1 ac/kapat\n"
+        "\n"
         "/yardim - Bu yardim mesaji\n"
         "\n"
         "Ayrica soru sorabilirsiniz:\n"
         "  Gold ne durumda?\n"
         "  Long mu short mu?\n"
         "  Win rate kac?"
+    )
+
+
+def _respond_nanoscalper(args: list[str]) -> str:
+    """Handle /nanoscalper and /ns commands."""
+    if not args:
+        return format_nanoscalper_status()
+
+    sub = args[0].lower()
+
+    if sub == "on":
+        new_state = toggle_nanoscalper(True)
+        return f"⚡ Nanoscalper {'AKTIF' if new_state else 'KAPALI'}\n\n{format_nanoscalper_status()}"
+
+    if sub == "off":
+        new_state = toggle_nanoscalper(False)
+        return f"⚡ Nanoscalper {'AKTIF' if new_state else 'KAPALI'}\n\n{format_nanoscalper_status()}"
+
+    if sub in ("m1", "m5", "m15"):
+        mode = sub.upper()
+        # Check if on/off toggle for specific mode
+        if len(args) >= 2 and args[1].lower() in ("on", "off"):
+            enabled = args[1].lower() == "on"
+            result = toggle_nanoscalper_timeframe(mode, enabled)
+            return f"⚡ {mode}: {'AKTIF' if result else 'KAPALI'}\n\n{format_nanoscalper_status()}"
+        # Otherwise switch active mode
+        set_nanoscalper_mode(mode)
+        return f"⚡ Nanoscalper mod degistirildi: {mode}\n\n{format_nanoscalper_status()}"
+
+    if sub == "lot" and len(args) >= 2:
+        try:
+            lot_val = float(args[1])
+            # Use a minimal config for validation
+            from .config import NanoscalperConfig
+            ns_cfg = NanoscalperConfig()
+            actual_lot = set_nanoscalper_lot(lot_val, ns_cfg)
+            return f"💰 Nanoscalper lot ayarlandi: {actual_lot:.2f}\n\n{format_nanoscalper_status()}"
+        except (ValueError, TypeError):
+            return "❌ Gecersiz lot degeri. Ornek: /ns lot 0.10"
+
+    return (
+        "⚡ Nanoscalper Komutlari:\n"
+        "/ns - Durum\n"
+        "/ns on/off - Ac/Kapat\n"
+        "/ns m1/m5/m15 - Mod sec\n"
+        "/ns lot 0.10 - Lot ayarla\n"
+        "/ns m1 on/off - Mod ac/kapat"
     )
 
 

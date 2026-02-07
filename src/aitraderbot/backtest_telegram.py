@@ -2,6 +2,7 @@
 
 Sends detailed virtual trade signals and final reports to Telegram
 so the user can monitor backtest progress in real time.
+Messages are formatted to feel like live trading notifications.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ def send_backtest_start(
     end_date: str,
     timeframes: list[str],
     initial_balance: float,
+    nanoscalper_mode: str | None = None,
 ) -> None:
     lines = [
         "=" * 35,
@@ -31,9 +33,13 @@ def send_backtest_start(
         f"Tarih Aralığı: {start_date} → {end_date}",
         f"Zaman Dilimleri: {', '.join(timeframes)}",
         f"Başlangıç Bakiye: ${initial_balance:,.2f}",
+    ]
+    if nanoscalper_mode:
+        lines.append(f"⚡ Nanoscalper: {nanoscalper_mode} AKTIF")
+    lines.extend([
         "",
         "⏳ Test başlıyor, sinyaller gelecek...",
-    ]
+    ])
     send_telegram(config, "\n".join(lines))
 
 
@@ -56,23 +62,32 @@ def send_backtest_signal(
     rr_ratio: float,
     tp_distance: float,
     sl_distance: float,
+    lot_size: float = 0.01,
+    nanoscalper: bool = False,
+    ai_confidence: float | None = None,
 ) -> None:
     direction_emoji = "📈" if direction == "long" else "📉"
+    mode_tag = "⚡NS" if nanoscalper else "🧪BT"
+
     lines = [
-        f"🧪 [BACKTEST] Sanal İşlem Açıldı",
-        f"{direction_emoji} {symbol} {direction.upper()} @ {entry_price:.2f}",
-        f"⏱ Zaman: {bar_time.strftime('%Y-%m-%d %H:%M')} | TF: {timeframe}",
-        f"",
-        f"🎯 TP: {tp_price:.2f} (mesafe: {tp_distance:.2f})",
-        f"🛑 SL: {sl_price:.2f} (mesafe: {sl_distance:.2f})",
-        f"📐 RR: {rr_ratio:.2f}",
-        f"",
+        f"🚀 [{mode_tag}] İŞLEM AÇILDI - {symbol}",
+        f"{direction_emoji} {direction.upper()} @ {entry_price:.2f}",
+        f"⏱ {bar_time.strftime('%Y-%m-%d %H:%M')} | TF: {timeframe}",
+        "",
+        f"🎯 TP: {tp_price:.2f} (+{tp_distance:.2f})",
+        f"🛑 SL: {sl_price:.2f} (-{sl_distance:.2f})",
+        f"📐 R:R = {rr_ratio:.2f}",
+        f"💰 Lot: {lot_size:.2f}",
+        "",
         f"📊 Skor: {score:.2f} | Güven: {confidence:.0f}/100",
-        f"📡 Sinyaller: {', '.join(signals) if signals else 'N/A'}",
-        f"📈 Trend Gücü: {trend_strength:.1f}%",
-        f"🔄 Piyasa Rejimi: {market_regime}",
-        f"📏 ATR: {atr:.4f}",
     ]
+    if ai_confidence is not None:
+        lines.append(f"🧠 AI Güven: {ai_confidence:.0f}/100")
+    lines.extend([
+        f"📡 Sinyaller: {', '.join(signals) if signals else 'N/A'}",
+        f"📈 Trend: {trend_strength:.1f}% | Rejim: {market_regime}",
+        f"📏 ATR: {atr:.4f}",
+    ])
     send_telegram(config, "\n".join(lines))
 
 
@@ -90,29 +105,48 @@ def send_backtest_trade_result(
     bar_time: datetime,
     signals: list[str],
     running_balance: float,
+    lot_size: float = 0.01,
+    nanoscalper: bool = False,
+    tp_price: float | None = None,
+    sl_price: float | None = None,
 ) -> None:
     if result == "tp":
         emoji = "✅"
-        result_text = "TP İSABET"
+        result_text = "TP İSABET - KAR!"
+        result_detail = "Hedef fiyata ulaşıldı"
     elif result == "sl":
         emoji = "❌"
-        result_text = "SL İSABET"
+        result_text = "SL İSABET - ZARAR"
+        result_detail = "Stop loss tetiklendi"
     else:
         emoji = "⏰"
         result_text = "ZAMAN AŞIMI"
+        result_detail = "Süre doldu, pozisyon kapatıldı"
+
+    mode_tag = "⚡NS" if nanoscalper else "🧪BT"
+    profit_icon = "💰" if profit_usd > 0 else "💸"
 
     lines = [
-        f"{emoji} [BACKTEST] Sanal İşlem Kapandı - {result_text}",
+        f"{emoji} [{mode_tag}] İŞLEM KAPANDI - {result_text}",
         f"{'📈' if direction == 'long' else '📉'} {symbol} {direction.upper()}",
-        f"⏱ Kapanış: {bar_time.strftime('%Y-%m-%d %H:%M')}",
-        f"",
-        f"Giriş: {entry_price:.2f} → Çıkış: {exit_price:.2f}",
-        f"💰 Kar/Zarar: {profit_pips:+.1f} pip (${profit_usd:+.2f})",
-        f"⏳ Süre: {duration_min:.1f} dakika",
-        f"📡 Sinyaller: {', '.join(signals) if signals else 'N/A'}",
-        f"",
-        f"💼 Bakiye: ${running_balance:,.2f}",
+        f"⏱ {bar_time.strftime('%Y-%m-%d %H:%M')} | Süre: {duration_min:.0f}dk",
+        "",
+        f"📍 Giriş: {entry_price:.2f}",
+        f"📍 Çıkış: {exit_price:.2f}",
     ]
+    if tp_price is not None:
+        lines.append(f"🎯 TP: {tp_price:.2f}")
+    if sl_price is not None:
+        lines.append(f"🛑 SL: {sl_price:.2f}")
+    lines.extend([
+        "",
+        f"{profit_icon} Kar/Zarar: {profit_pips:+.1f} pip (${profit_usd:+.2f})",
+        f"💰 Lot: {lot_size:.2f}",
+        f"📡 Sinyaller: {', '.join(signals) if signals else 'N/A'}",
+        f"ℹ️ {result_detail}",
+        "",
+        f"💼 Güncel Bakiye: ${running_balance:,.2f}",
+    ])
     send_telegram(config, "\n".join(lines))
 
 
@@ -149,5 +183,29 @@ def send_backtest_complete(config: TelegramConfig, summary: str) -> None:
         summary,
         "",
         "📁 Detaylı rapor dosyası oluşturuldu.",
+    ]
+    send_telegram(config, "\n".join(lines))
+
+
+def send_nanoscalper_backtest_summary(
+    config: TelegramConfig,
+    mode: str,
+    total_trades: int,
+    tp_count: int,
+    sl_count: int,
+    total_profit_usd: float,
+    win_rate: float,
+    lot_size: float,
+) -> None:
+    """Send a summary of nanoscalper backtest results."""
+    emoji = "🟢" if total_profit_usd > 0 else "🔴"
+    lines = [
+        f"⚡ NANOSCALPER {mode} SONUÇLARI",
+        "=" * 30,
+        f"📊 Toplam İşlem: {total_trades}",
+        f"✅ TP: {tp_count} | ❌ SL: {sl_count}",
+        f"📈 Kazanma Oranı: {win_rate:.1f}%",
+        f"{emoji} Net Kar: ${total_profit_usd:+.2f}",
+        f"💰 Lot Büyüklüğü: {lot_size:.2f}",
     ]
     send_telegram(config, "\n".join(lines))

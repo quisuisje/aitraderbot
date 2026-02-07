@@ -116,6 +116,17 @@ from .telegram_chat import (
     update_market_state,
 )
 from .backtest_engine import run_backtest
+from .nanoscalper import (
+    initialize_nanoscalper,
+    is_nanoscalper_active,
+    get_nanoscalper_params,
+    get_nanoscalper_state,
+    calculate_nanoscalper_tp_sl,
+    check_nanoscalper_cooldown,
+    check_nanoscalper_rate_limit,
+    record_nanoscalper_trade,
+    format_nanoscalper_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -499,6 +510,9 @@ def run(config_path: str) -> None:
         logger.error("No tradeable symbols available, exiting.")
         shutdown()
         return
+
+    # Initialize nanoscalper
+    initialize_nanoscalper(config.nanoscalper)
 
     # === BACKTEST MODE ===
     # When backtest.enabled is true, run historical simulation and exit.
@@ -1673,7 +1687,28 @@ def run(config_path: str) -> None:
                             ai_tp_mult = 1.0
                             ai_sl_mult = 1.0
 
-                            if ai_brain_active and ai_dec and config.ai_brain.override_risk:
+                            # === NANOSCALPER MODE ===
+                            _ns_active = is_nanoscalper_active()
+                            _ns_params = None
+                            if _ns_active:
+                                _ns_params = get_nanoscalper_params(config.nanoscalper)
+                                if not check_nanoscalper_cooldown(config.nanoscalper):
+                                    logger.info("Nanoscalper cooldown active, skipping")
+                                    _ns_active = False
+                                elif not check_nanoscalper_rate_limit(config.nanoscalper):
+                                    logger.info("Nanoscalper rate limit reached, skipping")
+                                    _ns_active = False
+
+                            if _ns_active and _ns_params:
+                                # Nanoscalper overrides lot and TP/SL
+                                lot_size = _ns_params.lot_size
+                                trade_direction = ai_dec.direction if (ai_brain_active and ai_dec and ai_dec.should_trade) else decision.trade_direction
+                                logger.info(
+                                    "Nanoscalper AKTIF: mode=%s, lot=%.2f, tp_mult=%.2f, sl_mult=%.2f",
+                                    _ns_params.mode, _ns_params.lot_size,
+                                    _ns_params.tp_atr_mult, _ns_params.sl_atr_mult,
+                                )
+                            elif ai_brain_active and ai_dec and config.ai_brain.override_risk:
                                 # AI controls direction
                                 trade_direction = ai_dec.direction
                                 # AI controls lot size
@@ -1693,7 +1728,8 @@ def run(config_path: str) -> None:
                             else:
                                 lot_size *= lot_multiplier
 
-                            lot_size = adjust_lot_for_risk(lot_size, risk_score)
+                            if not (_ns_active and _ns_params):
+                                lot_size = adjust_lot_for_risk(lot_size, risk_score)
                             request = build_order_request(
                                 symbol,
                                 price,
@@ -1703,10 +1739,23 @@ def run(config_path: str) -> None:
                                 trend_strength,
                                 lot_size=lot_size,
                             )
+                            # Nanoscalper overrides TP/SL after order build
+                            if _ns_active and _ns_params:
+                                _ns_tp, _ns_sl = calculate_nanoscalper_tp_sl(
+                                    price, trade_direction, atr_value,
+                                    _ns_params, symbol=symbol,
+                                )
+                                request["tp"] = _ns_tp
+                                request["sl"] = _ns_sl
+                                record_nanoscalper_trade()
+                                logger.info(
+                                    "Nanoscalper TP/SL: TP=%.2f, SL=%.2f, Lot=%.2f",
+                                    _ns_tp, _ns_sl, lot_size,
+                                )
                             # Apply AI SL multiplier: TP was scaled by ai_tp_mult,
                             # but SL should use ai_sl_mult instead.  Correct the SL
                             # distance ratio after the order is built.
-                            if ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
+                            elif ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
                                 _current_sl_dist = abs(price - request["sl"])
                                 _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
                                 if trade_direction == "long":

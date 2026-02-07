@@ -10,6 +10,11 @@ The AI Brain is the single decision-maker. It:
 7. Decides which features/signals to use per condition
 8. Learns from every trade outcome
 9. Self-optimizes all thresholds over time
+10. Detects market traps (stop hunts, fake breakouts, liquidity sweeps)
+11. Analyzes order flow for institutional activity
+12. Recognizes advanced patterns (supply/demand zones, order blocks, structure)
+13. Calculates multi-factor confluence before every trade
+14. Optimizes entry timing for best R:R
 
 All existing bot modules (strategy, scoring, indicators, etc.) become
 data providers to the AI Brain, which makes the final call.
@@ -28,6 +33,8 @@ from .ai_market_analyzer import MarketAnalysis, analyze_market
 from .ai_memory import AIMemory, TradeRecord, OptimizedParams
 from .ai_risk_manager import AIRiskDecision, calculate_ai_risk
 from .ai_position_manager import PositionAction, evaluate_position
+from .ai_confluence_engine import ConfluenceResult, calculate_confluence
+from .ai_smart_entry import EntryQuality, evaluate_entry_quality
 from .ai_autonomous_controller import (
     autonomous_tick,
     on_trade_completed,
@@ -84,12 +91,19 @@ class AITradeDecision:
     smart_learner_approved: bool
     # Fingerprint for learning
     fingerprint: MarketFingerprint | None
+    # Advanced analysis
+    confluence: ConfluenceResult | None = None
+    entry_quality: EntryQuality | None = None
     # Explanation
     reasons: list[str] = field(default_factory=list)
 
     @property
     def reason_text(self) -> str:
         return " | ".join(self.reasons)
+
+    @property
+    def confluence_grade(self) -> str:
+        return self.confluence.confluence_grade if self.confluence else "N/A"
 
 
 @dataclass
@@ -265,6 +279,72 @@ def ai_evaluate_trade(
     autonomous_confidence_boost = _autonomous_directives.get("confidence_boost", 0)
     autonomous_mode = _autonomous_directives.get("mode", "normal")
 
+    # Step 10.6: Calculate multi-factor confluence
+    confluence_result = None
+    try:
+        _trap_dir = "none"
+        _trap_conf = 0.0
+        if analysis.trap_analysis and analysis.trap_analysis.has_traps:
+            _trap_dir = analysis.trap_analysis.recommended_direction
+            _trap_conf = analysis.trap_analysis.trap_risk_score
+
+        _flow_score = 0.0
+        _poc_dir = "at"
+        if analysis.order_flow:
+            _flow_score = analysis.order_flow.flow_score
+            _poc_dir = analysis.order_flow.volume_profile.price_vs_poc
+
+        _candle_bull = False
+        _candle_bear = False
+        if analysis.pattern_analysis:
+            for cp in analysis.pattern_analysis.candle_patterns:
+                if cp.direction == "bullish" and cp.strength >= 60:
+                    _candle_bull = True
+                if cp.direction == "bearish" and cp.strength >= 60:
+                    _candle_bear = True
+
+        _at_support = analysis.support_resistance.price_position < 0.25
+        _at_resistance = analysis.support_resistance.price_position > 0.75
+
+        _is_high_session = session in ("london", "ny")
+
+        if ai_direction in ("long", "short"):
+            confluence_result = calculate_confluence(
+                direction=ai_direction,
+                trend_micro=analysis.trend.micro_trend,
+                trend_short=analysis.trend.short_trend,
+                trend_medium=analysis.trend.medium_trend,
+                ema_alignment=analysis.trend.ema_alignment,
+                rsi=analysis.momentum.rsi,
+                stochastic_k=analysis.momentum.stochastic_k,
+                momentum_score=analysis.momentum.momentum_score,
+                rsi_divergence=analysis.momentum.rsi_divergence,
+                volume_strength=analysis.liquidity.volume_strength,
+                volume_trend=analysis.liquidity.volume_trend,
+                flow_score=_flow_score,
+                candle_pattern_bullish=_candle_bull,
+                candle_pattern_bearish=_candle_bear,
+                fvg_bullish=signals.fvg_bullish if hasattr(signals, 'fvg_bullish') else False,
+                fvg_bearish=signals.fvg_bearish if hasattr(signals, 'fvg_bearish') else False,
+                price_at_support=_at_support,
+                price_at_resistance=_at_resistance,
+                support_strength=analysis.support_resistance.support_strength,
+                resistance_strength=analysis.support_resistance.resistance_strength,
+                poc_direction=_poc_dir,
+                volatility_regime=analysis.volatility.volatility_regime,
+                squeeze_detected=analysis.volatility.squeeze_detected,
+                market_phase=analysis.phase.phase,
+                phase_confidence=analysis.phase.confidence,
+                trap_direction=_trap_dir,
+                trap_confidence=_trap_conf,
+                is_high_session=_is_high_session,
+                session_name=session,
+                pattern_match_confidence=smart_rec.confidence,
+                smart_learner_approved=smart_rec.should_trade,
+            )
+    except Exception as exc:
+        logger.warning("Confluence calculation failed: %s", exc)
+
     # Step 11: Final trade decision
     reasons = []
     should_trade = True
@@ -289,10 +369,7 @@ def ai_evaluate_trade(
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
-    # Market quality gate - only hard-block on truly terrible conditions.
-    # AI confidence already factors in trade_quality, so only block if
-    # conditions are extremely poor.  Threshold of 10 allows trading in
-    # moderately unfavorable conditions that AI can still profit from.
+    # Market quality gate
     if analysis.trade_quality < 10:
         should_trade = False
         reasons.append(f"Piyasa kalitesi cok dusuk ({analysis.trade_quality:.0f})")
@@ -307,15 +384,12 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("Asiri volatilite, yeterli guven yok")
 
-    # Risk level gate (lowered threshold to prevent permanent blocking)
+    # Risk level gate
     if risk_decision.risk_level == "defensive" and ai_confidence < 25:
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
-    # Direction alignment - only block on very weak direction scores.
-    # The buy/sell scores start at 50 baseline.  A score of 35 means the
-    # market has modest conviction in this direction, which is sufficient
-    # when other indicators confirm.  Lower threshold = fewer missed trades.
+    # Direction alignment
     if should_trade and ai_direction != "none":
         if ai_direction == "long" and analysis.buy_score < 35:
             should_trade = False
@@ -323,6 +397,37 @@ def ai_evaluate_trade(
         elif ai_direction == "short" and analysis.sell_score < 35:
             should_trade = False
             reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
+
+    # === NEW: Trap safety gate ===
+    if should_trade and analysis.trap_analysis:
+        trap = analysis.trap_analysis
+        # Block if whipsaw detected (market chaos)
+        if any(t.trap_type == "whipsaw" and t.confidence >= 70 for t in trap.traps_detected):
+            should_trade = False
+            reasons.append("Whipsaw tespit edildi - piyasa kaosu")
+        # Block if trap direction contradicts our direction
+        elif trap.recommended_direction != "none":
+            if (ai_direction == "long" and trap.recommended_direction == "short" and trap.trap_risk_score > 50):
+                should_trade = False
+                reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
+            elif (ai_direction == "short" and trap.recommended_direction == "long" and trap.trap_risk_score > 50):
+                should_trade = False
+                reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
+
+    # === NEW: Confluence gate ===
+    if should_trade and confluence_result:
+        if confluence_result.confluence_grade == "F":
+            should_trade = False
+            reasons.append(f"Confluence yetersiz: {confluence_result.confluence_grade} ({confluence_result.aligned_factors}/{len(confluence_result.factors)} uyumlu)")
+        elif confluence_result.confluence_grade == "D" and ai_confidence < 50:
+            should_trade = False
+            reasons.append(f"Dusuk confluence + dusuk guven: {confluence_result.confluence_grade}")
+        else:
+            reasons.append(
+                f"Confluence: {confluence_result.confluence_grade} "
+                f"({confluence_result.aligned_factors} uyumlu, "
+                f"{confluence_result.opposing_factors} karsi)"
+            )
 
     if should_trade:
         reasons.append(
@@ -333,11 +438,14 @@ def ai_evaluate_trade(
             f"Kalite: {analysis.trade_quality:.0f}"
         )
 
-    # Calculate AI composite score
+    # Calculate AI composite score (enhanced with confluence)
+    confluence_boost = 0.0
+    if confluence_result and confluence_result.is_high_confluence:
+        confluence_boost = confluence_result.total_confluence * 0.1
     ai_score = _calculate_ai_score(
         ai_confidence, analysis.trade_quality,
         direction_confidence, smart_rec.confidence
-    )
+    ) + confluence_boost
 
     # Apply autonomous lot multiplier from wealth manager
     final_lot_mult = risk_decision.lot_multiplier * autonomous_lot_mult
@@ -345,6 +453,41 @@ def ai_evaluate_trade(
     # Add autonomous mode to reasons
     if autonomous_mode != "normal":
         reasons.append(f"Otonom mod: {autonomous_mode.upper()}")
+
+    # === NEW: Evaluate entry quality (only if we're going to trade) ===
+    entry_result = None
+    if should_trade and ai_direction in ("long", "short"):
+        try:
+            # Estimate TP/SL from ATR for entry quality check
+            _atr = atr_value if atr_value > 0 else 1.0
+            _tp_dist = _atr * risk_decision.tp_multiplier * risk_decision.rr_ratio
+            _sl_dist = _atr * risk_decision.sl_multiplier
+            if ai_direction == "long":
+                _est_tp = current_price + _tp_dist
+                _est_sl = current_price - _sl_dist
+            else:
+                _est_tp = current_price - _tp_dist
+                _est_sl = current_price + _sl_dist
+
+            entry_result = evaluate_entry_quality(
+                df=df,
+                direction=ai_direction,
+                current_price=current_price,
+                tp_price=_est_tp,
+                sl_price=_est_sl,
+                spread_pips=spread_pips,
+            )
+
+            if entry_result.score < 25:
+                should_trade = False
+                reasons.append(f"Giris kalitesi cok dusuk ({entry_result.score:.0f})")
+            elif entry_result.wait_for_pullback and entry_result.score < 45:
+                should_trade = False
+                reasons.append(f"Pullback beklenmeli ({entry_result.expected_pullback_level:.2f})")
+            else:
+                reasons.append(f"Giris: {entry_result.entry_zone} ({entry_result.score:.0f}) R:R={entry_result.rr_at_entry:.1f}")
+        except Exception as exc:
+            logger.warning("Entry quality evaluation failed: %s", exc)
 
     return AITradeDecision(
         should_trade=should_trade,
@@ -363,10 +506,12 @@ def ai_evaluate_trade(
         market_analysis=analysis,
         market_regime=regime_name,
         session=session,
-        ai_score=round(ai_score, 1),
+        ai_score=round(min(ai_score, 100), 1),
         strategy_score=strategy_score,
         smart_learner_approved=smart_rec.should_trade,
         fingerprint=fingerprint,
+        confluence=confluence_result,
+        entry_quality=entry_result,
         reasons=reasons,
     )
 
@@ -604,6 +749,40 @@ def _ai_determine_direction(
         if strategy_direction in ("long", "short"):
             scores[strategy_direction] += 5
 
+    # Factor 7: Trap analysis direction (weight: 8%)
+    if analysis.trap_analysis and analysis.trap_analysis.has_traps:
+        trap_dir = analysis.trap_analysis.recommended_direction
+        if trap_dir == "long":
+            scores["long"] += 8
+        elif trap_dir == "short":
+            scores["short"] += 8
+
+    # Factor 8: Order flow bias (weight: 7%)
+    if analysis.order_flow:
+        flow = analysis.order_flow
+        if flow.flow_score > 20:
+            scores["long"] += min(flow.flow_score * 0.07, 7)
+        elif flow.flow_score < -20:
+            scores["short"] += min(abs(flow.flow_score) * 0.07, 7)
+        # Institutional bias
+        if flow.institutional_bias == "bullish" and flow.institutional_confidence > 50:
+            scores["long"] += 5
+        elif flow.institutional_bias == "bearish" and flow.institutional_confidence > 50:
+            scores["short"] += 5
+
+    # Factor 9: Pattern analysis direction (weight: 6%)
+    if analysis.pattern_analysis:
+        pat = analysis.pattern_analysis
+        if pat.pattern_direction == "long":
+            scores["long"] += 6
+        elif pat.pattern_direction == "short":
+            scores["short"] += 6
+        # Market structure
+        if pat.current_structure == "bullish":
+            scores["long"] += 3
+        elif pat.current_structure == "bearish":
+            scores["short"] += 3
+
     # Determine direction
     long_score = scores["long"]
     short_score = scores["short"]
@@ -682,7 +861,31 @@ def _calculate_ai_confidence(
     elif analysis.liquidity.spread_quality == "wide":
         spread_penalty = 5
 
-    total = sum(components) - vol_penalty - spread_penalty
+    # 9. Trap risk penalty (NEW)
+    trap_penalty = 0
+    if analysis.trap_analysis:
+        if analysis.trap_analysis.trap_risk_score > 60:
+            trap_penalty = 10
+        elif analysis.trap_analysis.trap_risk_score > 30:
+            trap_penalty = 4
+
+    # 10. Order flow bonus (NEW)
+    flow_bonus = 0
+    if analysis.order_flow:
+        if analysis.order_flow.institutional_confidence > 60:
+            flow_bonus += 3
+        if abs(analysis.order_flow.flow_score) > 30:
+            flow_bonus += 2
+
+    # 11. Pattern bonus (NEW)
+    pattern_bonus = 0
+    if analysis.pattern_analysis:
+        if analysis.pattern_analysis.current_structure in ("bullish", "bearish"):
+            pattern_bonus += 2
+        if analysis.pattern_analysis.at_demand_zone or analysis.pattern_analysis.at_supply_zone:
+            pattern_bonus += 3
+
+    total = sum(components) - vol_penalty - spread_penalty - trap_penalty + flow_bonus + pattern_bonus
     return max(0, min(100, total))
 
 

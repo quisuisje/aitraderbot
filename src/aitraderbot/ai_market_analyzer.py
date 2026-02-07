@@ -8,6 +8,9 @@ Provides the AI brain with comprehensive market intelligence:
 - Momentum divergence detection
 - Support/resistance zone mapping
 - Market phase classification (accumulation, markup, distribution, markdown)
+- Order flow analysis (volume profile, delta, imbalances)
+- Trap detection (stop hunts, fake breakouts, liquidity sweeps)
+- Advanced pattern recognition (supply/demand, order blocks, structure breaks)
 """
 
 from __future__ import annotations
@@ -20,6 +23,9 @@ import numpy as np
 import pandas as pd
 
 from .indicators import calculate_atr, calculate_ema, calculate_bollinger, calculate_stochastic, _calculate_rsi_value
+from .ai_trap_detector import TrapAnalysis, analyze_traps
+from .ai_order_flow import OrderFlowAnalysis, analyze_order_flow
+from .ai_pattern_master import PatternAnalysis, analyze_patterns
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +109,10 @@ class MarketAnalysis:
     trade_quality: float = 0.0  # 0-100 overall trade quality
     recommended_direction: str = "none"  # "long", "short", "none"
     market_condition_key: str = ""  # For memory lookup
+    # Advanced analysis layers
+    trap_analysis: TrapAnalysis | None = None  # Trap detection results
+    order_flow: OrderFlowAnalysis | None = None  # Order flow analysis
+    pattern_analysis: PatternAnalysis | None = None  # Advanced patterns
 
 
 def analyze_market(
@@ -128,12 +138,37 @@ def analyze_market(
     liquidity = _analyze_liquidity(df, spread_pips, symbol)
     sr = _find_support_resistance(df, current_price)
 
-    # Calculate composite scores
+    # Advanced analysis layers
+    try:
+        trap_result = analyze_traps(df, current_price)
+    except Exception as exc:
+        logger.warning("Trap analysis failed: %s", exc)
+        trap_result = TrapAnalysis()
+
+    try:
+        flow_result = analyze_order_flow(df, current_price)
+    except Exception as exc:
+        logger.warning("Order flow analysis failed: %s", exc)
+        flow_result = None
+
+    try:
+        pattern_result = analyze_patterns(df, current_price)
+    except Exception as exc:
+        logger.warning("Pattern analysis failed: %s", exc)
+        pattern_result = None
+
+    # Calculate composite scores with advanced layers
     buy_score, sell_score = _calculate_direction_scores(
-        trend, momentum, volatility, phase, sr, liquidity
+        trend, momentum, volatility, phase, sr, liquidity,
+        trap_analysis=trap_result,
+        order_flow=flow_result,
+        pattern_analysis=pattern_result,
     )
     trade_quality = _calculate_trade_quality(
-        volatility, trend, momentum, liquidity, sr
+        volatility, trend, momentum, liquidity, sr,
+        trap_analysis=trap_result,
+        order_flow=flow_result,
+        pattern_analysis=pattern_result,
     )
     recommended_direction = "none"
     if trade_quality >= 30:
@@ -159,6 +194,9 @@ def analyze_market(
         trade_quality=round(trade_quality, 1),
         recommended_direction=recommended_direction,
         market_condition_key=condition_key,
+        trap_analysis=trap_result,
+        order_flow=flow_result,
+        pattern_analysis=pattern_result,
     )
 
 
@@ -563,12 +601,15 @@ def _calculate_direction_scores(
     phase: MarketPhase,
     sr: SupportResistance,
     liquidity: LiquidityProfile,
+    trap_analysis: TrapAnalysis | None = None,
+    order_flow: OrderFlowAnalysis | None = None,
+    pattern_analysis: PatternAnalysis | None = None,
 ) -> tuple[float, float]:
-    """Calculate buy and sell scores (0-100)."""
+    """Calculate buy and sell scores (0-100) using all analysis layers."""
     buy = 50.0
     sell = 50.0
 
-    # Trend contribution (weight: 30%)
+    # Trend contribution (weight: 25%)
     if trend.medium_trend == "up":
         buy += 15
         sell -= 10
@@ -588,7 +629,7 @@ def _calculate_direction_scores(
     elif trend.ema_alignment == "bearish":
         sell += 5
 
-    # Momentum contribution (weight: 25%)
+    # Momentum contribution (weight: 20%)
     if momentum.momentum_score > 20:
         buy += min(momentum.momentum_score * 0.25, 15)
     elif momentum.momentum_score < -20:
@@ -599,7 +640,7 @@ def _calculate_direction_scores(
     elif momentum.rsi_divergence == "bearish_div":
         sell += 10
 
-    # Phase contribution (weight: 15%)
+    # Phase contribution (weight: 10%)
     if phase.phase == "accumulation":
         buy += 8
     elif phase.phase == "markup":
@@ -609,7 +650,7 @@ def _calculate_direction_scores(
     elif phase.phase == "markdown":
         sell += 12
 
-    # Support/Resistance contribution (weight: 15%)
+    # Support/Resistance contribution (weight: 10%)
     if sr.price_position < 0.3:  # Near support
         buy += 10
         sell -= 5
@@ -617,16 +658,15 @@ def _calculate_direction_scores(
         sell += 10
         buy -= 5
 
-    # Volatility adjustment (weight: 10%)
+    # Volatility adjustment (weight: 5%)
     if volatility.squeeze_detected:
-        # Squeeze = expect breakout, boost both but favor trend direction
         if trend.medium_trend == "up":
             buy += 8
         elif trend.medium_trend == "down":
             sell += 8
     if volatility.volatility_regime == "extreme":
         buy -= 5
-        sell -= 5  # Reduce both in extreme volatility
+        sell -= 5
 
     # Liquidity (weight: 5%)
     if liquidity.spread_quality == "extreme":
@@ -635,6 +675,69 @@ def _calculate_direction_scores(
     elif liquidity.spread_quality == "tight":
         buy += 3
         sell += 3
+
+    # === NEW: Trap analysis contribution (weight: 10%) ===
+    if trap_analysis and trap_analysis.has_traps:
+        for trap in trap_analysis.traps_detected:
+            if trap.confidence >= 50:
+                weight = trap.confidence * 0.08
+                if trap.direction == "bullish":
+                    buy += weight
+                    sell -= weight * 0.5
+                elif trap.direction == "bearish":
+                    sell += weight
+                    buy -= weight * 0.5
+        # Whipsaw = danger for both sides
+        if any(t.trap_type == "whipsaw" for t in trap_analysis.traps_detected):
+            buy -= 5
+            sell -= 5
+
+    # === NEW: Order flow contribution (weight: 8%) ===
+    if order_flow:
+        if order_flow.flow_score > 20:
+            buy += min(order_flow.flow_score * 0.12, 10)
+        elif order_flow.flow_score < -20:
+            sell += min(abs(order_flow.flow_score) * 0.12, 10)
+
+        # Volume climax = potential reversal
+        if order_flow.volume_climax == "buying_climax":
+            sell += 5
+            buy -= 3
+        elif order_flow.volume_climax == "selling_climax":
+            buy += 5
+            sell -= 3
+
+        # Institutional bias
+        if order_flow.institutional_bias == "bullish" and order_flow.institutional_confidence > 60:
+            buy += 7
+        elif order_flow.institutional_bias == "bearish" and order_flow.institutional_confidence > 60:
+            sell += 7
+
+        # Delta divergence
+        if order_flow.delta_trend == "bullish_divergence":
+            buy += 6
+        elif order_flow.delta_trend == "bearish_divergence":
+            sell += 6
+
+    # === NEW: Pattern analysis contribution (weight: 7%) ===
+    if pattern_analysis:
+        # Supply/demand zones
+        if pattern_analysis.at_demand_zone:
+            buy += 8
+        if pattern_analysis.at_supply_zone:
+            sell += 8
+
+        # Market structure
+        if pattern_analysis.current_structure == "bullish":
+            buy += 5
+        elif pattern_analysis.current_structure == "bearish":
+            sell += 5
+
+        # Pattern scores
+        if pattern_analysis.bullish_pattern_score > 40:
+            buy += min(pattern_analysis.bullish_pattern_score * 0.08, 8)
+        if pattern_analysis.bearish_pattern_score > 40:
+            sell += min(pattern_analysis.bearish_pattern_score * 0.08, 8)
 
     return max(0, min(100, buy)), max(0, min(100, sell))
 
@@ -645,6 +748,9 @@ def _calculate_trade_quality(
     momentum: MomentumProfile,
     liquidity: LiquidityProfile,
     sr: SupportResistance,
+    trap_analysis: TrapAnalysis | None = None,
+    order_flow: OrderFlowAnalysis | None = None,
+    pattern_analysis: PatternAnalysis | None = None,
 ) -> float:
     """Calculate overall trade quality score (0-100)."""
     quality = 50.0
@@ -692,6 +798,34 @@ def _calculate_trade_quality(
     # S/R clarity
     if sr.support_strength > 50 or sr.resistance_strength > 50:
         quality += 5
+
+    # === NEW: Trap safety ===
+    if trap_analysis:
+        if trap_analysis.trap_risk_score > 60:
+            quality -= 12  # High trap risk = lower quality
+        elif trap_analysis.trap_risk_score > 30:
+            quality -= 5
+        elif trap_analysis.trap_risk_score == 0 and trap_analysis.safe_to_trade:
+            quality += 3  # No traps = safer environment
+
+    # === NEW: Order flow confirmation ===
+    if order_flow:
+        if order_flow.institutional_confidence > 60:
+            quality += 8  # Institutional activity = higher quality opportunity
+        if abs(order_flow.flow_score) > 30:
+            quality += 5  # Clear order flow = higher quality
+        if order_flow.delta_trend in ("bullish_divergence", "bearish_divergence"):
+            quality += 3  # Hidden pressure detected = opportunity
+
+    # === NEW: Pattern clarity ===
+    if pattern_analysis:
+        if pattern_analysis.current_structure in ("bullish", "bearish"):
+            quality += 5  # Clear market structure = easier to trade
+        if pattern_analysis.at_demand_zone or pattern_analysis.at_supply_zone:
+            quality += 5  # At a key zone = high quality entry area
+        strong_patterns = [p for p in pattern_analysis.candle_patterns if p.strength >= 70]
+        if strong_patterns:
+            quality += 4  # Strong candlestick pattern present
 
     return max(0, min(100, quality))
 

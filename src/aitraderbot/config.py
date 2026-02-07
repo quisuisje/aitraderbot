@@ -131,6 +131,19 @@ class AIBrainConfig:
 
 
 @dataclass(frozen=True)
+class BacktestConfig:
+    """Configuration for the historical backtest mode."""
+    enabled: bool = False
+    start_date: str = ""          # "YYYY-MM-DD" format
+    end_date: str = ""            # "YYYY-MM-DD" format
+    timeframes: list[str] | None = None  # ["M5", "M15", "H1"] etc.
+    initial_balance: float = 10000.0
+    report_dir: str = "logs/backtest_reports"
+    send_signals_to_telegram: bool = True
+    send_report_to_telegram: bool = True
+
+
+@dataclass(frozen=True)
 class BotConfig:
     account: AccountConfig
     symbol: str
@@ -148,6 +161,7 @@ class BotConfig:
     execution: ExecutionConfig
     ai_brain: AIBrainConfig
     strategy_profiles: dict[str, dict[str, Any]]
+    backtest: BacktestConfig = BacktestConfig()
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -263,6 +277,27 @@ def load_config(path: str) -> BotConfig:
         "min_rr_ratio": float(ai_brain_data.get("min_rr_ratio", 1.5)),
         "learning_rate": float(ai_brain_data.get("learning_rate", 0.15)),
     }
+    backtest_data = data.get("backtest", {}) or {}
+    backtest_timeframes_raw = backtest_data.get("timeframes")
+    backtest_timeframes = (
+        [str(t) for t in backtest_timeframes_raw]
+        if backtest_timeframes_raw
+        else None
+    )
+    backtest_config = {
+        "enabled": bool(backtest_data.get("enabled", False)),
+        "start_date": str(backtest_data.get("start_date", "")),
+        "end_date": str(backtest_data.get("end_date", "")),
+        "timeframes": backtest_timeframes,
+        "initial_balance": float(backtest_data.get("initial_balance", 10000.0)),
+        "report_dir": str(backtest_data.get("report_dir", "logs/backtest_reports")),
+        "send_signals_to_telegram": bool(
+            backtest_data.get("send_signals_to_telegram", True)
+        ),
+        "send_report_to_telegram": bool(
+            backtest_data.get("send_report_to_telegram", True)
+        ),
+    }
     symbols = data.get("symbols") or [data["symbol"]]
     symbols_str = [str(s) for s in symbols]
     risk_data = _validate_risk_for_symbols(risk_data, symbols_str)
@@ -283,6 +318,7 @@ def load_config(path: str) -> BotConfig:
         execution=ExecutionConfig(**execution_config),
         ai_brain=AIBrainConfig(**ai_brain_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
+        backtest=BacktestConfig(**backtest_config),
     )
 
 

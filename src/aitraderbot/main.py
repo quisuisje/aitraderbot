@@ -115,6 +115,7 @@ from .telegram_chat import (
     stop_telegram_listener,
     update_market_state,
 )
+from .backtest_engine import run_backtest
 
 logger = logging.getLogger(__name__)
 
@@ -497,6 +498,26 @@ def run(config_path: str) -> None:
     if not config.symbols:
         logger.error("No tradeable symbols available, exiting.")
         shutdown()
+        return
+
+    # === BACKTEST MODE ===
+    # When backtest.enabled is true, run historical simulation and exit.
+    if config.backtest.enabled:
+        logger.info("Backtest modu aktif — gecmis veri testi basliyor...")
+        try:
+            bt_result = run_backtest(config)
+            logger.info(
+                "Backtest tamamlandi: %d islem | Kazanma: %.1f%% | Net: $%.2f",
+                bt_result.total_trades,
+                bt_result.win_rate,
+                bt_result.total_profit_usd,
+            )
+        except Exception as exc:
+            logger.error("Backtest hatasi: %s", exc, exc_info=True)
+            if config.telegram.enabled:
+                send_telegram(config.telegram, f"❌ Backtest hatasi: {exc}")
+        finally:
+            shutdown()
         return
 
     opportunity_started_at: dict[str, datetime | None] = {symbol: None for symbol in config.symbols}

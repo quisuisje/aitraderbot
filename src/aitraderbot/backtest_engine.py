@@ -1,0 +1,457 @@
+"""Core backtest engine for historical data simulation.
+
+Downloads historical bars from MT5 for a date range, walks through
+each bar applying the full strategy pipeline, simulates virtual
+trades, and reports results via Telegram and report files.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import MetaTrader5 as mt5
+import pandas as pd
+
+from .backtest_report import (
+    BacktestResult,
+    BacktestTrade,
+    generate_report_text,
+    generate_short_summary,
+    save_report_text,
+    save_trades_csv,
+)
+from .backtest_telegram import (
+    send_backtest_complete,
+    send_backtest_report,
+    send_backtest_signal,
+    send_backtest_start,
+    send_backtest_trade_result,
+)
+from .config import BotConfig
+from .indicators import calculate_atr, normalize_rates
+from .regime import detect_market_regime
+from .rr_optimizer import get_dynamic_tp_sl, _pip_value_for_symbol
+from .schedule import apply_profile, select_strategy_profile
+from .strategy import evaluate_strategy
+from .trend_strength import calculate_trend_strength
+from .tp_scorer import score_tp_feasibility
+from .notifier import send_telegram
+
+logger = logging.getLogger(__name__)
+
+TIMEFRAMES = {
+    "M1": mt5.TIMEFRAME_M1,
+    "M5": mt5.TIMEFRAME_M5,
+    "M15": mt5.TIMEFRAME_M15,
+    "H1": mt5.TIMEFRAME_H1,
+    "H4": mt5.TIMEFRAME_H4,
+}
+
+TIMEFRAME_MINUTES = {
+    "M1": 1,
+    "M5": 5,
+    "M15": 15,
+    "H1": 60,
+    "H4": 240,
+}
+
+# Minimum bars needed to evaluate strategy reliably
+MIN_BARS_FOR_STRATEGY = 60
+
+
+def _get_rates_range(
+    symbol: str, timeframe: int, date_from: datetime, date_to: datetime
+) -> list[dict]:
+    """Fetch historical rates from MT5 for a date range."""
+    rates = mt5.copy_rates_range(symbol, timeframe, date_from, date_to)
+    if rates is None:
+        logger.warning("No rates returned for %s in range %s - %s", symbol, date_from, date_to)
+        return []
+    return pd.DataFrame(rates).to_dict("records")
+
+
+def _simulate_trade(
+    df: pd.DataFrame,
+    start_index: int,
+    direction: str,
+    tp_price: float,
+    sl_price: float,
+    max_bars: int,
+    timeframe_minutes: int,
+) -> tuple[str, float, float, float]:
+    """Simulate a trade on historical data.
+
+    Returns (result, duration_min, profit_pips, exit_price).
+    """
+    entry_price = float(df["close"].iloc[start_index])
+    is_long = direction == "long"
+
+    for idx in range(start_index + 1, min(start_index + max_bars + 1, len(df))):
+        bar_high = float(df["high"].iloc[idx])
+        bar_low = float(df["low"].iloc[idx])
+        duration = (idx - start_index) * timeframe_minutes
+
+        if is_long:
+            if bar_low <= sl_price:
+                return "sl", duration, sl_price - entry_price, sl_price
+            if bar_high >= tp_price:
+                return "tp", duration, tp_price - entry_price, tp_price
+        else:
+            if bar_high >= sl_price:
+                return "sl", duration, entry_price - sl_price, sl_price
+            if bar_low <= tp_price:
+                return "tp", duration, entry_price - tp_price, tp_price
+
+    # Timeout: close at last bar's close
+    end_idx = min(start_index + max_bars, len(df) - 1)
+    duration = (end_idx - start_index) * timeframe_minutes
+    close_price = float(df["close"].iloc[end_idx])
+    if is_long:
+        profit = close_price - entry_price
+    else:
+        profit = entry_price - close_price
+    return "timeout", duration, profit, close_price
+
+
+def run_backtest(config: BotConfig) -> BacktestResult:
+    """Run a full historical backtest.
+
+    This is the main entry point for backtest mode. It:
+    1. Downloads historical data from MT5
+    2. Walks through each bar
+    3. Evaluates strategy at each bar
+    4. Simulates virtual trades
+    5. Sends each signal/result to Telegram
+    6. Generates and saves comprehensive reports
+    """
+    bt_config = config.backtest
+
+    # Parse dates
+    try:
+        start_dt = datetime.strptime(bt_config.start_date, "%Y-%m-%d").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        # Default: 30 days ago
+        start_dt = datetime.now(timezone.utc) - timedelta(days=30)
+        logger.warning("Invalid start_date, defaulting to 30 days ago: %s", start_dt.date())
+
+    try:
+        end_dt = datetime.strptime(bt_config.end_date, "%Y-%m-%d").replace(
+            hour=23, minute=59, second=59, tzinfo=timezone.utc
+        )
+    except ValueError:
+        end_dt = datetime.now(timezone.utc)
+        logger.warning("Invalid end_date, defaulting to today: %s", end_dt.date())
+
+    symbols = config.symbols
+    timeframes = bt_config.timeframes or [config.timeframe]
+    initial_balance = bt_config.initial_balance
+
+    # Notify start via Telegram
+    if bt_config.send_signals_to_telegram and config.telegram.enabled:
+        send_backtest_start(
+            config.telegram,
+            symbols=symbols,
+            start_date=start_dt.strftime("%Y-%m-%d"),
+            end_date=end_dt.strftime("%Y-%m-%d"),
+            timeframes=timeframes,
+            initial_balance=initial_balance,
+        )
+
+    all_trades: list[BacktestTrade] = []
+    trade_counter = 0
+    running_balance = initial_balance
+
+    for symbol in symbols:
+        for tf_name in timeframes:
+            tf_mt5 = TIMEFRAMES.get(tf_name)
+            if tf_mt5 is None:
+                logger.warning("Unknown timeframe: %s, skipping", tf_name)
+                continue
+
+            tf_minutes = TIMEFRAME_MINUTES.get(tf_name, 1)
+            max_bars_per_trade = max(1, int(config.risk.time_limit_minutes / tf_minutes))
+
+            logger.info(
+                "Backtest: %s / %s | %s → %s",
+                symbol, tf_name,
+                start_dt.strftime("%Y-%m-%d"),
+                end_dt.strftime("%Y-%m-%d"),
+            )
+
+            # Download all historical data for the range
+            rates = _get_rates_range(symbol, tf_mt5, start_dt, end_dt)
+            if not rates:
+                logger.warning("No data for %s/%s, skipping", symbol, tf_name)
+                continue
+
+            df = normalize_rates(rates)
+            if df.empty or len(df) < MIN_BARS_FOR_STRATEGY:
+                logger.warning(
+                    "Insufficient data for %s/%s (%d bars), skipping",
+                    symbol, tf_name, len(df),
+                )
+                continue
+
+            atr_series = calculate_atr(df)
+            pip_value = _pip_value_for_symbol(symbol)
+            lot_size = config.risk.lot_size
+
+            # Select strategy profile
+            active_profile_name, active_profile = select_strategy_profile(
+                config.strategy_profiles
+            )
+            profile_features = apply_profile(config.features, active_profile)
+
+            logger.info(
+                "Backtest data loaded: %s/%s | %d bars | %s → %s",
+                symbol, tf_name, len(df),
+                df.index[0].strftime("%Y-%m-%d %H:%M"),
+                df.index[-1].strftime("%Y-%m-%d %H:%M"),
+            )
+
+            # Send progress notification
+            if bt_config.send_signals_to_telegram and config.telegram.enabled:
+                send_telegram(
+                    config.telegram,
+                    f"⏳ Backtest: {symbol}/{tf_name} | {len(df)} bar analiz ediliyor...",
+                )
+
+            # Track cooldown: skip bars where a trade is already in progress
+            skip_until_index = 0
+
+            # Walk through each bar
+            for idx in range(MIN_BARS_FOR_STRATEGY, len(df) - max_bars_per_trade - 1):
+                if idx < skip_until_index:
+                    continue
+
+                bar_time = df.index[idx].to_pydatetime()
+                if bar_time.tzinfo is None:
+                    bar_time = bar_time.replace(tzinfo=timezone.utc)
+
+                # Build subset for strategy evaluation
+                subset = df.iloc[: idx + 1]
+
+                # Calculate ATR mean for confidence
+                atr_sub = atr_series.iloc[: idx + 1]
+                atr_rolling = atr_sub.rolling(window=50).mean()
+                atr_mean_val = float(atr_rolling.iloc[-1]) if not pd.isna(atr_rolling.iloc[-1]) else 0.0
+                if atr_mean_val == 0.0 and not atr_sub.dropna().empty:
+                    atr_mean_val = float(atr_sub.dropna().mean())
+
+                # Evaluate strategy
+                decision = evaluate_strategy(
+                    subset,
+                    profile_features,
+                    timestamp=bar_time,
+                    score_threshold=0.8,
+                    atr_mean=atr_mean_val,
+                    spread_pips=0.0,
+                    min_confidence_score=config.filters.min_confidence_score,
+                )
+
+                if not decision.should_trade:
+                    continue
+                if decision.trade_direction not in ("long", "short"):
+                    continue
+
+                # Calculate trade parameters
+                entry_price = float(df["close"].iloc[idx])
+                atr_value = float(atr_series.iloc[idx]) if not pd.isna(atr_series.iloc[idx]) else 0.0
+                trend_strength = calculate_trend_strength(subset)
+                regime = detect_market_regime(subset)
+
+                # TP/SL calculation
+                rr_context = SimpleNamespace(
+                    risk=config.risk, trade_direction=decision.trade_direction
+                )
+                tp_price, sl_price = get_dynamic_tp_sl(
+                    entry_price, trend_strength, atr_value, rr_context, symbol=symbol
+                )
+
+                # Fallback if TP/SL equal to entry
+                if tp_price == entry_price or sl_price == entry_price:
+                    if config.risk.use_atr and atr_value > 0:
+                        sl_dist = atr_value * config.risk.atr_multiplier
+                        tp_dist = sl_dist * config.risk.rr_ratio
+                    else:
+                        sl_dist = config.risk.stop_loss_points * pip_value
+                        tp_dist = config.risk.take_profit_points * pip_value
+                    if decision.trade_direction == "long":
+                        tp_price = entry_price + tp_dist
+                        sl_price = entry_price - sl_dist
+                    else:
+                        tp_price = entry_price - tp_dist
+                        sl_price = entry_price + sl_dist
+
+                tp_distance = abs(tp_price - entry_price)
+                sl_distance = abs(entry_price - sl_price)
+                rr_ratio = tp_distance / sl_distance if sl_distance > 0 else 0.0
+
+                # TP feasibility check
+                tp_result = score_tp_feasibility(
+                    subset,
+                    atr_value,
+                    tp_distance,
+                    decision.signals,
+                    bar_time.hour,
+                    trend_strength,
+                )
+                tp_score = float(tp_result["tp_score"])
+                if tp_score < config.filters.min_tp_score:
+                    continue
+
+                # Build signal list
+                signal_list = [
+                    name
+                    for name, active in {
+                        "FVG": decision.signals.fvg,
+                        "Stochastic": decision.signals.stochastic,
+                        "Bollinger": decision.signals.bollinger,
+                        "Volume": decision.signals.volume,
+                        "Breakout": decision.signals.breakout,
+                    }.items()
+                    if active
+                ]
+
+                # Send signal to Telegram
+                if bt_config.send_signals_to_telegram and config.telegram.enabled:
+                    send_backtest_signal(
+                        config.telegram,
+                        symbol=symbol,
+                        direction=decision.trade_direction,
+                        entry_price=entry_price,
+                        tp_price=tp_price,
+                        sl_price=sl_price,
+                        score=decision.score,
+                        confidence=decision.confidence_score,
+                        signals=signal_list,
+                        timeframe=tf_name,
+                        bar_time=bar_time,
+                        atr=atr_value,
+                        trend_strength=trend_strength,
+                        market_regime=regime.name if hasattr(regime, "name") else str(regime),
+                        rr_ratio=rr_ratio,
+                        tp_distance=tp_distance,
+                        sl_distance=sl_distance,
+                    )
+
+                # Simulate the trade
+                result, duration, profit_price, exit_price = _simulate_trade(
+                    df,
+                    idx,
+                    decision.trade_direction,
+                    tp_price,
+                    sl_price,
+                    max_bars_per_trade,
+                    tf_minutes,
+                )
+
+                profit_pips = profit_price / pip_value if pip_value > 0 else 0.0
+                # Simple profit USD: lot * contract_size * profit_price
+                # For GOLD: 1 lot = 100 oz, pip = $0.01
+                # profit_usd = lot_size * profit_price * 100 (standard gold)
+                profit_usd = lot_size * profit_price * 100
+                running_balance += profit_usd
+
+                trade_counter += 1
+                close_time = bar_time + timedelta(minutes=duration)
+
+                trade = BacktestTrade(
+                    trade_id=trade_counter,
+                    symbol=symbol,
+                    direction=decision.trade_direction,
+                    timeframe=tf_name,
+                    bar_time=bar_time,
+                    entry_price=entry_price,
+                    tp_price=tp_price,
+                    sl_price=sl_price,
+                    exit_price=exit_price,
+                    result=result,
+                    profit_pips=profit_pips,
+                    profit_usd=profit_usd,
+                    duration_min=duration,
+                    score=decision.score,
+                    confidence=decision.confidence_score,
+                    signals=signal_list,
+                    trend_strength=trend_strength,
+                    market_regime=regime.name if hasattr(regime, "name") else str(regime),
+                    rr_ratio=rr_ratio,
+                    atr=atr_value,
+                    close_time=close_time,
+                )
+                all_trades.append(trade)
+
+                # Send trade result to Telegram
+                if bt_config.send_signals_to_telegram and config.telegram.enabled:
+                    send_backtest_trade_result(
+                        config.telegram,
+                        symbol=symbol,
+                        direction=decision.trade_direction,
+                        entry_price=entry_price,
+                        exit_price=exit_price,
+                        result=result,
+                        profit_pips=profit_pips,
+                        profit_usd=profit_usd,
+                        duration_min=duration,
+                        bar_time=close_time,
+                        signals=signal_list,
+                        running_balance=running_balance,
+                    )
+
+                # Skip forward past trade duration to avoid overlapping trades
+                bars_used = max(1, int(duration / tf_minutes)) if tf_minutes > 0 else 1
+                skip_until_index = idx + bars_used + 1
+
+                logger.info(
+                    "BT #%d | %s %s %s | %s | %.2f → %.2f | %s%+.1f pip ($%+.2f) | Bakiye: $%.2f",
+                    trade_counter, symbol, tf_name,
+                    decision.trade_direction.upper(),
+                    bar_time.strftime("%Y-%m-%d %H:%M"),
+                    entry_price, exit_price,
+                    "✅" if result == "tp" else "❌" if result == "sl" else "⏰",
+                    profit_pips, profit_usd, running_balance,
+                )
+
+    # Build result
+    bt_result = BacktestResult(
+        start_date=start_dt.strftime("%Y-%m-%d"),
+        end_date=end_dt.strftime("%Y-%m-%d"),
+        symbols=symbols,
+        timeframes=timeframes,
+        initial_balance=initial_balance,
+        final_balance=running_balance,
+        trades=all_trades,
+    )
+
+    # Generate reports
+    report_dir = Path(bt_config.report_dir)
+    timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    report_text = generate_report_text(bt_result)
+    short_summary = generate_short_summary(bt_result)
+
+    # Save files
+    report_path = report_dir / f"backtest_report_{timestamp_str}.txt"
+    csv_path = report_dir / f"backtest_trades_{timestamp_str}.csv"
+    save_report_text(report_text, report_path)
+    save_trades_csv(all_trades, csv_path)
+
+    logger.info(
+        "Backtest complete: %d trades | WR: %.1f%% | Net: $%.2f | PF: %.2f",
+        bt_result.total_trades,
+        bt_result.win_rate,
+        bt_result.total_profit_usd,
+        bt_result.profit_factor,
+    )
+
+    # Send report to Telegram
+    if bt_config.send_report_to_telegram and config.telegram.enabled:
+        send_backtest_report(config.telegram, report_text)
+        send_backtest_complete(config.telegram, short_summary)
+
+    return bt_result

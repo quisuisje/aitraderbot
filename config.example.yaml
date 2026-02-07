@@ -126,6 +126,20 @@ ai_autonomous:
   circuit_breaker_enabled: true        # Devre kesici aktif
   circuit_breaker_cooldown: 30         # Durdurma suresi (dakika)
 
+# ===== BACKTEST MODU =====
+# Hafta sonlari veya piyasa kapali iken gecmis verileri test eder.
+# Acilip kapatilabilir. Test sirasinda sanal islem sinyallerini
+# ve sonunda detayli raporu Telegram'a gonderir, dosya olusturur.
+backtest:
+  enabled: false                       # Backtest modu ana anahtari (true/false)
+  start_date: "2025-01-01"            # Test baslangic tarihi (YYYY-MM-DD)
+  end_date: "2025-01-31"              # Test bitis tarihi (YYYY-MM-DD)
+  timeframes: ["M5", "M15", "H1"]    # Test edilecek zaman dilimleri
+  initial_balance: 10000.0             # Sanal baslangic bakiyesi ($)
+  report_dir: "logs/backtest_reports"  # Rapor dosyalarinin kaydedilecegi klasor
+  send_signals_to_telegram: true       # Her sanal islemi Telegram'a gonder
+  send_report_to_telegram: true        # Test bitince raporu Telegram'a gonder
+
 telegram:
   enabled: true
   token: "BOT_TOKEN"

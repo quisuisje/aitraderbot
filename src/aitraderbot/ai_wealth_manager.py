@@ -200,13 +200,13 @@ def get_lot_multiplier() -> float:
     if state.today_profit_pips >= state.daily_target_pips:
         dd_mult *= 0.5  # Half size after target reached
 
-    # Daily loss limit approaching? Reduce lot size progressively
-    if state.daily_loss_limit_pips < 0 and state.today_profit_pips < 0:
-        loss_ratio = state.today_profit_pips / state.daily_loss_limit_pips  # 0..1+
-        if loss_ratio >= 0.7:
-            dd_mult *= 0.5
-            logger.info("Wealth: Gunluk kayip limiti yaklasiyor (%.0f pip, %%%d) - lot yariya indirildi",
-                        state.today_profit_pips, loss_ratio * 100)
+    # Daily loss limit approaching? Reduce lot size progressively - DEVRE DISI (gecici olarak kaldirildi)
+    # if state.daily_loss_limit_pips < 0 and state.today_profit_pips < 0:
+    #     loss_ratio = state.today_profit_pips / state.daily_loss_limit_pips  # 0..1+
+    #     if loss_ratio >= 0.7:
+    #         dd_mult *= 0.5
+    #         logger.info("Wealth: Gunluk kayip limiti yaklasiyor (%.0f pip, %%%d) - lot yariya indirildi",
+    #                     state.today_profit_pips, loss_ratio * 100)
 
     return round(dd_mult * compound_mult, 3)
 
@@ -223,14 +223,14 @@ def should_allow_trade() -> tuple[bool, str]:
     state = load_wealth_state()
     _ensure_daily_reset(state)
 
-    # Daily loss limit enforcement
-    if state.today_profit_pips <= state.daily_loss_limit_pips:
-        reason = (
-            f"Gunluk kayip limiti asildi: {state.today_profit_pips:.2f} pip "
-            f"(limit: {state.daily_loss_limit_pips:.2f})"
-        )
-        logger.warning("Wealth Manager: %s - ISLEM ENGELLENDI", reason)
-        return False, reason
+    # Daily loss limit enforcement - DEVRE DISI (gecici olarak kaldirildi)
+    # if state.today_profit_pips <= state.daily_loss_limit_pips:
+    #     reason = (
+    #         f"Gunluk kayip limiti asildi: {state.today_profit_pips:.2f} pip "
+    #         f"(limit: {state.daily_loss_limit_pips:.2f})"
+    #     )
+    #     logger.warning("Wealth Manager: %s - ISLEM ENGELLENDI", reason)
+    #     return False, reason
 
     # Emergency drawdown
     if state.drawdown_level >= 4:

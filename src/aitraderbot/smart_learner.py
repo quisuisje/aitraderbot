@@ -21,11 +21,12 @@ logger = logging.getLogger(__name__)
 
 LEARNER_DB_PATH = Path("smart_learner.json")
 MAX_PATTERNS = 500
-MIN_SAMPLES_FOR_DECISION = 3
-MIN_SAMPLES_FOR_BROAD = 5       # Broader patterns need more samples to be trusted
-MIN_SAMPLES_FOR_TREND_DIR = 10  # Broadest pattern needs even more evidence
-MIN_WIN_RATE_FOR_TRADE = 0.40
+MIN_SAMPLES_FOR_DECISION = 2    # Lowered: learn faster from fewer samples
+MIN_SAMPLES_FOR_BROAD = 3       # Broader patterns need more samples to be trusted
+MIN_SAMPLES_FOR_TREND_DIR = 5   # Broadest pattern needs even more evidence
+MIN_WIN_RATE_FOR_TRADE = 0.38   # Slightly more permissive to not block marginal trades
 ADAPTIVE_THRESHOLD_WINDOW = 20
+RECENCY_DECAY_FACTOR = 0.95     # Recent trades weighted more: 0.95^n decay per trade age
 
 
 @dataclass
@@ -119,29 +120,59 @@ def build_fingerprint(
 
 
 def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
-    """Get trade recommendation based on historical pattern matching."""
+    """Get trade recommendation based on historical pattern matching.
+
+    Enhanced with:
+    - Fuzzy signal combo matching (partial overlap scoring)
+    - Recency-weighted win rate (recent trades matter more)
+    - Multi-level pattern aggregation for more reliable data
+    """
     db = _load_db()
     patterns = db.get("patterns", {})
+    recent_trades = db.get("recent_trades", [])
 
     # Try exact match first, then broader patterns
     exact = patterns.get(fingerprint.key)
     broad = patterns.get(fingerprint.broad_key)
     trend_dir = patterns.get(fingerprint.trend_direction_key)
 
+    # NEW: Fuzzy signal combo matching - find patterns with overlapping signals
+    fuzzy_match = _fuzzy_signal_match(fingerprint, patterns)
+
     # Pick best available pattern data (broader patterns need more samples)
+    win_rate = None
+    samples = 0
+    pattern_level = "none"
+    avg_tp_mult = 1.0
+    avg_sl_mult = 1.0
+
     if exact and exact.get("total", 0) >= MIN_SAMPLES_FOR_DECISION:
         win_rate = exact["tp"] / exact["total"]
         samples = exact["total"]
         pattern_level = "exact"
+        avg_tp_mult = exact.get("avg_tp_mult", 1.0)
+        avg_sl_mult = exact.get("avg_sl_mult", 1.0)
+    elif fuzzy_match and fuzzy_match["samples"] >= MIN_SAMPLES_FOR_DECISION:
+        # Fuzzy match: patterns with similar (overlapping) signal combos
+        win_rate = fuzzy_match["win_rate"]
+        samples = fuzzy_match["samples"]
+        pattern_level = f"fuzzy({fuzzy_match['overlap_pct']:.0f}%)"
+        avg_tp_mult = fuzzy_match.get("avg_tp_mult", 1.0)
+        avg_sl_mult = fuzzy_match.get("avg_sl_mult", 1.0)
     elif broad and broad.get("total", 0) >= MIN_SAMPLES_FOR_BROAD:
         win_rate = broad["tp"] / broad["total"]
         samples = broad["total"]
         pattern_level = "broad"
+        avg_tp_mult = broad.get("avg_tp_mult", 1.0)
+        avg_sl_mult = broad.get("avg_sl_mult", 1.0)
     elif trend_dir and trend_dir.get("total", 0) >= MIN_SAMPLES_FOR_TREND_DIR:
         win_rate = trend_dir["tp"] / trend_dir["total"]
         samples = trend_dir["total"]
         pattern_level = "trend_dir"
-    else:
+        avg_tp_mult = trend_dir.get("avg_tp_mult", 1.0)
+        avg_sl_mult = trend_dir.get("avg_sl_mult", 1.0)
+
+    if win_rate is None:
         # Not enough data yet - allow the trade to collect data
         return TradeRecommendation(
             should_trade=True,
@@ -153,12 +184,15 @@ def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
             suggested_sl_multiplier=1.0,
         )
 
-    # Adaptive TP/SL multipliers based on pattern stats
-    avg_tp_mult = exact.get("avg_tp_mult", 1.0) if exact else broad.get("avg_tp_mult", 1.0) if broad else 1.0
-    avg_sl_mult = exact.get("avg_sl_mult", 1.0) if exact else broad.get("avg_sl_mult", 1.0) if broad else 1.0
+    # NEW: Apply recency weighting to adjust win_rate
+    # Recent outcomes matter more than old ones
+    recency_wr = _recency_weighted_win_rate(fingerprint, recent_trades)
+    if recency_wr is not None:
+        # Blend: 60% recency-weighted, 40% raw pattern win rate
+        win_rate = win_rate * 0.4 + recency_wr * 0.6
 
     # Decision logic
-    if win_rate >= 0.65 and samples >= 5:
+    if win_rate >= 0.60 and samples >= 3:
         return TradeRecommendation(
             should_trade=True,
             confidence=min(win_rate * 100, 95.0),
@@ -171,7 +205,7 @@ def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
     elif win_rate >= MIN_WIN_RATE_FOR_TRADE:
         return TradeRecommendation(
             should_trade=True,
-            confidence=win_rate * 80,
+            confidence=win_rate * 85,
             reason=f"Kabul edilebilir pattern ({pattern_level}): %{win_rate*100:.0f} basari, {samples} ornek",
             pattern_win_rate=win_rate,
             pattern_samples=samples,
@@ -268,9 +302,10 @@ def record_outcome(
         "profit_pips": profit_pips,
         "mfe": max_favorable_excursion,
     })
-    # Keep only recent window
-    if len(recent) > ADAPTIVE_THRESHOLD_WINDOW * 3:
-        db["recent_trades"] = recent[-ADAPTIVE_THRESHOLD_WINDOW * 3:]
+    # Keep only recent window (200 trades for better recency analysis)
+    _max_recent = max(200, ADAPTIVE_THRESHOLD_WINDOW * 3)
+    if len(recent) > _max_recent:
+        db["recent_trades"] = recent[-_max_recent:]
 
     # Prune old patterns if too many
     if len(patterns) > MAX_PATTERNS:
@@ -444,6 +479,132 @@ def get_learner_stats() -> dict[str, Any]:
         "adaptive_confidence": get_adaptive_confidence_threshold(),
         "adaptive_score": get_adaptive_score_threshold(),
     }
+
+
+def _fuzzy_signal_match(
+    fingerprint: MarketFingerprint,
+    patterns: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Find patterns with overlapping signal combinations.
+
+    Instead of requiring an exact signal combo match, find patterns that share
+    the same trend/volatility/rsi_zone/session/direction but have overlapping
+    (not identical) signal combos. Weight by overlap percentage.
+
+    This solves the "too many unique patterns" problem where each exact combo
+    gets too few samples.
+    """
+    target_signals = set(fingerprint.signal_combo.split("+")) if fingerprint.signal_combo != "none" else set()
+    if not target_signals:
+        return None
+
+    # Build the prefix to match (everything except signal_combo)
+    prefix = fingerprint.broad_key  # "trend|vol|rsi|session|direction"
+
+    best_overlap = 0.0
+    aggregated_tp = 0
+    aggregated_total = 0
+    aggregated_tp_mult = 0.0
+    aggregated_sl_mult = 0.0
+    tp_mult_count = 0
+
+    for key, data in patterns.items():
+        # Only match patterns at the exact level (6 parts = has signal combo)
+        parts = key.split("|")
+        if len(parts) != 6:
+            continue
+        pattern_prefix = "|".join(parts[:5])
+        if pattern_prefix != prefix:
+            continue
+
+        pattern_signals = set(parts[5].split("+"))
+        if not pattern_signals or pattern_signals == {"none"}:
+            continue
+
+        # Calculate signal overlap (Jaccard-like)
+        intersection = target_signals & pattern_signals
+        union = target_signals | pattern_signals
+        if not union:
+            continue
+        overlap = len(intersection) / len(union)
+
+        if overlap < 0.3:
+            continue  # Skip patterns with <30% overlap
+
+        total = data.get("total", 0)
+        if total < 1:
+            continue
+
+        # Weight contribution by overlap percentage
+        weight = overlap * total  # More overlap + more data = more contribution
+        aggregated_tp += data.get("tp", 0) * overlap
+        aggregated_total += total * overlap
+        if data.get("tp", 0) > 0:
+            aggregated_tp_mult += data.get("avg_tp_mult", 1.0) * weight
+            aggregated_sl_mult += data.get("avg_sl_mult", 1.0) * weight
+            tp_mult_count += weight
+        best_overlap = max(best_overlap, overlap)
+
+    if aggregated_total < MIN_SAMPLES_FOR_DECISION:
+        return None
+
+    effective_samples = int(aggregated_total)
+    fuzzy_wr = aggregated_tp / aggregated_total if aggregated_total > 0 else 0.5
+
+    return {
+        "win_rate": round(fuzzy_wr, 3),
+        "samples": effective_samples,
+        "overlap_pct": best_overlap * 100,
+        "avg_tp_mult": round(aggregated_tp_mult / tp_mult_count, 2) if tp_mult_count > 0 else 1.0,
+        "avg_sl_mult": round(aggregated_sl_mult / tp_mult_count, 2) if tp_mult_count > 0 else 1.0,
+    }
+
+
+def _recency_weighted_win_rate(
+    fingerprint: MarketFingerprint,
+    recent_trades: list[dict[str, Any]],
+) -> float | None:
+    """Calculate a recency-weighted win rate for the fingerprint's broad pattern.
+
+    Recent trades get exponentially higher weight. A trade from 5 trades ago
+    weighs RECENCY_DECAY_FACTOR^5 = ~0.77x compared to the most recent one.
+
+    This makes the AI adapt faster to changing market conditions.
+    """
+    # Match trades by broad key (trend|vol|rsi|session|direction)
+    broad_key = fingerprint.broad_key
+    relevant = [
+        t for t in recent_trades
+        if t.get("result") in ("tp", "sl")
+        and t.get("fingerprint_key", "").startswith(broad_key)
+    ]
+
+    # If not enough exact broad matches, try matching just trend+direction
+    if len(relevant) < 3:
+        trend_dir_key = fingerprint.trend_direction_key
+        relevant = [
+            t for t in recent_trades
+            if t.get("result") in ("tp", "sl")
+            and t.get("fingerprint_key", "").split("|")[0] == fingerprint.trend
+            and fingerprint.direction in t.get("fingerprint_key", "")
+        ]
+
+    if len(relevant) < 2:
+        return None
+
+    # Weight: most recent = highest weight
+    weighted_tp = 0.0
+    weighted_total = 0.0
+    for i, trade in enumerate(reversed(relevant)):  # Most recent first
+        weight = RECENCY_DECAY_FACTOR ** i
+        weighted_total += weight
+        if trade.get("result") == "tp":
+            weighted_tp += weight
+
+    if weighted_total < 1.0:
+        return None
+
+    return round(weighted_tp / weighted_total, 3)
 
 
 def _detect_session(timestamp: datetime | None) -> str:

@@ -867,25 +867,42 @@ def _ai_determine_direction(
         if strategy_direction in ("long", "short"):
             scores[strategy_direction] -= 5
 
-    # Factor 6.5: HISTORICAL REASONING (NEW - weight: 15%)
-    # Use past trade outcomes to guide direction decisions
+    # Factor 6.5: HISTORICAL REASONING (ENHANCED - weight: 20%)
+    # Use past trade outcomes to guide direction decisions MORE aggressively
     if hr.get("has_data"):
         _hr_win_rate = hr.get("condition_win_rate", 0.5)
         _hr_direction_wr = hr.get("direction_win_rate", 0.5)
         _hr_samples = hr.get("sample_count", 0)
 
-        if _hr_samples >= 5:
-            # If this direction historically wins well, boost it
-            if _hr_direction_wr >= 0.6 and strategy_direction in ("long", "short"):
-                scores[strategy_direction] += min((_hr_direction_wr - 0.5) * 30, 15)
-            # If this direction historically loses, penalize it
-            elif _hr_direction_wr < 0.35 and strategy_direction in ("long", "short"):
-                scores[strategy_direction] -= min((0.5 - _hr_direction_wr) * 20, 10)
+        if _hr_samples >= 3:  # Lowered from 5: start learning earlier
+            # If this direction historically wins well, boost it strongly
+            if _hr_direction_wr >= 0.55 and strategy_direction in ("long", "short"):
+                boost = min((_hr_direction_wr - 0.45) * 45, 20)  # Up to 20 points
+                scores[strategy_direction] += boost
+            # If this direction historically loses, penalize it strongly
+            elif _hr_direction_wr < 0.40 and strategy_direction in ("long", "short"):
+                penalty = min((0.5 - _hr_direction_wr) * 30, 15)  # Up to 15 points
+                scores[strategy_direction] -= penalty
 
             # If this overall condition is bad, reduce both
-            if _hr_win_rate < 0.3 and _hr_samples >= 10:
-                scores["long"] *= 0.8
-                scores["short"] *= 0.8
+            if _hr_win_rate < 0.35 and _hr_samples >= 5:
+                scores["long"] *= 0.75
+                scores["short"] *= 0.75
+
+        # NEW: Learn from best/worst signals in this condition
+        best_sigs = hr.get("best_signals", [])
+        worst_sigs = hr.get("worst_signals", [])
+        if best_sigs and strategy_direction in ("long", "short"):
+            # Check how many of our active signals are historically good
+            active_set = set(s.lower() for s in (signals.fvg and ["fvg"] or [])
+                            + (signals.stochastic and ["stochastic"] or [])
+                            + (signals.bollinger and ["bollinger"] or [])
+                            + (signals.volume and ["volume"] or [])
+                            + (signals.breakout and ["breakout"] or []))
+            good_overlap = len(active_set & set(best_sigs))
+            bad_overlap = len(active_set & set(worst_sigs))
+            scores[strategy_direction] += good_overlap * 3  # +3 per good signal
+            scores[strategy_direction] -= bad_overlap * 4   # -4 per bad signal
 
     # Factor 7: Trap analysis direction (weight: 8%)
     if analysis.trap_analysis and analysis.trap_analysis.has_traps:
@@ -994,18 +1011,42 @@ def _calculate_ai_confidence(
     else:
         components.append(40 * 0.10)
 
-    # 7. Historical reasoning bonus/penalty (NEW - weight: up to ±12)
-    # This is where past trade lessons directly affect confidence
+    # 7. Historical reasoning bonus/penalty (ENHANCED - weight: up to ±20)
+    # This is the CORE mechanism for "learning from past trades"
     hr_adjustment = 0.0
-    if hr.get("has_data") and hr.get("sample_count", 0) >= 5:
-        hr_adjustment = hr.get("confidence_adjustment", 0.0)
-        # If TP miss rate is high, slightly reduce confidence to encourage caution
-        if hr.get("tp_miss_rate", 0) > 0.15:
+    if hr.get("has_data") and hr.get("sample_count", 0) >= 3:  # Lowered from 5
+        hr_adjustment = hr.get("confidence_adjustment", 0.0) * 1.5  # 50% stronger
+
+        # If TP miss rate is high, reduce confidence more aggressively
+        _tp_miss = hr.get("tp_miss_rate", 0)
+        if _tp_miss > 0.20:
+            hr_adjustment -= 6  # Significant miss rate = be more cautious
+        elif _tp_miss > 0.10:
             hr_adjustment -= 3
+
         # If condition has high average MFE but low win rate, trades reach TP vicinity
         # but don't close in profit - this is an exit problem, not entry problem
-        if hr.get("avg_mfe", 0) > 0.5 and hr.get("condition_win_rate", 0.5) < 0.5:
-            hr_adjustment += 3  # Entry is OK, exit needs aggressive management
+        _avg_mfe = hr.get("avg_mfe", 0)
+        _cond_wr = hr.get("condition_win_rate", 0.5)
+        if _avg_mfe > 0.5 and _cond_wr < 0.5:
+            hr_adjustment += 5  # Entry is OK, exit needs aggressive management
+
+        # NEW: Direction-specific win rate strongly affects confidence
+        _dir_wr = hr.get("direction_win_rate", 0.5)
+        _dir_samples = hr.get("sample_count", 0)
+        if _dir_samples >= 3:
+            if _dir_wr >= 0.65:
+                hr_adjustment += min((_dir_wr - 0.5) * 50, 15)  # Up to +15
+            elif _dir_wr < 0.35:
+                hr_adjustment -= min((0.5 - _dir_wr) * 50, 15)  # Up to -15
+
+        # NEW: If aggressive protection is needed, slightly boost confidence
+        # (the exit strategy will handle it, so entry is fine)
+        if hr.get("aggressive_protection_needed"):
+            hr_adjustment += 2
+
+        # Cap the adjustment
+        hr_adjustment = max(-20, min(20, hr_adjustment))
 
     # 8. Volatility penalty
     vol_penalty = 0
@@ -1204,8 +1245,10 @@ def _build_historical_reasoning(
     completed = tp_count + sl_count
     condition_wr = tp_count / completed if completed > 0 else 0.5
 
-    # Get direction-specific performance
+    # Get direction-specific performance (multi-level matching for better data)
     recent_trades = memory.get_recent_trades(200)
+
+    # Level 1: exact match (regime+session+direction)
     dir_trades = [
         t for t in recent_trades
         if t.get("regime") == regime
@@ -1213,6 +1256,28 @@ def _build_historical_reasoning(
         and t.get("direction") == direction
         and t.get("result") in ("tp", "sl")
     ]
+
+    # Level 2: regime+direction (ignore session) - if not enough exact matches
+    if len(dir_trades) < 3:
+        dir_trades_broad = [
+            t for t in recent_trades
+            if t.get("regime") == regime
+            and t.get("direction") == direction
+            and t.get("result") in ("tp", "sl")
+        ]
+        if len(dir_trades_broad) >= 3:
+            dir_trades = dir_trades_broad
+
+    # Level 3: direction only (last resort) - if still not enough
+    if len(dir_trades) < 3:
+        dir_trades_dir_only = [
+            t for t in recent_trades
+            if t.get("direction") == direction
+            and t.get("result") in ("tp", "sl")
+        ]
+        if len(dir_trades_dir_only) >= 5:
+            dir_trades = dir_trades_dir_only
+
     dir_tp = sum(1 for t in dir_trades if t["result"] == "tp")
     dir_total = len(dir_trades)
     dir_wr = dir_tp / dir_total if dir_total > 0 else 0.5
@@ -1230,31 +1295,46 @@ def _build_historical_reasoning(
     exit_aggressive = exit_intel.get("aggressive_protection", False) if exit_intel.get("has_data") else False
     exit_miss_rate = exit_intel.get("tp_miss_rate", 0.0) if exit_intel.get("has_data") else 0.0
 
-    # Build lessons learned
+    # Build lessons learned (lower thresholds = learn faster)
     lessons = []
-    if dir_total >= 5 and dir_wr >= 0.6:
+    if dir_total >= 3 and dir_wr >= 0.55:
         lessons.append(f"{direction.upper()} bu kosulda guclu: %{dir_wr*100:.0f} basari ({dir_total} islem)")
-    elif dir_total >= 5 and dir_wr < 0.35:
+    elif dir_total >= 3 and dir_wr < 0.40:
         lessons.append(f"{direction.upper()} bu kosulda zayif: %{dir_wr*100:.0f} basari ({dir_total} islem)")
 
-    if tp_miss_rate > 0.15:
+    if tp_miss_rate > 0.10:
         lessons.append(f"TP kacirma orani yuksek: %{tp_miss_rate*100:.0f} - erken kar alma onerilir")
-    if avg_mfe > 0.5 and condition_wr < 0.5:
+    if avg_mfe > 0.40 and condition_wr < 0.50:
         lessons.append(f"Islemler TP'ye yaklasip donuyor (ort MFE: %{avg_mfe*100:.0f}) - trailing gerekli")
     if best_signals:
         lessons.append(f"En iyi sinyaller: {', '.join(best_signals)}")
     if worst_signals:
         lessons.append(f"Kotu sinyaller: {', '.join(worst_signals)}")
 
-    # Compute a historical confidence adjustment
+    # NEW: Check for consecutive loss patterns
+    _recent_dir = [t for t in dir_trades[-10:]]  # Last 10 matching trades
+    if len(_recent_dir) >= 3:
+        _last3_results = [t.get("result") for t in _recent_dir[-3:]]
+        if all(r == "sl" for r in _last3_results):
+            lessons.append("SON 3 ISLEM SL - Bu kosulda dikkatli ol!")
+            confidence_adjustment -= 5
+        elif all(r == "tp" for r in _last3_results):
+            lessons.append("Son 3 islem TP - Momentum devam ediyor")
+            confidence_adjustment += 3
+
+    # Compute a historical confidence adjustment (ENHANCED)
     # Positive = past data suggests this is a good trade
     # Negative = past data suggests caution
+    # Larger range and lower sample requirements for faster adaptation
     confidence_adjustment = 0.0
-    if dir_total >= 5:
-        if dir_wr >= 0.65:
-            confidence_adjustment = min((dir_wr - 0.5) * 40, 10)
-        elif dir_wr < 0.35:
-            confidence_adjustment = max((dir_wr - 0.5) * 40, -10)
+    if dir_total >= 3:  # Lowered from 5: learn faster
+        if dir_wr >= 0.55:
+            confidence_adjustment = min((dir_wr - 0.45) * 50, 15)  # Stronger +boost
+        elif dir_wr < 0.40:
+            confidence_adjustment = max((dir_wr - 0.5) * 50, -15)  # Stronger -penalty
+    # Also factor in the overall condition win rate
+    if completed >= 5 and condition_wr < 0.35:
+        confidence_adjustment -= 5  # This entire condition is problematic
 
     result = {
         "has_data": True,

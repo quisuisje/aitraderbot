@@ -47,6 +47,8 @@ from .tp_scorer import score_tp_feasibility
 from .notifier import send_telegram
 from .smart_learner import build_fingerprint, record_outcome as record_learner_outcome
 from .ai_memory import AIMemory, TradeRecord
+from .ai_brain import ai_evaluate_trade, AITradeDecision
+from .indicators import evaluate_indicators
 
 logger = logging.getLogger(__name__)
 
@@ -418,6 +420,79 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     if active
                 ]
 
+                # === AI BRAIN EVALUATION IN BACKTEST ===
+                # Run the same AI brain evaluation as live trading so that
+                # backtest learning reflects what the AI would actually do.
+                ai_bt_decision: AITradeDecision | None = None
+                ai_bt_confidence = 0.0
+                ai_bt_tp_mult = 1.0
+                ai_bt_sl_mult = 1.0
+                ai_bt_lot_mult = 1.0
+                try:
+                    ai_bt_decision = ai_evaluate_trade(
+                        df=subset,
+                        symbol=symbol,
+                        current_price=entry_price,
+                        spread_pips=0.0,
+                        signals=decision.signals,
+                        strategy_score=decision.score,
+                        strategy_direction=decision.trade_direction,
+                        confidence_score=decision.confidence_score,
+                        active_signals=signal_list,
+                        timestamp=bar_time,
+                        config=config,
+                    )
+                    if ai_bt_decision:
+                        ai_bt_confidence = ai_bt_decision.confidence
+                        ai_bt_tp_mult = ai_bt_decision.tp_multiplier
+                        ai_bt_sl_mult = ai_bt_decision.sl_multiplier
+                        ai_bt_lot_mult = ai_bt_decision.lot_multiplier
+                        # If AI brain rejects the trade, skip it (same as live)
+                        if not ai_bt_decision.should_trade:
+                            logger.debug(
+                                "BT AI Brain REDDETTI: %s | %s",
+                                bar_time.strftime("%Y-%m-%d %H:%M"),
+                                ai_bt_decision.reason_text[:100],
+                            )
+                            continue
+                        # Use AI's direction if different
+                        if ai_bt_decision.direction in ("long", "short"):
+                            decision = type(decision)(
+                                should_trade=decision.should_trade,
+                                reason=decision.reason,
+                                score=decision.score,
+                                confidence_score=decision.confidence_score,
+                                signals=decision.signals,
+                                trade_direction=ai_bt_decision.direction,
+                                trade_power_index=decision.trade_power_index,
+                                market_regime=decision.market_regime,
+                                active_signals=decision.active_signals,
+                            )
+                            # Recalculate TP/SL with AI multipliers
+                            if not (ns_active and ns_tf_params):
+                                _ai_atr = atr_value * ai_bt_tp_mult
+                                rr_context = SimpleNamespace(
+                                    risk=config.risk,
+                                    trade_direction=ai_bt_decision.direction,
+                                )
+                                tp_price, sl_price = get_dynamic_tp_sl(
+                                    entry_price, trend_strength, _ai_atr,
+                                    rr_context, symbol=symbol,
+                                )
+                                # Correct SL for AI multiplier
+                                if ai_bt_sl_mult != ai_bt_tp_mult and ai_bt_tp_mult > 0:
+                                    _sl_dist = abs(entry_price - sl_price)
+                                    _corrected = _sl_dist * (ai_bt_sl_mult / ai_bt_tp_mult)
+                                    if ai_bt_decision.direction == "long":
+                                        sl_price = entry_price - _corrected
+                                    else:
+                                        sl_price = entry_price + _corrected
+                                tp_distance = abs(tp_price - entry_price)
+                                sl_distance = abs(entry_price - sl_price)
+                                rr_ratio = tp_distance / sl_distance if sl_distance > 0 else 0.0
+                except Exception as _ai_exc:
+                    logger.debug("BT AI Brain evaluation failed: %s", _ai_exc)
+
                 # Send signal to Telegram
                 if bt_config.send_signals_to_telegram and config.telegram.enabled:
                     send_backtest_signal(
@@ -567,10 +642,10 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     confidence_score=decision.confidence_score,
                     total_score=decision.score,
                     tp_score=tp_score,
-                    ai_confidence=0.0,
-                    ai_lot_multiplier=1.0,
-                    ai_tp_multiplier=1.0,
-                    ai_sl_multiplier=1.0,
+                    ai_confidence=ai_bt_confidence,
+                    ai_lot_multiplier=ai_bt_lot_mult,
+                    ai_tp_multiplier=ai_bt_tp_mult,
+                    ai_sl_multiplier=ai_bt_sl_mult,
                     max_favorable_excursion=mfe,
                     max_adverse_excursion=mae,
                     peak_profit_pips=abs(profit_price / pip_value) * mfe if pip_value > 0 else 0.0,

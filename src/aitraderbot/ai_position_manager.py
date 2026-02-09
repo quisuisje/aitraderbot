@@ -79,9 +79,12 @@ def evaluate_position(
         profit_lock_pct = ei.get("recommended_profit_lock_pct", 0.5)
         tp_miss_rate = ei.get("tp_miss_rate", 0.0)
     else:
-        aggressive_mode = False
-        profit_lock_pct = 0.5
-        tp_miss_rate = 0.0
+        # CRITICAL FIX: Default to aggressive protection when we have NO data
+        # It's better to protect profits aggressively and learn than to lose them
+        aggressive_mode = True  # Changed from False - protect by default
+        profit_lock_pct = 0.60  # Changed from 0.5 - lock more profit by default
+        tp_miss_rate = 0.15     # Assume moderate miss rate until data says otherwise
+        trailing_activation = min(trailing_activation, 0.25)  # Trail earlier by default
 
     # ====================================================================
     # PRIORITY 1: Emergency exits (highest urgency)
@@ -150,7 +153,7 @@ def evaluate_position(
     # If this pattern has high TP miss rate, take profit earlier
     # Lowered thresholds: close at 50% if aggressive, 55% otherwise
     # ====================================================================
-    if aggressive_mode and tp_miss_rate > 0.10 and progress >= 0.50:
+    if aggressive_mode and tp_miss_rate > 0.08 and progress >= 0.45:
         return PositionAction(
             action="close",
             new_sl=None,
@@ -160,7 +163,7 @@ def evaluate_position(
             ),
             urgency=78.0,
         )
-    elif tp_miss_rate > 0.15 and progress >= 0.55:
+    elif tp_miss_rate > 0.12 and progress >= 0.50:
         # Even without aggressive mode, close if TP miss rate is high
         return PositionAction(
             action="close",
@@ -170,6 +173,17 @@ def evaluate_position(
                 f"ilerleme {progress*100:.0f}% - gecmis veriden ogrenildi"
             ),
             urgency=76.0,
+        )
+    elif aggressive_mode and progress >= 0.55:
+        # In aggressive mode, always close at 55% regardless of miss rate
+        return PositionAction(
+            action="close",
+            new_sl=None,
+            reason=(
+                f"Agresif kar alma: ilerleme {progress*100:.0f}% - "
+                f"kari korumak icin kapat"
+            ),
+            urgency=74.0,
         )
 
     # ====================================================================
@@ -200,7 +214,7 @@ def evaluate_position(
     # ====================================================================
     # PRIORITY 7: Earlier breakeven (lowered further)
     # ====================================================================
-    be_threshold = 0.20 if aggressive_mode else 0.25
+    be_threshold = 0.15 if aggressive_mode else 0.20
     if progress >= be_threshold and not _is_sl_at_breakeven(is_long, open_price, sl_price):
         buffer = tp_distance * 0.03
         new_sl = open_price + buffer if is_long else open_price - buffer
@@ -266,7 +280,7 @@ def evaluate_position(
     # PRIORITY 10: Stagnation detection (NEW)
     # If trade has been open too long with little progress, cut losses or lock profit
     # ====================================================================
-    if time_ratio >= 0.7 and abs(progress) < 0.1:
+    if time_ratio >= 0.6 and abs(progress) < 0.15:
         # Trade is stagnating - not going anywhere
         if progress > 0:
             buffer = tp_distance * 0.02
@@ -275,9 +289,17 @@ def evaluate_position(
                 return PositionAction(
                     action="move_sl",
                     new_sl=new_sl,
-                    reason=f"Stagnasyon: %70 sure gecti, ilerleme yok - breakeven",
+                    reason=f"Stagnasyon: %{time_ratio*100:.0f} sure gecti, ilerleme yok - breakeven",
                     urgency=45.0,
                 )
+        elif time_ratio >= 0.8 and progress <= 0:
+            # 80% of time used, not even at breakeven - cut it
+            return PositionAction(
+                action="close",
+                new_sl=None,
+                reason=f"Stagnasyon: %{time_ratio*100:.0f} sure gecti, ilerleme yok, zararda - kapat",
+                urgency=55.0,
+            )
 
     # Default: hold
     return PositionAction(
@@ -307,8 +329,8 @@ def _check_profit_decay(
 
     Thresholds have been tightened significantly to catch reversals earlier.
     """
-    if peak_progress <= 0.10:
-        return None  # Never had meaningful profit
+    if peak_progress <= 0.08:
+        return None  # Never had meaningful profit (lowered from 0.10)
 
     tp_distance = abs(tp_price - open_price)
     if tp_distance <= 0:
@@ -354,9 +376,9 @@ def _check_profit_decay(
                 urgency=90.0,
             )
 
-    # CASE 1: Had significant profit (>=50% to TP) and lost more than 20% of peak
-    # Lowered from 60%/30% to catch reversals earlier
-    if peak_progress >= 0.5 and decay >= 0.20:
+    # CASE 1: Had significant profit (>=40% to TP) and lost more than 15% of peak
+    # Lowered from 50%/20% to catch reversals earlier
+    if peak_progress >= 0.40 and decay >= 0.15:
         if progress > 0:
             return PositionAction(
                 action="close",
@@ -378,10 +400,10 @@ def _check_profit_decay(
                 urgency=85.0,
             )
 
-    # CASE 2: Had good profit (>=35% to TP) and losing momentum
+    # CASE 2: Had good profit (>=25% to TP) and losing momentum
     # Lock the remaining profit aggressively
-    # Lowered from 40%/15% to 35%/12%
-    if peak_progress >= 0.35 and decay >= 0.12 and progress > 0:
+    # Lowered from 35%/12% to 25%/10%
+    if peak_progress >= 0.25 and decay >= 0.10 and progress > 0:
         lock_ratio = max(profit_lock_pct, 0.65) if aggressive_mode else max(profit_lock_pct, 0.55)
         if is_long:
             new_sl = open_price + current_profit_distance * lock_ratio
@@ -403,8 +425,8 @@ def _check_profit_decay(
         )
 
     # CASE 3: Any profit with decay - tighten SL to breakeven
-    # Lowered from 25%/15% to 20%/10%
-    if peak_progress >= 0.20 and decay >= 0.10 and progress > 0:
+    # Lowered from 20%/10% to 15%/8%
+    if peak_progress >= 0.15 and decay >= 0.08 and progress > 0:
         if not _is_sl_at_breakeven(is_long, open_price, sl_price):
             buffer = tp_distance * 0.02
             new_sl = open_price + buffer if is_long else open_price - buffer
@@ -628,13 +650,15 @@ def _calculate_trailing_sl(
     # At high progress, lock much more aggressively
     # This is critical to prevent "TP olacak islemleri kaciyor"
     if progress >= 0.85:
-        trail_pct = max(trail_pct, 0.80)  # Lock 80% near TP
+        trail_pct = max(trail_pct, 0.85)  # Lock 85% near TP
     elif progress >= 0.7:
-        trail_pct = max(trail_pct, 0.65)  # Lock 65% at 70%+
+        trail_pct = max(trail_pct, 0.75)  # Lock 75% at 70%+
     elif progress >= 0.5:
-        trail_pct = max(trail_pct, 0.50)  # Lock 50% at 50%+
+        trail_pct = max(trail_pct, 0.60)  # Lock 60% at 50%+
     elif progress >= 0.35:
-        trail_pct = max(trail_pct, 0.40)  # Lock 40% at 35%+
+        trail_pct = max(trail_pct, 0.50)  # Lock 50% at 35%+
+    elif progress >= 0.25:
+        trail_pct = max(trail_pct, 0.40)  # Lock 40% at 25%+ (NEW)
 
     # Institutional support = trail more loosely
     if analysis.order_flow:

@@ -340,17 +340,33 @@ class AIMemory:
         return tp / len(completed)
 
     def get_best_signals_for_condition(self, regime: str, session: str) -> dict[str, float]:
-        """Return signal win rates for given market condition."""
+        """Return signal win rates for given market condition.
+
+        Lowered sample requirement to 2 for faster learning.
+        Also falls back to regime-only data if regime+session has insufficient samples.
+        """
         result = {}
         all_signals = ["fvg", "stochastic", "bollinger", "volume", "breakout"]
         for sig in all_signals:
             eff = self.get_signal_effectiveness(sig, regime, session)
             if eff:
                 total = eff.get("tp_when_active", 0) + eff.get("sl_when_active", 0)
-                if total >= 3:
+                if total >= 2:  # Lowered from 3
                     result[sig] = eff["tp_when_active"] / total
                 else:
-                    result[sig] = 0.5  # Not enough data
+                    # Fallback: aggregate across all sessions for this regime
+                    _fallback_tp = 0
+                    _fallback_sl = 0
+                    for _sess in ("london", "ny", "asia", "off"):
+                        _fb_eff = self.get_signal_effectiveness(sig, regime, _sess)
+                        if _fb_eff:
+                            _fallback_tp += _fb_eff.get("tp_when_active", 0)
+                            _fallback_sl += _fb_eff.get("sl_when_active", 0)
+                    _fallback_total = _fallback_tp + _fallback_sl
+                    if _fallback_total >= 3:
+                        result[sig] = _fallback_tp / _fallback_total
+                    else:
+                        result[sig] = 0.5
             else:
                 result[sig] = 0.5
         return result

@@ -295,7 +295,10 @@ def _clear_open_trade(trades: dict[str, dict], symbol: str) -> None:
 
 
 def _record_smart_learner_outcome(trade: dict, result: str, profit_pips: float = 0.0) -> None:
-    """Record trade outcome to smart learner using stored fingerprint keys."""
+    """Record trade outcome to smart learner using stored fingerprint keys.
+
+    Now also passes MFE data so the smart learner can learn exit patterns.
+    """
     fp_key = trade.get("fingerprint_key")
     fp_broad = trade.get("fingerprint_broad_key")
     fp_trend = trade.get("fingerprint_trend_dir_key")
@@ -314,7 +317,12 @@ def _record_smart_learner_outcome(trade: dict, result: str, profit_pips: float =
         direction=parts[4],
         signal_combo=parts[5],
     )
-    record_outcome(fp, result, profit_pips=profit_pips)
+    record_outcome(
+        fp, result,
+        profit_pips=profit_pips,
+        max_favorable_excursion=trade.get("peak_progress", 0.0),
+        peak_profit_pips=trade.get("peak_profit_pips", 0.0),
+    )
 
 
 def _load_last_backtest_time() -> datetime | None:
@@ -1195,6 +1203,23 @@ def run(config_path: str) -> None:
 
                 open_trade = open_trades.get(symbol)
                 if open_trade and tick:
+                    # === TRACK PEAK PROFIT / MFE / MAE on every tick ===
+                    _ot_open_price = open_trade.get("open_price", price)
+                    _ot_tp = open_trade.get("tp", price)
+                    _ot_is_long = open_trade.get("type") == "long"
+                    _ot_tp_dist = abs(_ot_tp - _ot_open_price)
+                    if _ot_tp_dist > 0:
+                        _ot_profit_dist = (price - _ot_open_price) if _ot_is_long else (_ot_open_price - price)
+                        _ot_current_progress = _ot_profit_dist / _ot_tp_dist
+                        _ot_old_peak = open_trade.get("peak_progress", 0.0)
+                        if _ot_current_progress > _ot_old_peak:
+                            open_trade["peak_progress"] = round(_ot_current_progress, 4)
+                            open_trade["peak_profit_pips"] = round(_ot_profit_dist / _pip_value_for_symbol(symbol), 1)
+                        _ot_adverse = max(0.0, -_ot_current_progress)
+                        _ot_old_adverse = open_trade.get("max_adverse_excursion", 0.0)
+                        if _ot_adverse > _ot_old_adverse:
+                            open_trade["max_adverse_excursion"] = round(_ot_adverse, 4)
+
                     # === AI BRAIN POSITION MANAGEMENT ===
                     if config.ai_brain.enabled and open_trade.get("ai_controlled"):
                         _ai_pos_duration = position_duration_minutes_by_symbol.get(symbol, 0.0)
@@ -1870,6 +1895,10 @@ def run(config_path: str) -> None:
                                     "volume_strength": decision.signals.volume_strength,
                                     "rsi_value": decision.signals.rsi_value,
                                     "total_score": candidate.get("total_score", 0.0),
+                                    # MFE/MAE tracking for exit intelligence
+                                    "peak_progress": 0.0,
+                                    "peak_profit_pips": 0.0,
+                                    "max_adverse_excursion": 0.0,
                                 }
                                 open_trades[symbol] = open_trade_payload
                                 _save_open_trades(open_trades)

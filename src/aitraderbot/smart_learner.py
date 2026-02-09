@@ -196,8 +196,13 @@ def record_outcome(
     tp_multiplier: float = 1.0,
     sl_multiplier: float = 1.0,
     profit_pips: float = 0.0,
+    max_favorable_excursion: float = 0.0,
+    peak_profit_pips: float = 0.0,
 ) -> None:
-    """Record trade outcome for pattern learning."""
+    """Record trade outcome for pattern learning.
+
+    Now also tracks MFE (how close trade got to TP) to learn exit patterns.
+    """
     if result not in ("tp", "sl", "timeout"):
         return
 
@@ -210,6 +215,8 @@ def record_outcome(
             "total": 0, "tp": 0, "sl": 0, "timeout": 0,
             "avg_tp_mult": 1.0, "avg_sl_mult": 1.0,
             "total_profit_pips": 0.0,
+            "avg_mfe": 0.0, "tp_miss_count": 0,
+            "avg_peak_profit_pips": 0.0,
         })
         pattern["total"] += 1
         if result == "tp":
@@ -219,6 +226,22 @@ def record_outcome(
         else:
             pattern["timeout"] += 1
         pattern["total_profit_pips"] = pattern.get("total_profit_pips", 0.0) + profit_pips
+
+        # Track MFE (Maximum Favorable Excursion) - running average
+        if max_favorable_excursion > 0:
+            n = pattern["total"]
+            old_avg = pattern.get("avg_mfe", 0.0)
+            pattern["avg_mfe"] = (old_avg * (n - 1) + max_favorable_excursion) / n
+
+        # Track peak profit pips
+        if peak_profit_pips > 0:
+            n = pattern["total"]
+            old_avg = pattern.get("avg_peak_profit_pips", 0.0)
+            pattern["avg_peak_profit_pips"] = (old_avg * (n - 1) + peak_profit_pips) / n
+
+        # Track "TP misses" - trades that got >= 60% to TP but ended as SL
+        if result == "sl" and max_favorable_excursion >= 0.6:
+            pattern["tp_miss_count"] = pattern.get("tp_miss_count", 0) + 1
 
         # Update running average of multipliers for winning trades
         if result == "tp" and pattern["tp"] > 0:
@@ -233,6 +256,7 @@ def record_outcome(
         "fingerprint_key": fingerprint.key,
         "result": result,
         "profit_pips": profit_pips,
+        "mfe": max_favorable_excursion,
     })
     # Keep only recent window
     if len(recent) > ADAPTIVE_THRESHOLD_WINDOW * 3:
@@ -244,9 +268,77 @@ def record_outcome(
 
     _save_db(db)
     logger.info(
-        "Smart learner: %s kaydedildi [%s] pattern=%s",
-        result, fingerprint.key, patterns.get(fingerprint.key, {}),
+        "Smart learner: %s kaydedildi [%s] MFE=%.2f pattern=%s",
+        result, fingerprint.key, max_favorable_excursion,
+        patterns.get(fingerprint.key, {}),
     )
+
+
+def get_exit_recommendation(fingerprint: MarketFingerprint) -> dict[str, Any]:
+    """Get exit strategy recommendation based on historical MFE data for this pattern.
+
+    Returns advice on how aggressively to protect profits for this specific pattern.
+    """
+    db = _load_db()
+    patterns = db.get("patterns", {})
+
+    # Try exact match, then broader
+    for key, min_samples in [
+        (fingerprint.key, MIN_SAMPLES_FOR_DECISION),
+        (fingerprint.broad_key, MIN_SAMPLES_FOR_BROAD),
+        (fingerprint.trend_direction_key, MIN_SAMPLES_FOR_TREND_DIR),
+    ]:
+        pattern = patterns.get(key)
+        if pattern and pattern.get("total", 0) >= min_samples:
+            avg_mfe = pattern.get("avg_mfe", 0.0)
+            tp_miss_count = pattern.get("tp_miss_count", 0)
+            total = pattern.get("total", 1)
+            tp_count = pattern.get("tp", 0)
+            sl_count = pattern.get("sl", 0)
+            win_rate = tp_count / (tp_count + sl_count) if (tp_count + sl_count) > 0 else 0.5
+            tp_miss_rate = tp_miss_count / total if total > 0 else 0.0
+
+            # If this pattern has high TP miss rate, recommend aggressive protection
+            aggressive = tp_miss_rate > 0.15 or (win_rate < 0.45 and avg_mfe > 0.4)
+
+            # Dynamic trailing activation: trail earlier if trades tend to reverse
+            if avg_mfe > 0 and sl_count >= 3:
+                # Trail at 80% of average MFE to catch reversals
+                trail_activation = max(0.15, avg_mfe * 0.6)
+            else:
+                trail_activation = 0.3
+
+            # Profit lock % - higher for patterns that miss TP
+            if aggressive:
+                profit_lock = 0.65
+            elif win_rate >= 0.6:
+                profit_lock = 0.4
+            else:
+                profit_lock = 0.5
+
+            return {
+                "has_data": True,
+                "avg_mfe": round(avg_mfe, 3),
+                "tp_miss_rate": round(tp_miss_rate, 3),
+                "recommended_trail_activation": round(min(trail_activation, 0.5), 3),
+                "recommended_profit_lock": round(profit_lock, 2),
+                "aggressive_protection": aggressive,
+                "win_rate": round(win_rate, 3),
+                "pattern_level": key,
+                "samples": total,
+            }
+
+    return {
+        "has_data": False,
+        "avg_mfe": 0.0,
+        "tp_miss_rate": 0.0,
+        "recommended_trail_activation": 0.3,
+        "recommended_profit_lock": 0.5,
+        "aggressive_protection": False,
+        "win_rate": 0.5,
+        "pattern_level": "none",
+        "samples": 0,
+    }
 
 
 def get_adaptive_confidence_threshold() -> int:

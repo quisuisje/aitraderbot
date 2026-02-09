@@ -39,8 +39,15 @@ def evaluate_position(
     max_duration_minutes: int,
     use_trailing: bool,
     trailing_activation: float,
+    exit_intelligence: dict | None = None,
 ) -> PositionAction:
-    """Evaluate an open position and decide what to do with it."""
+    """Evaluate an open position and decide what to do with it.
+
+    Args:
+        exit_intelligence: Historical pattern data from AI memory/smart learner.
+            Contains recommended_trail_activation, aggressive_protection,
+            recommended_profit_lock_pct, tp_miss_rate, etc.
+    """
     trade_type = open_trade.get("type", "long")
     open_price = open_trade.get("open_price", current_price)
     tp_price = open_trade.get("tp", current_price)
@@ -60,6 +67,26 @@ def evaluate_position(
 
     progress = current_profit_distance / tp_distance  # 0 = entry, 1 = TP, negative = losing
 
+    # Read peak profit from trade (tracked by main loop)
+    peak_progress = open_trade.get("peak_progress", max(progress, 0.0))
+
+    # Apply historical exit intelligence to override defaults
+    ei = exit_intelligence or {}
+    if ei.get("has_data"):
+        # Use pattern-learned trailing activation instead of static value
+        trailing_activation = min(trailing_activation, ei.get("recommended_trail_activation", trailing_activation))
+        aggressive_mode = ei.get("aggressive_protection", False)
+        profit_lock_pct = ei.get("recommended_profit_lock_pct", 0.5)
+        tp_miss_rate = ei.get("tp_miss_rate", 0.0)
+    else:
+        aggressive_mode = False
+        profit_lock_pct = 0.5
+        tp_miss_rate = 0.0
+
+    # ====================================================================
+    # PRIORITY 1: Emergency exits (highest urgency)
+    # ====================================================================
+
     # Emergency exit: market regime changed dramatically
     if _should_emergency_exit(analysis, trade_type, progress):
         return PositionAction(
@@ -69,18 +96,40 @@ def evaluate_position(
             urgency=90.0,
         )
 
-    # === NEW: Trap-based emergency exit ===
+    # Trap-based emergency exit
     trap_exit = _check_trap_exit(analysis, trade_type, progress, current_price)
     if trap_exit is not None:
         return trap_exit
 
-    # === NEW: Order flow reversal exit ===
+    # Order flow reversal exit
     flow_exit = _check_flow_reversal_exit(analysis, trade_type, progress)
     if flow_exit is not None:
         return flow_exit
 
-    # Time-based exit - close only if trade is losing or barely moving.
+    # ====================================================================
+    # PRIORITY 2: Profit decay detection (NEW - critical fix)
+    # If trade reached a high profit and is now falling back, lock profits
+    # ====================================================================
+    profit_decay = _check_profit_decay(
+        is_long, open_price, current_price, tp_price, sl_price,
+        progress, peak_progress, profit_lock_pct, aggressive_mode,
+    )
+    if profit_decay is not None:
+        return profit_decay
+
+    # ====================================================================
+    # PRIORITY 3: Time-based exits
+    # ====================================================================
     time_ratio = elapsed_minutes / max_duration_minutes if max_duration_minutes > 0 else 1.0
+
+    # Time expired + profitable = close with profit (don't risk SL)
+    if time_ratio >= 1.0 and progress > 0.15:
+        return PositionAction(
+            action="close",
+            new_sl=None,
+            reason=f"Sure doldu ({elapsed_minutes:.0f}dk), karda kapat ({progress*100:.0f}%)",
+            urgency=75.0,
+        )
     if time_ratio >= 1.5 and progress < 0.1:
         return PositionAction(
             action="close",
@@ -96,18 +145,37 @@ def evaluate_position(
             urgency=80.0,
         )
 
-    # === NEW: Supply/demand zone-aware trailing ===
+    # ====================================================================
+    # PRIORITY 4: Smart early exit based on historical patterns (NEW)
+    # If this pattern has high TP miss rate, take profit earlier
+    # ====================================================================
+    if aggressive_mode and tp_miss_rate > 0.15 and progress >= 0.6:
+        return PositionAction(
+            action="close",
+            new_sl=None,
+            reason=(
+                f"Akilli erken cikis: Bu patternde TP kacirma orani %{tp_miss_rate*100:.0f}, "
+                f"ilerleme {progress*100:.0f}% - karda kapat"
+            ),
+            urgency=78.0,
+        )
+
+    # ====================================================================
+    # PRIORITY 5: Supply/demand zone-aware trailing
+    # ====================================================================
     zone_trail = _check_zone_based_trailing(
         analysis, is_long, current_price, open_price, tp_price, sl_price, progress
     )
     if zone_trail is not None:
         return zone_trail
 
-    # Trailing stop logic
+    # ====================================================================
+    # PRIORITY 6: Trailing stop logic (improved with lower activation)
+    # ====================================================================
     if use_trailing and progress >= trailing_activation:
         new_sl = _calculate_trailing_sl(
             is_long, open_price, current_price, tp_price, sl_price,
-            progress, analysis
+            progress, analysis, profit_lock_pct,
         )
         if new_sl is not None:
             return PositionAction(
@@ -117,9 +185,12 @@ def evaluate_position(
                 urgency=60.0,
             )
 
-    # Breakeven management
-    if progress >= 0.4 and not _is_sl_at_breakeven(is_long, open_price, sl_price):
-        buffer = tp_distance * 0.05
+    # ====================================================================
+    # PRIORITY 7: Earlier breakeven (lowered from 40% to 25%)
+    # ====================================================================
+    be_threshold = 0.25 if aggressive_mode else 0.3
+    if progress >= be_threshold and not _is_sl_at_breakeven(is_long, open_price, sl_price):
+        buffer = tp_distance * 0.03
         new_sl = open_price + buffer if is_long else open_price - buffer
         return PositionAction(
             action="move_sl",
@@ -128,23 +199,38 @@ def evaluate_position(
             urgency=50.0,
         )
 
-    # Momentum reversal warning
+    # ====================================================================
+    # PRIORITY 8: Momentum reversal (lowered threshold from 60% to 35%)
+    # ====================================================================
     if progress > 0 and _momentum_reversing(analysis, trade_type):
-        if progress >= 0.6:
-            lock_level = open_price + current_profit_distance * 0.7
-            new_sl = lock_level if is_long else open_price - abs(current_profit_distance) * 0.7
+        if progress >= 0.35:
+            lock_ratio = 0.6 if aggressive_mode else 0.5
+            lock_level = open_price + current_profit_distance * lock_ratio
+            new_sl = lock_level if is_long else open_price - abs(current_profit_distance) * lock_ratio
             return PositionAction(
                 action="trail",
                 new_sl=new_sl,
                 reason=f"Momentum donuyor, kar kilitleniyor ({progress*100:.0f}%)",
                 urgency=65.0,
             )
+        elif progress >= 0.15 and not _is_sl_at_breakeven(is_long, open_price, sl_price):
+            # Even at small profit + momentum reversal, move to breakeven
+            buffer = tp_distance * 0.02
+            new_sl = open_price + buffer if is_long else open_price - buffer
+            return PositionAction(
+                action="move_sl",
+                new_sl=new_sl,
+                reason=f"Momentum donuyor, breakeven ({progress*100:.0f}%)",
+                urgency=55.0,
+            )
 
-    # === NEW: Volume climax exit ===
-    if progress > 0.3 and analysis.order_flow:
+    # ====================================================================
+    # PRIORITY 9: Volume climax exit (lowered threshold)
+    # ====================================================================
+    if progress > 0.2 and analysis.order_flow:
         flow = analysis.order_flow
-        if is_long and flow.volume_climax == "buying_climax" and flow.climax_confidence > 60:
-            lock_pct = 0.6 + progress * 0.2
+        if is_long and flow.volume_climax == "buying_climax" and flow.climax_confidence > 55:
+            lock_pct = 0.55 + progress * 0.25
             lock_sl = open_price + current_profit_distance * lock_pct
             if lock_sl > sl_price:
                 return PositionAction(
@@ -153,8 +239,8 @@ def evaluate_position(
                     reason=f"Alim klimaksi: kar kilitleniyor ({progress*100:.0f}%)",
                     urgency=70.0,
                 )
-        elif not is_long and flow.volume_climax == "selling_climax" and flow.climax_confidence > 60:
-            lock_pct = 0.6 + progress * 0.2
+        elif not is_long and flow.volume_climax == "selling_climax" and flow.climax_confidence > 55:
+            lock_pct = 0.55 + progress * 0.25
             lock_sl = open_price - abs(current_profit_distance) * lock_pct
             if lock_sl < sl_price:
                 return PositionAction(
@@ -164,13 +250,125 @@ def evaluate_position(
                     urgency=70.0,
                 )
 
+    # ====================================================================
+    # PRIORITY 10: Stagnation detection (NEW)
+    # If trade has been open too long with little progress, cut losses or lock profit
+    # ====================================================================
+    if time_ratio >= 0.7 and abs(progress) < 0.1:
+        # Trade is stagnating - not going anywhere
+        if progress > 0:
+            buffer = tp_distance * 0.02
+            new_sl = open_price + buffer if is_long else open_price - buffer
+            if not _is_sl_at_breakeven(is_long, open_price, sl_price):
+                return PositionAction(
+                    action="move_sl",
+                    new_sl=new_sl,
+                    reason=f"Stagnasyon: %70 sure gecti, ilerleme yok - breakeven",
+                    urgency=45.0,
+                )
+
     # Default: hold
     return PositionAction(
         action="hold",
         new_sl=None,
-        reason=f"Pozisyon tutuluyor: ilerleme {progress*100:.0f}%, sure {elapsed_minutes:.0f}dk",
+        reason=f"Pozisyon tutuluyor: ilerleme {progress*100:.0f}%, zirve {peak_progress*100:.0f}%, sure {elapsed_minutes:.0f}dk",
         urgency=0.0,
     )
+
+
+def _check_profit_decay(
+    is_long: bool,
+    open_price: float,
+    current_price: float,
+    tp_price: float,
+    sl_price: float,
+    progress: float,
+    peak_progress: float,
+    profit_lock_pct: float,
+    aggressive_mode: bool,
+) -> PositionAction | None:
+    """Detect profit decay: trade was profitable but profit is shrinking.
+
+    This is the KEY fix for "TP olacak islemleri kaciyor" problem.
+    If price got close to TP (high peak_progress) but is now falling back,
+    we need to either lock profit aggressively or close the position.
+    """
+    if peak_progress <= 0.15:
+        return None  # Never had meaningful profit
+
+    tp_distance = abs(tp_price - open_price)
+    if tp_distance <= 0:
+        return None
+
+    current_profit_distance = (current_price - open_price) if is_long else (open_price - current_price)
+    decay = peak_progress - progress  # How much progress we've lost from peak
+
+    # CASE 1: Had significant profit (>=60% to TP) and lost more than 30% of peak
+    # This catches the "almost hit TP then reversed" scenario
+    if peak_progress >= 0.6 and decay >= 0.3:
+        # Close immediately - we're losing a winning trade
+        if progress > 0:
+            return PositionAction(
+                action="close",
+                new_sl=None,
+                reason=(
+                    f"Kar erimesi: Zirve %{peak_progress*100:.0f} -> simdi %{progress*100:.0f} "
+                    f"(-%{decay*100:.0f} kayip) - karda kapat"
+                ),
+                urgency=82.0,
+            )
+        else:
+            # Was profitable, now in loss - close to minimize damage
+            return PositionAction(
+                action="close",
+                new_sl=None,
+                reason=(
+                    f"Kar erimesi: Zirve %{peak_progress*100:.0f} -> simdi zararda "
+                    f"- zarar minimize et"
+                ),
+                urgency=85.0,
+            )
+
+    # CASE 2: Had good profit (>=40% to TP) and losing momentum
+    # Lock the remaining profit aggressively
+    if peak_progress >= 0.4 and decay >= 0.15 and progress > 0:
+        lock_ratio = max(profit_lock_pct, 0.6) if aggressive_mode else profit_lock_pct
+        lock_sl = open_price + current_profit_distance * lock_ratio
+        if is_long:
+            new_sl = lock_sl
+            if new_sl <= sl_price:
+                return None
+        else:
+            new_sl = open_price - abs(current_profit_distance) * lock_ratio
+            if new_sl >= sl_price:
+                return None
+
+        return PositionAction(
+            action="trail",
+            new_sl=round(new_sl, 5),
+            reason=(
+                f"Kar koruma: Zirve %{peak_progress*100:.0f} -> %{progress*100:.0f}, "
+                f"SL %{lock_ratio*100:.0f} kar kilit"
+            ),
+            urgency=72.0,
+        )
+
+    # CASE 3: Any profit with rapid decay - tighten SL to breakeven
+    if peak_progress >= 0.25 and decay >= 0.15 and progress > 0:
+        if not _is_sl_at_breakeven(is_long, open_price, sl_price):
+            buffer = tp_distance * 0.03
+            new_sl = open_price + buffer if is_long else open_price - buffer
+            return PositionAction(
+                action="move_sl",
+                new_sl=new_sl,
+                reason=(
+                    f"Kar azaliyor: Zirve %{peak_progress*100:.0f} -> %{progress*100:.0f} "
+                    f"- breakeven koruma"
+                ),
+                urgency=58.0,
+            )
+
+    return None
 
 
 def _check_trap_exit(
@@ -359,24 +557,36 @@ def _calculate_trailing_sl(
     sl_price: float,
     progress: float,
     analysis: MarketAnalysis,
+    profit_lock_pct: float = 0.5,
 ) -> float | None:
-    """Calculate new trailing stop level."""
+    """Calculate new trailing stop level.
+
+    Uses pattern-learned profit_lock_pct when available for smarter trailing.
+    """
     tp_distance = abs(tp_price - open_price)
     if tp_distance <= 0:
         return None
 
-    # Trail percentage based on progress and trend strength
+    # Base trail percentage - more aggressive locking at higher progress
     if analysis.trend.trend_strength > 70 and analysis.trend.trend_consistency > 65:
-        trail_pct = 0.3 + progress * 0.2
+        # Strong trend: let it run more
+        trail_pct = max(0.3 + progress * 0.25, profit_lock_pct * 0.8)
     else:
-        trail_pct = 0.4 + progress * 0.3
+        # Weak/medium trend: lock more aggressively
+        trail_pct = max(0.4 + progress * 0.3, profit_lock_pct)
+
+    # At high progress (>70%), lock even more aggressively
+    if progress >= 0.7:
+        trail_pct = max(trail_pct, 0.6)
+    elif progress >= 0.5:
+        trail_pct = max(trail_pct, 0.45)
 
     # Institutional support = trail more loosely
     if analysis.order_flow:
         if is_long and analysis.order_flow.institutional_bias == "bullish":
-            trail_pct = max(trail_pct - 0.1, 0.2)
+            trail_pct = max(trail_pct - 0.1, 0.25)
         elif not is_long and analysis.order_flow.institutional_bias == "bearish":
-            trail_pct = max(trail_pct - 0.1, 0.2)
+            trail_pct = max(trail_pct - 0.1, 0.25)
 
     profit_distance = abs(current_price - open_price)
     lock_distance = profit_distance * trail_pct
@@ -402,11 +612,20 @@ def _is_sl_at_breakeven(is_long: bool, open_price: float, sl_price: float) -> bo
 
 
 def _momentum_reversing(analysis: MarketAnalysis, trade_type: str) -> bool:
-    """Check if momentum is reversing against our position."""
+    """Check if momentum is reversing against our position.
+
+    Lowered thresholds to catch momentum shifts earlier, before they become
+    full reversals that eat our profit.
+    """
     is_long = trade_type == "long"
     if is_long:
-        return (analysis.momentum.acceleration < -0.1
-                and analysis.momentum.momentum_score < 0)
+        # Micro trend turned against us + negative acceleration
+        micro_against = analysis.trend.micro_trend == "down"
+        accel_against = analysis.momentum.acceleration < -0.05
+        momentum_against = analysis.momentum.momentum_score < -10
+        return (accel_against and momentum_against) or (micro_against and accel_against)
     else:
-        return (analysis.momentum.acceleration > 0.1
-                and analysis.momentum.momentum_score > 0)
+        micro_against = analysis.trend.micro_trend == "up"
+        accel_against = analysis.momentum.acceleration > 0.05
+        momentum_against = analysis.momentum.momentum_score > 10
+        return (accel_against and momentum_against) or (micro_against and accel_against)

@@ -56,6 +56,10 @@ class TradeRecord:
     ai_lot_multiplier: float = 1.0
     ai_tp_multiplier: float = 1.0
     ai_sl_multiplier: float = 1.0
+    # Trade lifecycle tracking (MFE/MAE)
+    max_favorable_excursion: float = 0.0  # Peak progress toward TP (0.0-1.0+)
+    max_adverse_excursion: float = 0.0  # Worst drawdown from entry (0.0-1.0+)
+    peak_profit_pips: float = 0.0  # Maximum profit in pips during trade
 
 
 @dataclass
@@ -356,6 +360,136 @@ class AIMemory:
         if not recent:
             return 0.0
         return statistics.mean(t.get("profit_pips", 0.0) for t in recent)
+
+    def get_mfe_stats_for_condition(self, regime: str, session: str) -> dict[str, float]:
+        """Analyze MFE (Maximum Favorable Excursion) for a market condition.
+
+        Returns stats about typical peak progress achieved before trade closes.
+        This tells us: "in this condition, trades typically reach X% of TP before closing."
+
+        Used to set dynamic trailing activation and early exit thresholds.
+        """
+        trades = [
+            t for t in self._data["trades"]
+            if t.get("regime") == regime and t.get("session") == session
+            and t.get("max_favorable_excursion", 0) > 0
+        ]
+        if len(trades) < 3:
+            return {
+                "avg_mfe": 0.0, "median_mfe": 0.0, "min_mfe": 0.0,
+                "sl_trades_avg_mfe": 0.0, "sample_count": 0,
+                "optimal_trail_activation": 0.3,
+                "tp_miss_rate": 0.0,
+            }
+
+        all_mfe = [t.get("max_favorable_excursion", 0.0) for t in trades]
+        sl_trades = [t for t in trades if t.get("result") == "sl"]
+        sl_mfe = [t.get("max_favorable_excursion", 0.0) for t in sl_trades]
+
+        # "TP miss" = trades that got >= 70% to TP but ended as SL
+        tp_misses = [t for t in sl_trades if t.get("max_favorable_excursion", 0) >= 0.7]
+        tp_miss_rate = len(tp_misses) / len(trades) if trades else 0.0
+
+        avg_mfe = statistics.mean(all_mfe) if all_mfe else 0.0
+        median_mfe = statistics.median(all_mfe) if all_mfe else 0.0
+        sl_avg_mfe = statistics.mean(sl_mfe) if sl_mfe else 0.0
+
+        # Optimal trailing activation = slightly below median MFE of losing trades
+        # This catches trades just before they typically reverse
+        if sl_mfe and len(sl_mfe) >= 3:
+            sorted_sl_mfe = sorted(sl_mfe)
+            # Use 25th percentile of losing trade MFE as activation point
+            p25_idx = max(0, len(sorted_sl_mfe) // 4)
+            optimal_activation = max(0.15, sorted_sl_mfe[p25_idx] - 0.1)
+        else:
+            optimal_activation = 0.3
+
+        return {
+            "avg_mfe": round(avg_mfe, 3),
+            "median_mfe": round(median_mfe, 3),
+            "min_mfe": round(min(all_mfe) if all_mfe else 0.0, 3),
+            "sl_trades_avg_mfe": round(sl_avg_mfe, 3),
+            "sample_count": len(trades),
+            "optimal_trail_activation": round(min(optimal_activation, 0.5), 3),
+            "tp_miss_rate": round(tp_miss_rate, 3),
+        }
+
+    def get_pattern_exit_intelligence(self, regime: str, session: str, direction: str) -> dict[str, Any]:
+        """Get intelligent exit recommendations based on historical trades.
+
+        Analyzes past trades to determine:
+        - When trades in this condition typically peak in profit
+        - How many trades nearly hit TP but reversed (TP misses)
+        - Optimal moment to tighten trailing stop
+        - Whether early partial exit is recommended
+        """
+        trades = [
+            t for t in self._data["trades"]
+            if t.get("regime") == regime
+            and t.get("session") == session
+            and t.get("direction") == direction
+        ]
+
+        if len(trades) < 5:
+            return {
+                "has_data": False,
+                "early_exit_recommended": False,
+                "recommended_trail_activation": 0.3,
+                "recommended_profit_lock_pct": 0.5,
+                "avg_winning_duration": 15.0,
+                "avg_losing_duration": 10.0,
+                "tp_miss_rate": 0.0,
+                "aggressive_protection": False,
+            }
+
+        tp_trades = [t for t in trades if t.get("result") == "tp"]
+        sl_trades = [t for t in trades if t.get("result") == "sl"]
+        win_rate = len(tp_trades) / len(trades) if trades else 0.5
+
+        # Analyze MFE of losing trades - how close did they get to TP?
+        sl_mfe_values = [t.get("max_favorable_excursion", 0.0) for t in sl_trades if t.get("max_favorable_excursion", 0) > 0]
+        tp_misses = [m for m in sl_mfe_values if m >= 0.6]  # Got 60%+ to TP but lost
+        tp_miss_rate = len(tp_misses) / len(trades) if trades else 0.0
+
+        # Average durations
+        avg_win_dur = statistics.mean(t.get("duration_minutes", 15) for t in tp_trades) if tp_trades else 15.0
+        avg_lose_dur = statistics.mean(t.get("duration_minutes", 10) for t in sl_trades) if sl_trades else 10.0
+
+        # Determine if we need aggressive protection
+        # Aggressive if: high TP miss rate OR low win rate with decent MFE
+        aggressive = tp_miss_rate > 0.15 or (win_rate < 0.45 and len(sl_mfe_values) > 0 and statistics.mean(sl_mfe_values) > 0.4)
+
+        # Early exit recommended if trades frequently almost hit TP but reverse
+        early_exit = tp_miss_rate > 0.2 or (win_rate < 0.4 and len(sl_mfe_values) >= 3)
+
+        # Dynamic trailing activation
+        if sl_mfe_values and len(sl_mfe_values) >= 3:
+            sorted_mfe = sorted(sl_mfe_values)
+            p25 = sorted_mfe[len(sorted_mfe) // 4]
+            trail_activation = max(0.15, min(0.45, p25 - 0.05))
+        else:
+            trail_activation = 0.3
+
+        # Profit lock percentage - higher if more trades miss TP
+        if aggressive:
+            lock_pct = 0.65
+        elif win_rate >= 0.6:
+            lock_pct = 0.4  # Winning condition: let profits run
+        else:
+            lock_pct = 0.5
+
+        return {
+            "has_data": True,
+            "early_exit_recommended": early_exit,
+            "recommended_trail_activation": round(trail_activation, 3),
+            "recommended_profit_lock_pct": round(lock_pct, 2),
+            "avg_winning_duration": round(avg_win_dur, 1),
+            "avg_losing_duration": round(avg_lose_dur, 1),
+            "tp_miss_rate": round(tp_miss_rate, 3),
+            "aggressive_protection": aggressive,
+            "win_rate": round(win_rate, 3),
+            "sample_count": len(trades),
+        }
 
     def optimize_params_for_condition(self, regime: str, session: str) -> OptimizedParams:
         """Analyze trade history and generate optimized parameters for condition."""

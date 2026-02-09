@@ -1311,17 +1311,6 @@ def _build_historical_reasoning(
     if worst_signals:
         lessons.append(f"Kotu sinyaller: {', '.join(worst_signals)}")
 
-    # NEW: Check for consecutive loss patterns
-    _recent_dir = [t for t in dir_trades[-10:]]  # Last 10 matching trades
-    if len(_recent_dir) >= 3:
-        _last3_results = [t.get("result") for t in _recent_dir[-3:]]
-        if all(r == "sl" for r in _last3_results):
-            lessons.append("SON 3 ISLEM SL - Bu kosulda dikkatli ol!")
-            confidence_adjustment -= 5
-        elif all(r == "tp" for r in _last3_results):
-            lessons.append("Son 3 islem TP - Momentum devam ediyor")
-            confidence_adjustment += 3
-
     # Compute a historical confidence adjustment (ENHANCED)
     # Positive = past data suggests this is a good trade
     # Negative = past data suggests caution
@@ -1335,6 +1324,17 @@ def _build_historical_reasoning(
     # Also factor in the overall condition win rate
     if completed >= 5 and condition_wr < 0.35:
         confidence_adjustment -= 5  # This entire condition is problematic
+
+    # Check for consecutive loss patterns
+    _recent_dir = [t for t in dir_trades[-10:]]  # Last 10 matching trades
+    if len(_recent_dir) >= 3:
+        _last3_results = [t.get("result") for t in _recent_dir[-3:]]
+        if all(r == "sl" for r in _last3_results):
+            lessons.append("SON 3 ISLEM SL - Bu kosulda dikkatli ol!")
+            confidence_adjustment -= 5
+        elif all(r == "tp" for r in _last3_results):
+            lessons.append("Son 3 islem TP - Momentum devam ediyor")
+            confidence_adjustment += 3
 
     result = {
         "has_data": True,

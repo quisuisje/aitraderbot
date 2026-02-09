@@ -355,6 +355,7 @@ def _detect_bull_bear_traps(df: pd.DataFrame, current_price: float) -> list[Trap
     highs = df["high"].values
     lows = df["low"].values
     opens = df["open"].values
+    volumes = df["tick_volume"].values if "tick_volume" in df.columns else None
 
     # Bull trap: Strong bullish candle(s) followed by sharp reversal
     # Check if 3-5 candles ago we had a strong up move, then reversed
@@ -377,7 +378,6 @@ def _detect_bull_bear_traps(df: pd.DataFrame, current_price: float) -> list[Trap
             if abs(recent_reversal) > abs(move_up):
                 confidence += 15
             # Volume confirmation
-            volumes = df["tick_volume"].values if "tick_volume" in df.columns else None
             if volumes is not None:
                 reversal_vol = np.mean(volumes[-2:])
                 up_vol = np.mean(volumes[start_idx:end_idx])

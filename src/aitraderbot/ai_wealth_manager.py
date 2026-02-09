@@ -169,9 +169,25 @@ def record_trade_result(
     save_wealth_state(state)
 
 
+def _ensure_daily_reset(state: WealthState) -> bool:
+    """Reset daily counters if a new day started. Returns True if reset happened."""
+    today = date.today().isoformat()
+    if state.today_date and state.today_date != today:
+        _finalize_day(state)
+        state.today_date = today
+        state.today_trades = 0
+        state.today_profit_pips = 0.0
+        state.today_peak_profit = 0.0
+        save_wealth_state(state)
+        logger.info("Wealth: Yeni gun tespit edildi, gunluk sayaclar sifirlandi")
+        return True
+    return False
+
+
 def get_lot_multiplier() -> float:
     """Get the current lot multiplier from wealth management."""
     state = load_wealth_state()
+    _ensure_daily_reset(state)
     dd_level = DRAWDOWN_LEVELS[min(state.drawdown_level, len(DRAWDOWN_LEVELS) - 1)]
 
     # Base from drawdown protection
@@ -205,6 +221,7 @@ def get_confidence_boost() -> int:
 def should_allow_trade() -> tuple[bool, str]:
     """Check if wealth manager allows a new trade."""
     state = load_wealth_state()
+    _ensure_daily_reset(state)
 
     # Daily loss limit enforcement
     if state.today_profit_pips <= state.daily_loss_limit_pips:

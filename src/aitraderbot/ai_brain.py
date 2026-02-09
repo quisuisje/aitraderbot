@@ -48,7 +48,7 @@ from .ai_wealth_manager import get_wealth_summary
 from .indicators import IndicatorSignals, evaluate_indicators, calculate_atr
 from .regime import detect_market_regime
 from .trend_strength import calculate_trend_strength
-from .smart_learner import build_fingerprint, get_recommendation, MarketFingerprint
+from .smart_learner import build_fingerprint, get_recommendation, get_exit_recommendation, MarketFingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -526,7 +526,15 @@ def ai_evaluate_position(
     elapsed_minutes: float,
     ai_decision: AITradeDecision | None = None,
 ) -> AIPositionDecision:
-    """AI evaluates an open position and decides what to do."""
+    """AI evaluates an open position and decides what to do.
+
+    Now uses historical trade data (MFE patterns, exit intelligence) to make
+    smarter position management decisions. This is the core fix for:
+    - Missing TP opportunities (profit decay detection)
+    - Not closing in profit before SL hits (pattern-based early exit)
+    - Not learning from past trades (using MFE data from memory)
+    """
+    memory = get_memory()
     analysis = analyze_market(df, symbol, current_price, spread_pips)
 
     max_duration = 30
@@ -538,6 +546,80 @@ def ai_evaluate_position(
         use_trailing = ai_decision.use_trailing_stop
         trailing_activation = ai_decision.trailing_activation
 
+    # ---- NEW: Get historical exit intelligence ----
+    exit_intelligence = None
+    try:
+        regime = open_trade.get("regime", "neutral")
+        session = open_trade.get("session", "unknown")
+        direction = open_trade.get("type", "long")
+
+        # Source 1: AI Memory pattern exit data
+        memory_exit = memory.get_pattern_exit_intelligence(regime, session, direction)
+
+        # Source 2: Smart Learner fingerprint-based exit data
+        fp_key = open_trade.get("fingerprint_key")
+        learner_exit = {}
+        if fp_key:
+            parts = fp_key.split("|")
+            if len(parts) >= 6:
+                fp = MarketFingerprint(
+                    trend=parts[0], volatility=parts[1], rsi_zone=parts[2],
+                    session=parts[3], direction=parts[4], signal_combo=parts[5],
+                )
+                learner_exit = get_exit_recommendation(fp)
+
+        # Merge intelligence from both sources (prefer the more data-rich one)
+        if memory_exit.get("has_data") and learner_exit.get("has_data"):
+            # Both have data - blend them
+            m_samples = memory_exit.get("sample_count", 0)
+            l_samples = learner_exit.get("samples", 0)
+            total = m_samples + l_samples
+            m_weight = m_samples / total if total > 0 else 0.5
+            l_weight = l_samples / total if total > 0 else 0.5
+
+            exit_intelligence = {
+                "has_data": True,
+                "recommended_trail_activation": (
+                    memory_exit["recommended_trail_activation"] * m_weight
+                    + learner_exit["recommended_trail_activation"] * l_weight
+                ),
+                "recommended_profit_lock_pct": (
+                    memory_exit["recommended_profit_lock_pct"] * m_weight
+                    + learner_exit["recommended_profit_lock"] * l_weight
+                ),
+                "tp_miss_rate": max(
+                    memory_exit.get("tp_miss_rate", 0),
+                    learner_exit.get("tp_miss_rate", 0),
+                ),
+                "aggressive_protection": (
+                    memory_exit.get("aggressive_protection", False)
+                    or learner_exit.get("aggressive_protection", False)
+                ),
+            }
+        elif memory_exit.get("has_data"):
+            exit_intelligence = memory_exit
+        elif learner_exit.get("has_data"):
+            exit_intelligence = {
+                "has_data": True,
+                "recommended_trail_activation": learner_exit["recommended_trail_activation"],
+                "recommended_profit_lock_pct": learner_exit["recommended_profit_lock"],
+                "tp_miss_rate": learner_exit.get("tp_miss_rate", 0),
+                "aggressive_protection": learner_exit.get("aggressive_protection", False),
+            }
+
+        if exit_intelligence and exit_intelligence.get("has_data"):
+            logger.debug(
+                "AI Brain: Exit intelligence for %s|%s|%s: trail_act=%.2f, lock=%.2f, tp_miss=%.2f, aggressive=%s",
+                regime, session, direction,
+                exit_intelligence.get("recommended_trail_activation", 0),
+                exit_intelligence.get("recommended_profit_lock_pct", 0),
+                exit_intelligence.get("tp_miss_rate", 0),
+                exit_intelligence.get("aggressive_protection", False),
+            )
+    except Exception as exc:
+        logger.warning("Exit intelligence lookup failed: %s", exc)
+        exit_intelligence = None
+
     action = evaluate_position(
         open_trade=open_trade,
         current_price=current_price,
@@ -546,6 +628,7 @@ def ai_evaluate_position(
         max_duration_minutes=max_duration,
         use_trailing=use_trailing,
         trailing_activation=trailing_activation,
+        exit_intelligence=exit_intelligence,
     )
 
     return AIPositionDecision(
@@ -563,12 +646,20 @@ def ai_record_trade_outcome(
     duration_minutes: float,
     analysis: MarketAnalysis | None = None,
 ) -> None:
-    """Record trade outcome for AI learning."""
+    """Record trade outcome for AI learning.
+
+    Now includes MFE/MAE data for pattern-based exit learning.
+    """
     memory = get_memory()
 
     session = _detect_session(
         datetime.fromisoformat(trade_data.get("open_time", datetime.now(timezone.utc).isoformat()))
     )
+
+    # Extract MFE/MAE from trade lifecycle tracking
+    peak_progress = trade_data.get("peak_progress", 0.0)
+    peak_profit_pips = trade_data.get("peak_profit_pips", 0.0)
+    max_adverse = trade_data.get("max_adverse_excursion", 0.0)
 
     record = TradeRecord(
         timestamp=datetime.now(timezone.utc).isoformat(),
@@ -597,12 +688,16 @@ def ai_record_trade_outcome(
         ai_lot_multiplier=trade_data.get("ai_lot_multiplier", 1.0),
         ai_tp_multiplier=trade_data.get("ai_tp_multiplier", 1.0),
         ai_sl_multiplier=trade_data.get("ai_sl_multiplier", 1.0),
+        max_favorable_excursion=peak_progress,
+        max_adverse_excursion=max_adverse,
+        peak_profit_pips=peak_profit_pips,
     )
 
     memory.record_trade(record)
     logger.info(
-        "AI Brain: Trade sonucu kaydedildi [%s] %s | Kar: %.1f pip | Sure: %.1f dk",
+        "AI Brain: Trade sonucu kaydedildi [%s] %s | Kar: %.1f pip | Sure: %.1f dk | MFE: %.1f%% | Zirve: %.1f pip",
         record.symbol, result, profit_pips, duration_minutes,
+        peak_progress * 100, peak_profit_pips,
     )
 
     # Notify autonomous controller

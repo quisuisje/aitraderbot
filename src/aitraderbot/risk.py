@@ -35,16 +35,32 @@ def adjust_trailing_stop(open_trade: dict, current_price: float) -> float | None
         return None
 
     progress = (current_price - open_price) / tp_distance if is_long else (open_price - current_price) / tp_distance
+
+    # Check for profit decay using peak_progress tracking
+    peak_progress = open_trade.get("peak_progress", progress)
+    decay = peak_progress - progress
+
     target_sl = None
-    if progress >= 0.9:
-        # Lock 75% of TP profit
-        target_sl = open_price + tp_distance * 0.75 if is_long else open_price - tp_distance * 0.75
+
+    # Profit decay protection: if we lost >20% from peak and peak was significant
+    if peak_progress >= 0.5 and decay >= 0.2 and progress > 0:
+        # Lock most of remaining profit
+        current_profit = tp_distance * progress
+        target_sl = open_price + current_profit * 0.65 if is_long else open_price - current_profit * 0.65
+
+    # Progressive trailing stops (lowered thresholds for earlier protection)
+    elif progress >= 0.9:
+        # Lock 80% of TP profit
+        target_sl = open_price + tp_distance * 0.80 if is_long else open_price - tp_distance * 0.80
     elif progress >= 0.7:
-        # Lock 50% of TP profit
-        target_sl = open_price + tp_distance * 0.50 if is_long else open_price - tp_distance * 0.50
+        # Lock 60% of TP profit
+        target_sl = open_price + tp_distance * 0.60 if is_long else open_price - tp_distance * 0.60
     elif progress >= 0.5:
+        # Lock 35% of TP profit
+        target_sl = open_price + tp_distance * 0.35 if is_long else open_price - tp_distance * 0.35
+    elif progress >= 0.3:
         # Move SL to breakeven (+ small buffer for spread)
-        buffer = tp_distance * 0.05
+        buffer = tp_distance * 0.03
         target_sl = open_price + buffer if is_long else open_price - buffer
 
     if target_sl is None:

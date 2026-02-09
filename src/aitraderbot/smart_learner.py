@@ -239,9 +239,19 @@ def record_outcome(
             old_avg = pattern.get("avg_peak_profit_pips", 0.0)
             pattern["avg_peak_profit_pips"] = (old_avg * (n - 1) + peak_profit_pips) / n
 
-        # Track "TP misses" - trades that got >= 60% to TP but ended as SL
-        if result == "sl" and max_favorable_excursion >= 0.6:
+        # Track "TP misses" at multiple levels for granular analysis
+        # Level 1: got >= 50% to TP but ended as SL (moderate miss)
+        if result == "sl" and max_favorable_excursion >= 0.5:
             pattern["tp_miss_count"] = pattern.get("tp_miss_count", 0) + 1
+        # Level 2: got >= 75% to TP but ended as SL (severe miss - almost had it)
+        if result == "sl" and max_favorable_excursion >= 0.75:
+            pattern["severe_tp_miss_count"] = pattern.get("severe_tp_miss_count", 0) + 1
+        # Track average MFE of losing trades specifically (key for exit intelligence)
+        if result == "sl" and max_favorable_excursion > 0:
+            sl_count = pattern.get("sl", 0)
+            if sl_count > 0:
+                old_sl_mfe = pattern.get("avg_sl_mfe", 0.0)
+                pattern["avg_sl_mfe"] = (old_sl_mfe * (sl_count - 1) + max_favorable_excursion) / sl_count
 
         # Update running average of multipliers for winning trades
         if result == "tp" and pattern["tp"] > 0:
@@ -291,36 +301,52 @@ def get_exit_recommendation(fingerprint: MarketFingerprint) -> dict[str, Any]:
         pattern = patterns.get(key)
         if pattern and pattern.get("total", 0) >= min_samples:
             avg_mfe = pattern.get("avg_mfe", 0.0)
+            avg_sl_mfe = pattern.get("avg_sl_mfe", 0.0)
             tp_miss_count = pattern.get("tp_miss_count", 0)
+            severe_miss_count = pattern.get("severe_tp_miss_count", 0)
             total = pattern.get("total", 1)
             tp_count = pattern.get("tp", 0)
             sl_count = pattern.get("sl", 0)
             win_rate = tp_count / (tp_count + sl_count) if (tp_count + sl_count) > 0 else 0.5
             tp_miss_rate = tp_miss_count / total if total > 0 else 0.0
+            severe_miss_rate = severe_miss_count / total if total > 0 else 0.0
 
             # If this pattern has high TP miss rate, recommend aggressive protection
-            aggressive = tp_miss_rate > 0.15 or (win_rate < 0.45 and avg_mfe > 0.4)
+            # Lowered threshold: even 10% miss rate is significant
+            aggressive = (
+                tp_miss_rate > 0.10
+                or severe_miss_rate > 0.05
+                or (win_rate < 0.45 and avg_mfe > 0.35)
+                or (avg_sl_mfe > 0.4)  # Losing trades get close to TP on average
+            )
 
             # Dynamic trailing activation: trail earlier if trades tend to reverse
-            if avg_mfe > 0 and sl_count >= 3:
-                # Trail at 80% of average MFE to catch reversals
-                trail_activation = max(0.15, avg_mfe * 0.6)
+            # Use avg_sl_mfe (losing trade MFE) as key indicator
+            if avg_sl_mfe > 0 and sl_count >= 2:
+                # Trail at 70% of average losing-trade MFE to catch reversals earlier
+                trail_activation = max(0.12, avg_sl_mfe * 0.5)
+            elif avg_mfe > 0 and sl_count >= 2:
+                trail_activation = max(0.15, avg_mfe * 0.5)
             else:
-                trail_activation = 0.3
+                trail_activation = 0.25
 
             # Profit lock % - higher for patterns that miss TP
-            if aggressive:
+            if severe_miss_rate > 0.05:
+                profit_lock = 0.75  # Almost had TP, lock most of it
+            elif aggressive:
                 profit_lock = 0.65
             elif win_rate >= 0.6:
                 profit_lock = 0.4
             else:
-                profit_lock = 0.5
+                profit_lock = 0.55
 
             return {
                 "has_data": True,
                 "avg_mfe": round(avg_mfe, 3),
+                "avg_sl_mfe": round(avg_sl_mfe, 3),
                 "tp_miss_rate": round(tp_miss_rate, 3),
-                "recommended_trail_activation": round(min(trail_activation, 0.5), 3),
+                "severe_miss_rate": round(severe_miss_rate, 3),
+                "recommended_trail_activation": round(min(trail_activation, 0.45), 3),
                 "recommended_profit_lock": round(profit_lock, 2),
                 "aggressive_protection": aggressive,
                 "win_rate": round(win_rate, 3),

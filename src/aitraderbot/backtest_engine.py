@@ -45,6 +45,8 @@ from .strategy import evaluate_strategy
 from .trend_strength import calculate_trend_strength
 from .tp_scorer import score_tp_feasibility
 from .notifier import send_telegram
+from .smart_learner import build_fingerprint, record_outcome as record_learner_outcome
+from .ai_memory import AIMemory, TradeRecord
 
 logger = logging.getLogger(__name__)
 
@@ -87,29 +89,56 @@ def _simulate_trade(
     sl_price: float,
     max_bars: int,
     timeframe_minutes: int,
-) -> tuple[str, float, float, float]:
+) -> tuple[str, float, float, float, float, float]:
     """Simulate a trade on historical data.
 
-    Returns (result, duration_min, profit_pips, exit_price).
+    Returns (result, duration_min, profit_pips, exit_price, max_favorable_excursion, max_adverse_excursion).
+    MFE/MAE are expressed as progress toward TP (0.0 = entry, 1.0 = TP).
     """
     entry_price = float(df["close"].iloc[start_index])
     is_long = direction == "long"
+    tp_distance = abs(tp_price - entry_price)
+    if tp_distance <= 0:
+        tp_distance = 0.001
+
+    peak_progress = 0.0  # MFE: best progress toward TP
+    worst_progress = 0.0  # MAE: worst adverse movement
 
     for idx in range(start_index + 1, min(start_index + max_bars + 1, len(df))):
         bar_high = float(df["high"].iloc[idx])
         bar_low = float(df["low"].iloc[idx])
         duration = (idx - start_index) * timeframe_minutes
 
+        # Track MFE/MAE using bar extremes
+        if is_long:
+            best_price = bar_high
+            worst_price = bar_low
+            best_dist = best_price - entry_price
+            worst_dist = entry_price - worst_price
+        else:
+            best_price = bar_low
+            worst_price = bar_high
+            best_dist = entry_price - best_price
+            worst_dist = worst_price - entry_price
+
+        bar_best_progress = best_dist / tp_distance
+        bar_worst_adverse = worst_dist / tp_distance if worst_dist > 0 else 0.0
+
+        if bar_best_progress > peak_progress:
+            peak_progress = bar_best_progress
+        if bar_worst_adverse > worst_progress:
+            worst_progress = bar_worst_adverse
+
         if is_long:
             if bar_low <= sl_price:
-                return "sl", duration, sl_price - entry_price, sl_price
+                return "sl", duration, sl_price - entry_price, sl_price, peak_progress, worst_progress
             if bar_high >= tp_price:
-                return "tp", duration, tp_price - entry_price, tp_price
+                return "tp", duration, tp_price - entry_price, tp_price, 1.0, worst_progress
         else:
             if bar_high >= sl_price:
-                return "sl", duration, entry_price - sl_price, sl_price
+                return "sl", duration, entry_price - sl_price, sl_price, peak_progress, worst_progress
             if bar_low <= tp_price:
-                return "tp", duration, entry_price - tp_price, tp_price
+                return "tp", duration, entry_price - tp_price, tp_price, 1.0, worst_progress
 
     # Timeout: close at last bar's close
     end_idx = min(start_index + max_bars, len(df) - 1)
@@ -119,7 +148,32 @@ def _simulate_trade(
         profit = close_price - entry_price
     else:
         profit = entry_price - close_price
-    return "timeout", duration, profit, close_price
+    return "timeout", duration, profit, close_price, peak_progress, worst_progress
+
+
+_backtest_memory: AIMemory | None = None
+
+
+def _get_backtest_memory() -> AIMemory:
+    """Get or create the AI memory singleton for backtest learning."""
+    global _backtest_memory
+    if _backtest_memory is None:
+        _backtest_memory = AIMemory()
+    return _backtest_memory
+
+
+def _detect_session_from_time(timestamp: datetime) -> str:
+    """Detect trading session from timestamp."""
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    hour = timestamp.astimezone(timezone.utc).hour
+    if 7 <= hour < 13:
+        return "london"
+    elif 13 <= hour < 22:
+        return "ny"
+    elif 0 <= hour < 7:
+        return "asia"
+    return "off"
 
 
 def run_backtest(config: BotConfig) -> BacktestResult:
@@ -389,7 +443,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     )
 
                 # Simulate the trade
-                result, duration, profit_price, exit_price = _simulate_trade(
+                result, duration, profit_price, exit_price, mfe, mae = _simulate_trade(
                     df,
                     idx,
                     decision.trade_direction,
@@ -455,6 +509,74 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                         sl_price=sl_price,
                     )
 
+                # === LEARN FROM BACKTEST TRADE ===
+                # Feed results into smart learner and AI memory so the bot
+                # actually learns from historical patterns.
+                try:
+                    _bt_rsi = float(subset["close"].pct_change().rolling(14).apply(
+                        lambda x: 100 - 100 / (1 + (x[x > 0].mean() / (-x[x < 0].mean())) if x[x < 0].mean() != 0 else 100),
+                        raw=False,
+                    ).iloc[-1]) if len(subset) > 14 else 50.0
+                except Exception:
+                    _bt_rsi = 50.0
+
+                _bt_fp = build_fingerprint(
+                    trend_strength=trend_strength,
+                    atr_value=atr_value,
+                    atr_mean=atr_mean_val if atr_mean_val > 0 else atr_value,
+                    rsi_value=_bt_rsi,
+                    trade_direction=decision.trade_direction,
+                    active_signals=signal_list,
+                    timestamp=bar_time,
+                )
+                # Record to smart learner with MFE data
+                record_learner_outcome(
+                    _bt_fp,
+                    result,
+                    tp_multiplier=1.0,
+                    sl_multiplier=1.0,
+                    profit_pips=profit_pips,
+                    max_favorable_excursion=mfe,
+                    peak_profit_pips=abs(profit_price / pip_value) * mfe if pip_value > 0 else 0.0,
+                )
+
+                # Record to AI memory
+                _bt_regime_name = regime.name if hasattr(regime, "name") else str(regime)
+                _bt_session = _detect_session_from_time(bar_time)
+                _bt_memory = _get_backtest_memory()
+                _bt_record = TradeRecord(
+                    timestamp=bar_time.isoformat(),
+                    symbol=symbol,
+                    direction=decision.trade_direction,
+                    entry_price=entry_price,
+                    tp_price=tp_price,
+                    sl_price=sl_price,
+                    lot_size=lot_size,
+                    result=result,
+                    profit_pips=profit_pips,
+                    duration_minutes=duration,
+                    trend_strength=trend_strength,
+                    atr_value=atr_value,
+                    atr_mean=atr_mean_val if atr_mean_val > 0 else atr_value,
+                    rsi_value=_bt_rsi,
+                    volume_strength=1.0,
+                    spread_pips=0.0,
+                    regime=_bt_regime_name,
+                    session=_bt_session,
+                    active_signals=signal_list,
+                    confidence_score=decision.confidence_score,
+                    total_score=decision.score,
+                    tp_score=tp_score,
+                    ai_confidence=0.0,
+                    ai_lot_multiplier=1.0,
+                    ai_tp_multiplier=1.0,
+                    ai_sl_multiplier=1.0,
+                    max_favorable_excursion=mfe,
+                    max_adverse_excursion=mae,
+                    peak_profit_pips=abs(profit_price / pip_value) * mfe if pip_value > 0 else 0.0,
+                )
+                _bt_memory.record_trade(_bt_record)
+
                 # Skip forward past trade duration to avoid overlapping trades
                 bars_used = max(1, int(duration / tf_minutes)) if tf_minutes > 0 else 1
                 skip_until_index = idx + bars_used + 1
@@ -500,6 +622,38 @@ def run_backtest(config: BotConfig) -> BacktestResult:
         bt_result.total_profit_usd,
         bt_result.profit_factor,
     )
+
+    # === LEARN FROM BACKTEST: Run optimization on all collected data ===
+    try:
+        bt_memory = _get_backtest_memory()
+        perf = bt_memory.get_performance_summary()
+        total_bt_trades = perf.get("total_trades", 0)
+        if total_bt_trades >= 10:
+            logger.info(
+                "Backtest ogrenme: %d islemden parametre optimizasyonu yapiliyor...",
+                total_bt_trades,
+            )
+            regimes = ["trending", "range", "neutral", "markup", "markdown",
+                        "accumulation", "distribution"]
+            sessions = ["london", "ny", "asia", "off"]
+            optimized_count = 0
+            for _regime in regimes:
+                for _session in sessions:
+                    try:
+                        params = bt_memory.optimize_params_for_condition(_regime, _session)
+                        if params.sample_count >= 5:
+                            optimized_count += 1
+                    except Exception:
+                        pass
+            bt_memory.save()
+            logger.info(
+                "Backtest ogrenme tamamlandi: %d kosula ait parametreler optimize edildi",
+                optimized_count,
+            )
+        else:
+            logger.info("Backtest ogrenme: Yetersiz islem (%d), optimizasyon atlandı", total_bt_trades)
+    except Exception as exc:
+        logger.warning("Backtest ogrenme hatasi: %s", exc)
 
     # Send report to Telegram
     if bt_config.send_report_to_telegram and config.telegram.enabled:

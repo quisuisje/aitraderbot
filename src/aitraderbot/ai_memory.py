@@ -448,7 +448,8 @@ class AIMemory:
 
         # Analyze MFE of losing trades - how close did they get to TP?
         sl_mfe_values = [t.get("max_favorable_excursion", 0.0) for t in sl_trades if t.get("max_favorable_excursion", 0) > 0]
-        tp_misses = [m for m in sl_mfe_values if m >= 0.6]  # Got 60%+ to TP but lost
+        tp_misses = [m for m in sl_mfe_values if m >= 0.5]  # Got 50%+ to TP but lost (lowered from 60%)
+        severe_misses = [m for m in sl_mfe_values if m >= 0.75]  # Got 75%+ to TP but lost
         tp_miss_rate = len(tp_misses) / len(trades) if trades else 0.0
 
         # Average durations
@@ -456,11 +457,20 @@ class AIMemory:
         avg_lose_dur = statistics.mean(t.get("duration_minutes", 10) for t in sl_trades) if sl_trades else 10.0
 
         # Determine if we need aggressive protection
-        # Aggressive if: high TP miss rate OR low win rate with decent MFE
-        aggressive = tp_miss_rate > 0.15 or (win_rate < 0.45 and len(sl_mfe_values) > 0 and statistics.mean(sl_mfe_values) > 0.4)
+        # Lowered thresholds: even 10% miss rate is a pattern worth acting on
+        avg_sl_mfe = statistics.mean(sl_mfe_values) if sl_mfe_values else 0.0
+        aggressive = (
+            tp_miss_rate > 0.10  # Lowered from 0.15
+            or len(severe_misses) >= 2  # Any severe misses = aggressive
+            or (win_rate < 0.45 and avg_sl_mfe > 0.35)  # Lowered MFE threshold
+        )
 
         # Early exit recommended if trades frequently almost hit TP but reverse
-        early_exit = tp_miss_rate > 0.2 or (win_rate < 0.4 and len(sl_mfe_values) >= 3)
+        early_exit = (
+            tp_miss_rate > 0.15  # Lowered from 0.2
+            or len(severe_misses) >= 2
+            or (win_rate < 0.4 and len(sl_mfe_values) >= 3)
+        )
 
         # Dynamic trailing activation
         if sl_mfe_values and len(sl_mfe_values) >= 3:

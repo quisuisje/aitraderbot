@@ -218,15 +218,23 @@ def ai_evaluate_trade(
     # Step 5: Get smart learner recommendation
     smart_rec = get_recommendation(fingerprint)
 
+    # Step 5.5: Get historical trade intelligence for this condition
+    # This is where the AI "reasons" about past trade outcomes
+    exit_intel = memory.get_pattern_exit_intelligence(regime_name, session, strategy_direction)
+    mfe_stats = memory.get_mfe_stats_for_condition(regime_name, session)
+    historical_reasoning = _build_historical_reasoning(
+        memory, regime_name, session, strategy_direction, smart_rec, exit_intel, mfe_stats,
+    )
+
     # Step 6: Get learned optimal params for this condition
     optimal_params = memory.optimize_params_for_condition(regime_name, session)
 
-    # Step 7: AI direction decision (multi-factor)
+    # Step 7: AI direction decision (multi-factor, now with historical reasoning)
     ai_direction, direction_confidence = _ai_determine_direction(
-        analysis, strategy_direction, signals, smart_rec
+        analysis, strategy_direction, signals, smart_rec, historical_reasoning,
     )
 
-    # Step 8: Calculate AI confidence score
+    # Step 8: Calculate AI confidence score (with historical reasoning)
     ai_confidence = _calculate_ai_confidence(
         analysis=analysis,
         strategy_score=strategy_score,
@@ -237,6 +245,7 @@ def ai_evaluate_trade(
         memory=memory,
         regime_name=regime_name,
         session=session,
+        historical_reasoning=historical_reasoning,
     )
 
     # Step 9: AI risk decision
@@ -429,6 +438,11 @@ def ai_evaluate_trade(
                 f"({confluence_result.aligned_factors} uyumlu, "
                 f"{confluence_result.opposing_factors} karsi)"
             )
+
+    # Add historical lessons to reasons for transparency
+    if historical_reasoning.get("has_data") and historical_reasoning.get("lessons"):
+        for lesson in historical_reasoning["lessons"][:3]:  # Max 3 lessons
+            reasons.append(f"GECMIS DERS: {lesson}")
 
     if should_trade:
         reasons.append(
@@ -768,47 +782,45 @@ def _ai_determine_direction(
     strategy_direction: str,
     signals: IndicatorSignals,
     smart_rec: Any,
+    historical_reasoning: dict | None = None,
 ) -> tuple[str, float]:
     """AI determines trade direction using multiple factors (no EMA dependency).
 
+    Now includes historical reasoning from past trade outcomes.
     Returns (direction, confidence).
     """
     scores = {"long": 0.0, "short": 0.0}
+    hr = historical_reasoning or {}
 
-    # Factor 1: Market analysis direction (weight: 30%)
+    # Factor 1: Market analysis direction (weight: 25%)
     if analysis.recommended_direction == "long":
-        scores["long"] += analysis.buy_score * 0.30
+        scores["long"] += analysis.buy_score * 0.25
     elif analysis.recommended_direction == "short":
-        scores["short"] += analysis.sell_score * 0.30
+        scores["short"] += analysis.sell_score * 0.25
     else:
-        scores["long"] += analysis.buy_score * 0.15
-        scores["short"] += analysis.sell_score * 0.15
+        scores["long"] += analysis.buy_score * 0.12
+        scores["short"] += analysis.sell_score * 0.12
 
-    # Factor 2: Traditional strategy direction (weight: 25%)
+    # Factor 2: Traditional strategy direction (weight: 20%)
     if strategy_direction == "long":
-        scores["long"] += 25
+        scores["long"] += 20
     elif strategy_direction == "short":
-        scores["short"] += 25
+        scores["short"] += 20
 
-    # Factor 3: Multi-timeframe trend (weight: 25%) - replaces EMA alignment
-    # Use micro + short + medium trends from market analyzer
-    # Increased weights to make direction more decisive
+    # Factor 3: Multi-timeframe trend (weight: 25%)
     trend = analysis.trend
     trend_points = {"long": 0.0, "short": 0.0}
 
-    # Micro trend (most recent, highest weight: 10)
     if trend.micro_trend == "up":
         trend_points["long"] += 10
     elif trend.micro_trend == "down":
         trend_points["short"] += 10
 
-    # Short trend (weight: 9)
     if trend.short_trend == "up":
         trend_points["long"] += 9
     elif trend.short_trend == "down":
         trend_points["short"] += 9
 
-    # Medium trend (weight: 6)
     if trend.medium_trend == "up":
         trend_points["long"] += 6
     elif trend.medium_trend == "down":
@@ -818,14 +830,12 @@ def _ai_determine_direction(
     scores["short"] += trend_points["short"]
 
     # Factor 4: Momentum + RSI divergence (weight: 20%)
-    # Increased sensitivity to catch fast moves
     mom = analysis.momentum
     if mom.momentum_score > 15:
         scores["long"] += min(mom.momentum_score * 0.20, 20)
     elif mom.momentum_score < -15:
         scores["short"] += min(abs(mom.momentum_score) * 0.20, 20)
 
-    # RSI divergence is a strong reversal signal (boosted)
     if mom.rsi_divergence == "bullish_div":
         scores["long"] += 10
     elif mom.rsi_divergence == "bearish_div":
@@ -842,10 +852,40 @@ def _ai_determine_direction(
     elif phase == "distribution":
         scores["short"] += 3
 
-    # Factor 6: Smart learner direction preference (weight: 5%)
-    if smart_rec.should_trade and smart_rec.confidence > 60:
+    # Factor 6: Smart learner direction preference (weight: 8% - increased)
+    # Stronger weight when we have reliable data
+    if smart_rec.should_trade and smart_rec.confidence > 50:
+        _sl_boost = 5
+        if smart_rec.pattern_samples >= 10:
+            _sl_boost = 8  # More data = more trust
+        elif smart_rec.pattern_samples >= 5:
+            _sl_boost = 6
         if strategy_direction in ("long", "short"):
-            scores[strategy_direction] += 5
+            scores[strategy_direction] += _sl_boost
+    elif not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
+        # Pattern has negative history - penalize this direction
+        if strategy_direction in ("long", "short"):
+            scores[strategy_direction] -= 5
+
+    # Factor 6.5: HISTORICAL REASONING (NEW - weight: 15%)
+    # Use past trade outcomes to guide direction decisions
+    if hr.get("has_data"):
+        _hr_win_rate = hr.get("condition_win_rate", 0.5)
+        _hr_direction_wr = hr.get("direction_win_rate", 0.5)
+        _hr_samples = hr.get("sample_count", 0)
+
+        if _hr_samples >= 5:
+            # If this direction historically wins well, boost it
+            if _hr_direction_wr >= 0.6 and strategy_direction in ("long", "short"):
+                scores[strategy_direction] += min((_hr_direction_wr - 0.5) * 30, 15)
+            # If this direction historically loses, penalize it
+            elif _hr_direction_wr < 0.35 and strategy_direction in ("long", "short"):
+                scores[strategy_direction] -= min((0.5 - _hr_direction_wr) * 20, 10)
+
+            # If this overall condition is bad, reduce both
+            if _hr_win_rate < 0.3 and _hr_samples >= 10:
+                scores["long"] *= 0.8
+                scores["short"] *= 0.8
 
     # Factor 7: Trap analysis direction (weight: 8%)
     if analysis.trap_analysis and analysis.trap_analysis.has_traps:
@@ -912,26 +952,35 @@ def _calculate_ai_confidence(
     memory: AIMemory,
     regime_name: str,
     session: str,
+    historical_reasoning: dict | None = None,
 ) -> float:
-    """Calculate AI's overall confidence score (0-100)."""
+    """Calculate AI's overall confidence score (0-100).
+
+    Now includes historical reasoning adjustment for smarter confidence.
+    """
     components = []
+    hr = historical_reasoning or {}
 
-    # 1. Market quality (weight: 20%)
-    components.append(analysis.trade_quality * 0.20)
+    # 1. Market quality (weight: 18%)
+    components.append(analysis.trade_quality * 0.18)
 
-    # 2. Direction confidence (weight: 20%)
-    components.append(direction_confidence * 0.20)
+    # 2. Direction confidence (weight: 18%)
+    components.append(direction_confidence * 0.18)
 
     # 3. Smart learner confidence (weight: 20%)
-    components.append(smart_rec.confidence * 0.20)
+    # Higher weight for smart learner when it has good data
+    sl_weight = 0.20
+    if smart_rec.pattern_samples >= 10:
+        sl_weight = 0.25  # Trust pattern data more with 10+ samples
+    elif smart_rec.pattern_samples >= 5:
+        sl_weight = 0.22
+    components.append(smart_rec.confidence * sl_weight)
 
-    # 4. Traditional confidence (weight: 15%)
-    components.append(min(confidence_score, 100) * 0.15)
+    # 4. Traditional confidence (weight: 12%)
+    components.append(min(confidence_score, 100) * 0.12)
 
     # 5. Recent performance (weight: 10%)
     recent_wr = memory.get_recent_win_rate(20)
-    # When no trade history yet, default to 50% instead of 0% to avoid
-    # making the first trades impossible due to artificially low confidence.
     perf_summary = memory.get_performance_summary()
     if perf_summary.get("total_trades", 0) == 0:
         recent_wr = 0.5
@@ -943,23 +992,36 @@ def _calculate_ai_confidence(
         regime_wr = regime_stats.get("tp_count", 0) / regime_stats["total_trades"]
         components.append(regime_wr * 100 * 0.10)
     else:
-        components.append(40 * 0.10)  # Unknown regime = moderate
+        components.append(40 * 0.10)
 
-    # 7. Volatility penalty (reduced to avoid over-penalizing)
+    # 7. Historical reasoning bonus/penalty (NEW - weight: up to ±12)
+    # This is where past trade lessons directly affect confidence
+    hr_adjustment = 0.0
+    if hr.get("has_data") and hr.get("sample_count", 0) >= 5:
+        hr_adjustment = hr.get("confidence_adjustment", 0.0)
+        # If TP miss rate is high, slightly reduce confidence to encourage caution
+        if hr.get("tp_miss_rate", 0) > 0.15:
+            hr_adjustment -= 3
+        # If condition has high average MFE but low win rate, trades reach TP vicinity
+        # but don't close in profit - this is an exit problem, not entry problem
+        if hr.get("avg_mfe", 0) > 0.5 and hr.get("condition_win_rate", 0.5) < 0.5:
+            hr_adjustment += 3  # Entry is OK, exit needs aggressive management
+
+    # 8. Volatility penalty
     vol_penalty = 0
     if analysis.volatility.volatility_regime == "extreme":
         vol_penalty = 10
     elif analysis.volatility.volatility_regime == "high":
         vol_penalty = 3
 
-    # 8. Spread penalty (reduced)
+    # 9. Spread penalty
     spread_penalty = 0
     if analysis.liquidity.spread_quality == "extreme":
         spread_penalty = 7
     elif analysis.liquidity.spread_quality == "wide":
         spread_penalty = 3
 
-    # 9. Trap risk penalty (reduced - traps are informational, not blocking)
+    # 10. Trap risk penalty
     trap_penalty = 0
     if analysis.trap_analysis:
         if analysis.trap_analysis.trap_risk_score > 70:
@@ -967,7 +1029,7 @@ def _calculate_ai_confidence(
         elif analysis.trap_analysis.trap_risk_score > 40:
             trap_penalty = 3
 
-    # 10. Order flow bonus (increased to reward institutional alignment)
+    # 11. Order flow bonus
     flow_bonus = 0
     if analysis.order_flow:
         if analysis.order_flow.institutional_confidence > 60:
@@ -975,7 +1037,7 @@ def _calculate_ai_confidence(
         if abs(analysis.order_flow.flow_score) > 30:
             flow_bonus += 3
 
-    # 11. Pattern bonus (increased to reward clear patterns)
+    # 12. Pattern bonus
     pattern_bonus = 0
     if analysis.pattern_analysis:
         if analysis.pattern_analysis.current_structure in ("bullish", "bearish"):
@@ -983,7 +1045,12 @@ def _calculate_ai_confidence(
         if analysis.pattern_analysis.at_demand_zone or analysis.pattern_analysis.at_supply_zone:
             pattern_bonus += 5
 
-    total = sum(components) - vol_penalty - spread_penalty - trap_penalty + flow_bonus + pattern_bonus
+    total = (
+        sum(components)
+        + hr_adjustment
+        - vol_penalty - spread_penalty - trap_penalty
+        + flow_bonus + pattern_bonus
+    )
     return max(0, min(100, total))
 
 
@@ -1107,3 +1174,104 @@ def _run_periodic_optimization(memory: AIMemory) -> None:
                 logger.warning("Optimization failed for %s|%s: %s", regime, session, exc)
 
     logger.info("AI Brain: Optimizasyon tamamlandi")
+
+
+def _build_historical_reasoning(
+    memory: AIMemory,
+    regime: str,
+    session: str,
+    direction: str,
+    smart_rec: Any,
+    exit_intel: dict,
+    mfe_stats: dict,
+) -> dict:
+    """Build a comprehensive historical reasoning context from past trades.
+
+    This is the core of the AI's "learning from experience" capability.
+    It analyzes past trade outcomes for the current conditions and provides
+    actionable intelligence for the current trade decision.
+    """
+    result: dict = {"has_data": False}
+
+    # Get all trades for this regime+session
+    regime_stats = memory.get_regime_stats(regime)
+    if not regime_stats or regime_stats.get("total_trades", 0) < 3:
+        return result
+
+    total = regime_stats.get("total_trades", 0)
+    tp_count = regime_stats.get("tp_count", 0)
+    sl_count = regime_stats.get("sl_count", 0)
+    completed = tp_count + sl_count
+    condition_wr = tp_count / completed if completed > 0 else 0.5
+
+    # Get direction-specific performance
+    recent_trades = memory.get_recent_trades(200)
+    dir_trades = [
+        t for t in recent_trades
+        if t.get("regime") == regime
+        and t.get("session") == session
+        and t.get("direction") == direction
+        and t.get("result") in ("tp", "sl")
+    ]
+    dir_tp = sum(1 for t in dir_trades if t["result"] == "tp")
+    dir_total = len(dir_trades)
+    dir_wr = dir_tp / dir_total if dir_total > 0 else 0.5
+
+    # Analyze signal effectiveness for this condition
+    signal_insights = memory.get_best_signals_for_condition(regime, session)
+    best_signals = [s for s, wr in signal_insights.items() if wr >= 0.6]
+    worst_signals = [s for s, wr in signal_insights.items() if wr < 0.35]
+
+    # MFE analysis: how close do trades typically get to TP?
+    avg_mfe = mfe_stats.get("avg_mfe", 0.0)
+    tp_miss_rate = mfe_stats.get("tp_miss_rate", 0.0)
+
+    # Exit intelligence: does this pattern historically miss TP?
+    exit_aggressive = exit_intel.get("aggressive_protection", False) if exit_intel.get("has_data") else False
+    exit_miss_rate = exit_intel.get("tp_miss_rate", 0.0) if exit_intel.get("has_data") else 0.0
+
+    # Build lessons learned
+    lessons = []
+    if dir_total >= 5 and dir_wr >= 0.6:
+        lessons.append(f"{direction.upper()} bu kosulda guclu: %{dir_wr*100:.0f} basari ({dir_total} islem)")
+    elif dir_total >= 5 and dir_wr < 0.35:
+        lessons.append(f"{direction.upper()} bu kosulda zayif: %{dir_wr*100:.0f} basari ({dir_total} islem)")
+
+    if tp_miss_rate > 0.15:
+        lessons.append(f"TP kacirma orani yuksek: %{tp_miss_rate*100:.0f} - erken kar alma onerilir")
+    if avg_mfe > 0.5 and condition_wr < 0.5:
+        lessons.append(f"Islemler TP'ye yaklasip donuyor (ort MFE: %{avg_mfe*100:.0f}) - trailing gerekli")
+    if best_signals:
+        lessons.append(f"En iyi sinyaller: {', '.join(best_signals)}")
+    if worst_signals:
+        lessons.append(f"Kotu sinyaller: {', '.join(worst_signals)}")
+
+    # Compute a historical confidence adjustment
+    # Positive = past data suggests this is a good trade
+    # Negative = past data suggests caution
+    confidence_adjustment = 0.0
+    if dir_total >= 5:
+        if dir_wr >= 0.65:
+            confidence_adjustment = min((dir_wr - 0.5) * 40, 10)
+        elif dir_wr < 0.35:
+            confidence_adjustment = max((dir_wr - 0.5) * 40, -10)
+
+    result = {
+        "has_data": True,
+        "condition_win_rate": round(condition_wr, 3),
+        "direction_win_rate": round(dir_wr, 3),
+        "sample_count": dir_total,
+        "total_condition_trades": total,
+        "avg_mfe": round(avg_mfe, 3),
+        "tp_miss_rate": round(exit_miss_rate, 3),
+        "aggressive_protection_needed": exit_aggressive,
+        "best_signals": best_signals,
+        "worst_signals": worst_signals,
+        "confidence_adjustment": round(confidence_adjustment, 1),
+        "lessons": lessons,
+    }
+
+    if lessons:
+        logger.debug("AI Gecmis Analizi [%s|%s|%s]: %s", regime, session, direction, " | ".join(lessons))
+
+    return result

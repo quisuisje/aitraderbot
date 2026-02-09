@@ -146,10 +146,11 @@ def evaluate_position(
         )
 
     # ====================================================================
-    # PRIORITY 4: Smart early exit based on historical patterns (NEW)
+    # PRIORITY 4: Smart early exit based on historical patterns
     # If this pattern has high TP miss rate, take profit earlier
+    # Lowered thresholds: close at 50% if aggressive, 55% otherwise
     # ====================================================================
-    if aggressive_mode and tp_miss_rate > 0.15 and progress >= 0.6:
+    if aggressive_mode and tp_miss_rate > 0.10 and progress >= 0.50:
         return PositionAction(
             action="close",
             new_sl=None,
@@ -158,6 +159,17 @@ def evaluate_position(
                 f"ilerleme {progress*100:.0f}% - karda kapat"
             ),
             urgency=78.0,
+        )
+    elif tp_miss_rate > 0.15 and progress >= 0.55:
+        # Even without aggressive mode, close if TP miss rate is high
+        return PositionAction(
+            action="close",
+            new_sl=None,
+            reason=(
+                f"Erken kar al: TP kacirma orani %{tp_miss_rate*100:.0f}, "
+                f"ilerleme {progress*100:.0f}% - gecmis veriden ogrenildi"
+            ),
+            urgency=76.0,
         )
 
     # ====================================================================
@@ -186,9 +198,9 @@ def evaluate_position(
             )
 
     # ====================================================================
-    # PRIORITY 7: Earlier breakeven (lowered from 40% to 25%)
+    # PRIORITY 7: Earlier breakeven (lowered further)
     # ====================================================================
-    be_threshold = 0.25 if aggressive_mode else 0.3
+    be_threshold = 0.20 if aggressive_mode else 0.25
     if progress >= be_threshold and not _is_sl_at_breakeven(is_long, open_price, sl_price):
         buffer = tp_distance * 0.03
         new_sl = open_price + buffer if is_long else open_price - buffer
@@ -292,8 +304,10 @@ def _check_profit_decay(
     This is the KEY fix for "TP olacak islemleri kaciyor" problem.
     If price got close to TP (high peak_progress) but is now falling back,
     we need to either lock profit aggressively or close the position.
+
+    Thresholds have been tightened significantly to catch reversals earlier.
     """
-    if peak_progress <= 0.15:
+    if peak_progress <= 0.10:
         return None  # Never had meaningful profit
 
     tp_distance = abs(tp_price - open_price)
@@ -303,10 +317,46 @@ def _check_profit_decay(
     current_profit_distance = (current_price - open_price) if is_long else (open_price - current_price)
     decay = peak_progress - progress  # How much progress we've lost from peak
 
-    # CASE 1: Had significant profit (>=60% to TP) and lost more than 30% of peak
-    # This catches the "almost hit TP then reversed" scenario
-    if peak_progress >= 0.6 and decay >= 0.3:
-        # Close immediately - we're losing a winning trade
+    # CASE 0 (NEW): Very close to TP (>=80%) - lock almost everything
+    # This is the most critical case: we were ALMOST at TP
+    if peak_progress >= 0.8 and decay >= 0.10:
+        if progress > 0:
+            # Lock at least 80% of current profit
+            lock_ratio = max(profit_lock_pct, 0.80)
+            if is_long:
+                new_sl = open_price + current_profit_distance * lock_ratio
+                if new_sl <= sl_price:
+                    new_sl = sl_price  # At minimum don't worsen SL
+                    return None
+            else:
+                new_sl = open_price - abs(current_profit_distance) * lock_ratio
+                if new_sl >= sl_price:
+                    new_sl = sl_price
+                    return None
+            return PositionAction(
+                action="trail",
+                new_sl=round(new_sl, 5),
+                reason=(
+                    f"TP YAKIN KORUMA: Zirve %{peak_progress*100:.0f} -> %{progress*100:.0f}, "
+                    f"SL %{lock_ratio*100:.0f} kilit - TP kacirma riski"
+                ),
+                urgency=88.0,
+            )
+        else:
+            # Was 80%+ to TP, now in loss - close immediately
+            return PositionAction(
+                action="close",
+                new_sl=None,
+                reason=(
+                    f"TP KACTI: Zirve %{peak_progress*100:.0f} -> simdi zararda "
+                    f"- zarar minimize et"
+                ),
+                urgency=90.0,
+            )
+
+    # CASE 1: Had significant profit (>=50% to TP) and lost more than 20% of peak
+    # Lowered from 60%/30% to catch reversals earlier
+    if peak_progress >= 0.5 and decay >= 0.20:
         if progress > 0:
             return PositionAction(
                 action="close",
@@ -318,7 +368,6 @@ def _check_profit_decay(
                 urgency=82.0,
             )
         else:
-            # Was profitable, now in loss - close to minimize damage
             return PositionAction(
                 action="close",
                 new_sl=None,
@@ -329,13 +378,13 @@ def _check_profit_decay(
                 urgency=85.0,
             )
 
-    # CASE 2: Had good profit (>=40% to TP) and losing momentum
+    # CASE 2: Had good profit (>=35% to TP) and losing momentum
     # Lock the remaining profit aggressively
-    if peak_progress >= 0.4 and decay >= 0.15 and progress > 0:
-        lock_ratio = max(profit_lock_pct, 0.6) if aggressive_mode else profit_lock_pct
-        lock_sl = open_price + current_profit_distance * lock_ratio
+    # Lowered from 40%/15% to 35%/12%
+    if peak_progress >= 0.35 and decay >= 0.12 and progress > 0:
+        lock_ratio = max(profit_lock_pct, 0.65) if aggressive_mode else max(profit_lock_pct, 0.55)
         if is_long:
-            new_sl = lock_sl
+            new_sl = open_price + current_profit_distance * lock_ratio
             if new_sl <= sl_price:
                 return None
         else:
@@ -353,10 +402,11 @@ def _check_profit_decay(
             urgency=72.0,
         )
 
-    # CASE 3: Any profit with rapid decay - tighten SL to breakeven
-    if peak_progress >= 0.25 and decay >= 0.15 and progress > 0:
+    # CASE 3: Any profit with decay - tighten SL to breakeven
+    # Lowered from 25%/15% to 20%/10%
+    if peak_progress >= 0.20 and decay >= 0.10 and progress > 0:
         if not _is_sl_at_breakeven(is_long, open_price, sl_price):
-            buffer = tp_distance * 0.03
+            buffer = tp_distance * 0.02
             new_sl = open_price + buffer if is_long else open_price - buffer
             return PositionAction(
                 action="move_sl",
@@ -569,17 +619,22 @@ def _calculate_trailing_sl(
 
     # Base trail percentage - more aggressive locking at higher progress
     if analysis.trend.trend_strength > 70 and analysis.trend.trend_consistency > 65:
-        # Strong trend: let it run more
-        trail_pct = max(0.3 + progress * 0.25, profit_lock_pct * 0.8)
+        # Strong trend: let it run more but still protect
+        trail_pct = max(0.3 + progress * 0.3, profit_lock_pct * 0.8)
     else:
-        # Weak/medium trend: lock more aggressively
-        trail_pct = max(0.4 + progress * 0.3, profit_lock_pct)
+        # Weak/medium trend: lock aggressively
+        trail_pct = max(0.4 + progress * 0.35, profit_lock_pct)
 
-    # At high progress (>70%), lock even more aggressively
-    if progress >= 0.7:
-        trail_pct = max(trail_pct, 0.6)
+    # At high progress, lock much more aggressively
+    # This is critical to prevent "TP olacak islemleri kaciyor"
+    if progress >= 0.85:
+        trail_pct = max(trail_pct, 0.80)  # Lock 80% near TP
+    elif progress >= 0.7:
+        trail_pct = max(trail_pct, 0.65)  # Lock 65% at 70%+
     elif progress >= 0.5:
-        trail_pct = max(trail_pct, 0.45)
+        trail_pct = max(trail_pct, 0.50)  # Lock 50% at 50%+
+    elif progress >= 0.35:
+        trail_pct = max(trail_pct, 0.40)  # Lock 40% at 35%+
 
     # Institutional support = trail more loosely
     if analysis.order_flow:

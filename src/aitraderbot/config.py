@@ -38,6 +38,7 @@ class RiskConfig:
     atr_high_threshold: float = 0.0
     atr_lot_reduction: float = 0.5
     spread_max: float = 0.0
+    enable_stop_loss: bool = True  # SL ana anahtari - false ise SL konulmaz
 
 
 @dataclass(frozen=True)
@@ -233,6 +234,7 @@ def load_config(path: str) -> BotConfig:
         "atr_high_threshold": 0.0,
         "atr_lot_reduction": 0.5,
         "spread_max": 0.0,
+        "enable_stop_loss": True,
         "rr_ratio": 2.0,
         "min_tp_pips": 200.0,
         "max_tp_pips": 1500.0,

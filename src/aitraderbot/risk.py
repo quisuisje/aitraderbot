@@ -42,25 +42,28 @@ def adjust_trailing_stop(open_trade: dict, current_price: float) -> float | None
 
     target_sl = None
 
-    # Profit decay protection: if we lost >20% from peak and peak was significant
-    if peak_progress >= 0.5 and decay >= 0.2 and progress > 0:
-        # Lock most of remaining profit
+    # Profit decay protection: if we lost >15% from peak and peak was significant
+    if peak_progress >= 0.4 and decay >= 0.15 and progress > 0:
+        # Lock most of remaining profit immediately
         current_profit = tp_distance * progress
-        target_sl = open_price + current_profit * 0.65 if is_long else open_price - current_profit * 0.65
+        target_sl = open_price + current_profit * 0.70 if is_long else open_price - current_profit * 0.70
 
-    # Progressive trailing stops (lowered thresholds for earlier protection)
+    # Progressive trailing stops - earlier activation, tighter locks
     elif progress >= 0.9:
-        # Lock 80% of TP profit
-        target_sl = open_price + tp_distance * 0.80 if is_long else open_price - tp_distance * 0.80
+        # Lock 85% of TP profit
+        target_sl = open_price + tp_distance * 0.85 if is_long else open_price - tp_distance * 0.85
     elif progress >= 0.7:
-        # Lock 60% of TP profit
-        target_sl = open_price + tp_distance * 0.60 if is_long else open_price - tp_distance * 0.60
+        # Lock 65% of TP profit
+        target_sl = open_price + tp_distance * 0.65 if is_long else open_price - tp_distance * 0.65
     elif progress >= 0.5:
-        # Lock 35% of TP profit
-        target_sl = open_price + tp_distance * 0.35 if is_long else open_price - tp_distance * 0.35
-    elif progress >= 0.3:
+        # Lock 45% of TP profit
+        target_sl = open_price + tp_distance * 0.45 if is_long else open_price - tp_distance * 0.45
+    elif progress >= 0.35:
+        # Lock 25% of TP profit
+        target_sl = open_price + tp_distance * 0.25 if is_long else open_price - tp_distance * 0.25
+    elif progress >= 0.2:
         # Move SL to breakeven (+ small buffer for spread)
-        buffer = tp_distance * 0.03
+        buffer = tp_distance * 0.05
         target_sl = open_price + buffer if is_long else open_price - buffer
 
     if target_sl is None:

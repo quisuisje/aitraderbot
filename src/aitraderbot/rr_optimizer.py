@@ -65,16 +65,19 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     low_atr_threshold = min_tp_distance or (price * 0.0005)
 
     # ATR-based TP: capture meaningful price moves relative to volatility
+    # Wider TP targets to let winners run and maximize profit capture
     if atr_value <= low_atr_threshold:
-        tp_distance = atr_value * 1.0
-    elif trend_strength > 80:
-        tp_distance = atr_value * 1.5
-    elif trend_strength > 60:
         tp_distance = atr_value * 1.2
-    elif trend_strength < 40:
-        tp_distance = atr_value * 0.8
+    elif trend_strength > 80:
+        tp_distance = atr_value * 2.2  # Very strong trend = much wider TP
+    elif trend_strength > 60:
+        tp_distance = atr_value * 1.8  # Strong trend = wider TP
+    elif trend_strength > 40:
+        tp_distance = atr_value * 1.5  # Moderate trend = solid TP
+    elif trend_strength < 30:
+        tp_distance = atr_value * 1.0  # Weak trend = conservative TP
     else:
-        tp_distance = atr_value * 1.0
+        tp_distance = atr_value * 1.3  # Normal = slightly wider TP
 
     # Apply clamps only if they are reasonable
     if min_tp_distance > 0:

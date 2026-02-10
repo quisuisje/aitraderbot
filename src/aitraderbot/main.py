@@ -47,6 +47,7 @@ from .notifier import (
     set_config_path,
 )
 from .risk import adjust_trailing_stop, calculate_dynamic_lot
+from .tp_sl_dynamic import smart_trailing_tp
 from .risk_heat import adjust_lot_for_risk, calculate_risk_score
 from .recovery import (
     recovery_lot_multiplier,
@@ -1286,6 +1287,19 @@ def run(config_path: str) -> None:
                                     except Exception as _mod_exc:
                                         logger.error("Failed to modify trailing SL in MT5 for %s: %s", symbol, _mod_exc)
                             _save_open_trades(open_trades)
+                    # Smart trailing TP: TP'ye yaklasinca TP'yi genislet
+                    if not config.backtest_mode:
+                        _stt_ticket = open_trade.get("ticket")
+                        _stt_entry = open_trade.get("open_price", 0.0)
+                        _stt_tp = open_trade.get("tp", 0.0)
+                        _stt_atr = open_trade.get("atr", 0.0)
+                        if _stt_ticket and _stt_entry and _stt_tp and _stt_atr:
+                            try:
+                                smart_trailing_tp(
+                                    _stt_ticket, price, _stt_entry, _stt_tp, _stt_atr,
+                                )
+                            except Exception as _stt_exc:
+                                logger.debug("Smart trailing TP error: %s", _stt_exc)
                     scale_decision = evaluate_scale_opportunity(open_trade, price)
                     if scale_decision.should_scale:
                         open_positions = get_open_positions_total()
@@ -1770,6 +1784,8 @@ def run(config_path: str) -> None:
                                 trend_strength,
                                 lot_size=lot_size,
                             )
+                            # SL toggle kontrolu
+                            _enable_sl = getattr(config.risk, "enable_stop_loss", True)
                             # Nanoscalper overrides TP/SL after order build
                             if _ns_active and _ns_params:
                                 _ns_tp, _ns_sl = calculate_nanoscalper_tp_sl(
@@ -1777,22 +1793,28 @@ def run(config_path: str) -> None:
                                     _ns_params, symbol=symbol,
                                 )
                                 request["tp"] = _ns_tp
-                                request["sl"] = _ns_sl
+                                request["sl"] = _ns_sl if _enable_sl else 0.0
                                 record_nanoscalper_trade()
                                 logger.info(
-                                    "Nanoscalper TP/SL: TP=%.2f, SL=%.2f, Lot=%.2f",
-                                    _ns_tp, _ns_sl, lot_size,
+                                    "Nanoscalper TP/SL: TP=%.2f, SL=%.2f, Lot=%.2f (SL enabled=%s)",
+                                    _ns_tp, _ns_sl if _enable_sl else 0.0, lot_size, _enable_sl,
                                 )
                             # Apply AI SL multiplier: TP was scaled by ai_tp_mult,
                             # but SL should use ai_sl_mult instead.  Correct the SL
                             # distance ratio after the order is built.
                             elif ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
-                                _current_sl_dist = abs(price - request["sl"])
-                                _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
-                                if trade_direction == "long":
-                                    request["sl"] = price - _corrected_sl_dist
+                                if _enable_sl:
+                                    _current_sl_dist = abs(price - request["sl"])
+                                    _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
+                                    if trade_direction == "long":
+                                        request["sl"] = price - _corrected_sl_dist
+                                    else:
+                                        request["sl"] = price + _corrected_sl_dist
                                 else:
-                                    request["sl"] = price + _corrected_sl_dist
+                                    request["sl"] = 0.0
+                            if not _enable_sl:
+                                request["sl"] = 0.0
+                                logger.info("SL devre disi: enable_stop_loss=false")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             if ai_brain_active and ai_dec:
                                 logger.info("AI Brain karar: %s", ai_dec.reason_text)

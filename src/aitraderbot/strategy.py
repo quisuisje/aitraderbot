@@ -207,19 +207,22 @@ def build_order_request(
         sl = price - sl_distance if is_long else price + sl_distance
         tp = price + tp_distance if is_long else price - tp_distance
     order_type = mt5.ORDER_TYPE_BUY if is_long else mt5.ORDER_TYPE_SELL
-    return {
+    # SL toggle: enable_stop_loss false ise SL konulmaz
+    enable_sl = getattr(risk, "enable_stop_loss", True)
+    order = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
         "volume": lot_size if lot_size is not None else risk.lot_size,
         "type": order_type,
         "price": price,
-        "sl": sl,
+        "sl": sl if enable_sl else 0.0,
         "tp": tp,
         "deviation": deviation,
         "comment": "ai-traderbot",
         "type_time": mt5.ORDER_TIME_GTC,
         "type_filling": mt5.ORDER_FILLING_IOC,
     }
+    return order
 
 
 def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | None = None) -> str:

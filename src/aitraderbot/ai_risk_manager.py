@@ -273,17 +273,17 @@ def _calculate_tp_sl_multipliers(
     memory: AIMemory,
 ) -> tuple[float, float]:
     """Calculate TP and SL distance multipliers on ATR."""
-    # Base TP multiplier based on market phase
+    # Base TP multiplier based on market phase - wider targets for more profit
     if analysis.phase.phase == "markup" and analysis.trend.ema_alignment == "bullish":
-        tp_mult = 1.5  # Let winners run in strong trends
+        tp_mult = 2.0  # Let winners run in strong bullish trends
     elif analysis.phase.phase == "markdown" and analysis.trend.ema_alignment == "bearish":
-        tp_mult = 1.5
+        tp_mult = 2.0  # Let winners run in strong bearish trends
     elif analysis.volatility.squeeze_detected:
-        tp_mult = 1.8  # Expect big move after squeeze
+        tp_mult = 2.5  # Big move expected after squeeze
     elif analysis.phase.phase in ("accumulation", "distribution"):
-        tp_mult = 0.8  # Tighter TP in ranges
+        tp_mult = 1.2  # Wider TP even in ranges for better reward
     else:
-        tp_mult = 1.0
+        tp_mult = 1.5  # Default wider TP
 
     # SL multiplier
     if analysis.volatility.volatility_regime == "high":
@@ -295,12 +295,14 @@ def _calculate_tp_sl_multipliers(
     else:
         sl_mult = 1.0
 
-    # Risk level adjustment
+    # Risk level adjustment - more aggressive TP expansion
     if risk_level == "aggressive":
-        tp_mult *= 1.2
+        tp_mult *= 1.3  # Even wider TP when aggressive
         sl_mult *= 0.9
+    elif risk_level == "normal":
+        tp_mult *= 1.1  # Slight TP boost even in normal mode
     elif risk_level == "defensive":
-        tp_mult *= 0.8
+        tp_mult *= 0.9  # Still decent TP in defensive mode
         sl_mult *= 1.1
 
     # Supply/demand zone awareness (NEW)
@@ -328,7 +330,7 @@ def _calculate_tp_sl_multipliers(
         learned_tp = regime_stats.get("best_tp_multiplier", 1.0)
         tp_mult = tp_mult * 0.6 + learned_tp * 0.4
 
-    return max(0.5, min(2.5, tp_mult)), max(0.5, min(1.8, sl_mult))
+    return max(0.8, min(3.0, tp_mult)), max(0.5, min(1.8, sl_mult))
 
 
 def _calculate_rr_ratio(
@@ -339,21 +341,23 @@ def _calculate_rr_ratio(
     """Calculate required risk/reward ratio."""
     base_rr = {
         "aggressive": 1.5,
-        "normal": 2.0,
-        "cautious": 2.5,
-        "defensive": 3.0,
+        "normal": 1.8,
+        "cautious": 2.2,
+        "defensive": 2.5,
     }
-    rr = base_rr.get(risk_level, 2.0)
+    rr = base_rr.get(risk_level, 1.8)
 
     # In strong trends, accept lower RR because higher probability
     if analysis.trend.trend_strength > 70 and analysis.trend.trend_consistency > 65:
-        rr = max(1.5, rr - 0.3)
+        rr = max(1.3, rr - 0.3)
+    elif analysis.trend.trend_strength > 50:
+        rr = max(1.5, rr - 0.2)
 
     # In ranges, require higher RR
     if analysis.phase.phase in ("accumulation", "distribution"):
-        rr = min(4.0, rr + 0.5)
+        rr = min(3.5, rr + 0.3)
 
-    return max(1.5, min(5.0, rr))
+    return max(1.3, min(5.0, rr))
 
 
 def _calculate_max_duration(risk_level: str, analysis: MarketAnalysis) -> int:
@@ -382,19 +386,21 @@ def _calculate_trailing_stop(
     analysis: MarketAnalysis,
 ) -> tuple[bool, float]:
     """Determine trailing stop parameters."""
-    # Use trailing in trends
+    # Always use trailing stop for profit protection
     use_trailing = (
-        analysis.trend.trend_strength > 50
-        and analysis.phase.phase in ("markup", "markdown")
-        and risk_level in ("aggressive", "normal")
+        analysis.trend.trend_strength > 30
+        or analysis.phase.phase in ("markup", "markdown")
+        or risk_level in ("aggressive", "normal")
     )
 
-    # Activation level
+    # Activation level - activate earlier for better profit capture
     if analysis.trend.trend_strength > 70:
-        activation = 0.3  # Activate early in strong trends
+        activation = 0.2  # Very early activation in strong trends
     elif analysis.trend.trend_strength > 50:
-        activation = 0.5
+        activation = 0.3  # Early activation
+    elif analysis.trend.trend_strength > 30:
+        activation = 0.4
     else:
-        activation = 0.6
+        activation = 0.5
 
     return use_trailing, activation

@@ -66,6 +66,9 @@ def start_telegram_listener(token: str, chat_id: str, ssl_context: ssl.SSLContex
     _listener_thread.start()
     logger.info("Telegram AI chat listener started.")
 
+    # Start periodic market report (5-minute interval)
+    start_periodic_report(token, chat_id, ssl_context)
+
 
 def stop_telegram_listener() -> None:
     """Stop the Telegram listener thread."""
@@ -253,6 +256,8 @@ def _handle_command(text: str, bot_username: str | None) -> str | None:
         "/position": lambda: _respond_position(state),
         "/nanoscalper": lambda: _respond_nanoscalper(cmd_args),
         "/ns": lambda: _respond_nanoscalper(cmd_args),
+        "/rapor": lambda: _generate_periodic_report(state),
+        "/report": lambda: _generate_periodic_report(state),
         "/yardim": lambda: _respond_help(),
         "/help": lambda: _respond_help(),
         "/start": lambda: _respond_help(),
@@ -283,6 +288,7 @@ def _respond_help() -> str:
         "/destek - Destek & direnc seviyeleri\n"
         "/volatilite - Volatilite analizi\n"
         "/pozisyon - Acik pozisyon durumu\n"
+        "/rapor - Detayli piyasa raporu (5dk otomatik)\n"
         "\n"
         "⚡ *Nanoscalper Komutlari:*\n"
         "/ns - Nanoscalper durumu\n"
@@ -841,3 +847,132 @@ def _trend_emoji(trend: str) -> str:
     elif trend in ("down", "bearish"):
         return "🔴"
     return "⚪"
+
+
+# ============================================================================
+# Periodic market report (5-minute interval)
+# ============================================================================
+
+_last_report_time: float = 0.0
+_REPORT_INTERVAL_SECONDS = 300  # 5 minutes
+
+
+def _generate_periodic_report(state: dict) -> str:
+    """Generate a comprehensive Turkish market report.
+
+    This report is sent every 5 minutes automatically and can also
+    be triggered manually via /rapor command.
+    """
+    price = state.get("current_price", 0)
+    direction = state.get("ai_direction", "belirsiz")
+    confidence = state.get("ai_confidence", 0)
+    phase = state.get("market_phase", "belirsiz")
+    vol_regime = state.get("volatility_regime", "medium")
+    trade_quality = state.get("trade_quality", 0)
+    rsi = state.get("rsi_value", 50)
+    momentum = state.get("momentum_score", 0)
+    spread = state.get("spread_pips", 0)
+    trend_strength = state.get("trend_strength", 0)
+    micro_trend = state.get("micro_trend", "flat")
+    short_trend = state.get("short_trend", "flat")
+    medium_trend = state.get("medium_trend", "flat")
+
+    # Performance
+    total_trades = state.get("total_trades", 0)
+    total_tp = state.get("total_tp", 0)
+    total_sl = state.get("total_sl", 0)
+    total_profit = state.get("total_profit_pips", 0)
+    recent_wr = state.get("recent_win_rate", 0)
+    today_profit = state.get("today_profit_pips", 0)
+
+    # Position
+    has_position = state.get("has_open_position", False)
+    pos_type = state.get("position_type", "")
+    pos_profit = state.get("position_profit_pips", 0)
+
+    wr = (total_tp / total_trades * 100) if total_trades > 0 else 0
+
+    dir_emoji = "📈" if direction == "long" else "📉" if direction == "short" else "⏸"
+    vol_text = {"low": "Dusuk", "medium": "Normal", "high": "Yuksek", "extreme": "Asiri"}.get(vol_regime, vol_regime)
+
+    now = datetime.now(timezone.utc)
+    time_str = now.strftime("%H:%M UTC")
+
+    lines = [
+        f"📊 *GOLD PIYASA RAPORU* ({time_str})",
+        f"{'=' * 30}",
+        f"",
+        f"💰 *Fiyat:* {price:.2f}",
+        f"{dir_emoji} *AI Yonu:* {direction.upper()} (%{confidence:.0f} guven)",
+        f"🔄 *Faz:* {phase.upper()}",
+        f"🌊 *Volatilite:* {vol_text}",
+        f"📉 *Spread:* {spread:.1f} pip",
+        f"⭐ *Kalite:* {trade_quality:.0f}/100",
+        f"",
+        f"📊 *Trend Analizi:*",
+        f"  {_trend_emoji(micro_trend)} Mikro: {micro_trend.upper()}",
+        f"  {_trend_emoji(short_trend)} Kisa: {short_trend.upper()}",
+        f"  {_trend_emoji(medium_trend)} Orta: {medium_trend.upper()}",
+        f"  💪 Guc: {trend_strength:.0f}/100",
+        f"",
+        f"📈 *Indikatörler:*",
+        f"  RSI: {rsi:.1f} | Momentum: {momentum:.1f}",
+        f"",
+    ]
+
+    # Position info
+    if has_position:
+        pos_emoji = "💚" if pos_profit > 0 else "❤️"
+        lines.append(f"📬 *Acik Pozisyon:* {pos_type.upper()} | {pos_emoji} {pos_profit:+.1f} pip")
+    else:
+        lines.append(f"📭 *Pozisyon:* Yok")
+
+    lines.extend([
+        f"",
+        f"📊 *Performans:*",
+        f"  Toplam: {total_trades} islem | WR: %{wr:.1f}",
+        f"  TP: {total_tp} | SL: {total_sl}",
+        f"  Bugun: {today_profit:+.1f} pip | Toplam: {total_profit:+.1f} pip",
+    ])
+
+    # Trading recommendation
+    lines.append("")
+    if trade_quality >= 60 and confidence >= 50:
+        lines.append(f"✅ *Durum:* Islem icin uygun kosullar")
+    elif trade_quality >= 40:
+        lines.append(f"⚠️ *Durum:* Dikkatli islem onerilir")
+    else:
+        lines.append(f"❌ *Durum:* Bekleme modu - kosullar zayif")
+
+    return "\n".join(lines)
+
+
+def start_periodic_report(token: str, chat_id: str, ssl_context: ssl.SSLContext | None = None) -> None:
+    """Start the periodic market report sender in a background thread.
+
+    Sends a market report every 5 minutes to keep the user informed.
+    """
+    def _report_loop() -> None:
+        global _last_report_time
+        ctx = _get_ssl_context(ssl_context)
+        while not _should_stop.is_set():
+            try:
+                now = time.time()
+                if now - _last_report_time >= _REPORT_INTERVAL_SECONDS:
+                    state = get_market_state()
+                    if state.get("current_price", 0) > 0:
+                        report = _generate_periodic_report(state)
+                        _send_response(token, chat_id, report, None, ctx)
+                        _last_report_time = now
+                        logger.debug("Periodic market report sent")
+            except Exception as exc:
+                logger.warning("Periodic report error: %s", exc)
+            _should_stop.wait(30)  # Check every 30 seconds
+
+    thread = threading.Thread(
+        target=_report_loop,
+        daemon=True,
+        name="telegram-periodic-report",
+    )
+    thread.start()
+    logger.info("Periodic market report thread started (every %d seconds)", _REPORT_INTERVAL_SECONDS)

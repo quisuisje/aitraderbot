@@ -22,9 +22,11 @@ data providers to the AI Brain, which makes the final call.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -504,7 +506,13 @@ def ai_evaluate_trade(
         except Exception as exc:
             logger.warning("Entry quality evaluation failed: %s", exc)
 
-    return AITradeDecision(
+    # Apply backtest lessons if available
+    bt_lessons = _apply_backtest_lessons(memory, regime_name, session, ai_direction)
+    if bt_lessons.get("has_lessons"):
+        for note in bt_lessons.get("notes", [])[:2]:
+            reasons.append(f"BT DERS: {note}")
+
+    _final_decision = AITradeDecision(
         should_trade=should_trade,
         direction=ai_direction,
         confidence=round(ai_confidence, 1),
@@ -529,6 +537,14 @@ def ai_evaluate_trade(
         entry_quality=entry_result,
         reasons=reasons,
     )
+
+    # Record to trade journal for post-analysis
+    try:
+        _record_trade_journal(_final_decision, regime_name, session, historical_reasoning)
+    except Exception:
+        pass
+
+    return _final_decision
 
 
 def ai_evaluate_position(
@@ -877,11 +893,11 @@ def _ai_determine_direction(
         if _hr_samples >= 3:  # Lowered from 5: start learning earlier
             # If this direction historically wins well, boost it strongly
             if _hr_direction_wr >= 0.55 and strategy_direction in ("long", "short"):
-                boost = min((_hr_direction_wr - 0.45) * 45, 20)  # Up to 20 points
+                boost = min((_hr_direction_wr - 0.45) * 55, 25)  # Up to 25 points (increased from 20)
                 scores[strategy_direction] += boost
             # If this direction historically loses, penalize it strongly
             elif _hr_direction_wr < 0.40 and strategy_direction in ("long", "short"):
-                penalty = min((0.5 - _hr_direction_wr) * 30, 15)  # Up to 15 points
+                penalty = min((0.5 - _hr_direction_wr) * 40, 20)  # Up to 20 points (increased from 15)
                 scores[strategy_direction] -= penalty
 
             # If this overall condition is bad, reduce both
@@ -1045,8 +1061,8 @@ def _calculate_ai_confidence(
         if hr.get("aggressive_protection_needed"):
             hr_adjustment += 2
 
-        # Cap the adjustment
-        hr_adjustment = max(-20, min(20, hr_adjustment))
+        # Cap the adjustment (increased from ±20 to ±30 for stronger historical influence)
+        hr_adjustment = max(-30, min(30, hr_adjustment))
 
     # 8. Volatility penalty
     vol_penalty = 0
@@ -1353,5 +1369,106 @@ def _build_historical_reasoning(
 
     if lessons:
         logger.debug("AI Gecmis Analizi [%s|%s|%s]: %s", regime, session, direction, " | ".join(lessons))
+
+    return result
+
+
+# ============================================================================
+# Trade Journal - records every AI decision for post-analysis
+# ============================================================================
+
+_TRADE_JOURNAL_PATH = Path("trade_journal.jsonl")
+
+
+def _record_trade_journal(
+    decision: AITradeDecision,
+    regime: str,
+    session: str,
+    historical_reasoning: dict,
+) -> None:
+    """Append a trade decision to the journal file for post-analysis.
+
+    Records every AI decision (trade or no-trade) so we can analyze
+    decision patterns and improve the AI's reasoning over time.
+    """
+    try:
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "should_trade": decision.should_trade,
+            "direction": decision.direction,
+            "confidence": decision.confidence,
+            "regime": regime,
+            "session": session,
+            "risk_level": decision.risk_level,
+            "ai_score": decision.ai_score,
+            "smart_learner_approved": decision.smart_learner_approved,
+            "reasons": decision.reasons[:5],
+            "historical_reasoning": {
+                "has_data": historical_reasoning.get("has_data", False),
+                "condition_win_rate": historical_reasoning.get("condition_win_rate", 0),
+                "direction_win_rate": historical_reasoning.get("direction_win_rate", 0),
+                "sample_count": historical_reasoning.get("sample_count", 0),
+                "lessons": historical_reasoning.get("lessons", [])[:3],
+            },
+        }
+        with _TRADE_JOURNAL_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception as exc:
+        logger.debug("Trade journal write failed: %s", exc)
+
+
+def _apply_backtest_lessons(
+    memory: AIMemory,
+    regime: str,
+    session: str,
+    direction: str,
+) -> dict:
+    """Load and apply lessons extracted from backtest analysis.
+
+    Returns a dict with backtest-derived adjustments that can influence
+    the current trade decision. This bridges backtest learning with live trading.
+    """
+    result: dict = {"has_lessons": False}
+
+    try:
+        lessons_path = Path("backtest_lessons.json")
+        if not lessons_path.exists():
+            return result
+
+        with lessons_path.open("r", encoding="utf-8") as f:
+            lessons_data = json.load(f)
+
+        if not isinstance(lessons_data, dict):
+            return result
+
+        # Look for lessons matching current condition
+        condition_key = f"{regime}|{session}|{direction}"
+        broad_key = f"{regime}|{session}"
+
+        condition_lessons = lessons_data.get("conditions", {}).get(condition_key)
+        broad_lessons = lessons_data.get("conditions", {}).get(broad_key)
+
+        lessons = condition_lessons or broad_lessons
+        if not lessons:
+            return result
+
+        result["has_lessons"] = True
+        result["recommended_tp_mult"] = lessons.get("recommended_tp_mult", 1.0)
+        result["recommended_sl_mult"] = lessons.get("recommended_sl_mult", 1.0)
+        result["avg_duration_minutes"] = lessons.get("avg_duration_minutes", 30)
+        result["win_rate"] = lessons.get("win_rate", 0.5)
+        result["sample_count"] = lessons.get("sample_count", 0)
+        result["notes"] = lessons.get("notes", [])
+
+        logger.debug(
+            "Backtest dersleri uygulandi [%s]: WR=%.2f, TP_mult=%.2f, SL_mult=%.2f",
+            condition_key,
+            result["win_rate"],
+            result["recommended_tp_mult"],
+            result["recommended_sl_mult"],
+        )
+
+    except Exception as exc:
+        logger.debug("Backtest lessons load failed: %s", exc)
 
     return result

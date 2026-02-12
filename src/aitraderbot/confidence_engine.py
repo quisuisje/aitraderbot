@@ -48,7 +48,7 @@ def calculate_confidence_score(
     """
     components: dict[str, float] = {}
 
-    # Factor 1: Active signal count (max 25 pts)
+    # Factor 1: Active signal count (max 30 pts) - includes new indicators
     active_signals = sum(
         1
         for active in (
@@ -60,8 +60,20 @@ def calculate_confidence_score(
         )
         if active
     )
-    signal_conf = active_signals * 5  # 0-25 based on count
-    components["signals"] = signal_conf
+    # Count new indicators as bonus confirmations
+    new_indicator_bonus = 0.0
+    if signals.macd_signal_cross != 0:
+        new_indicator_bonus += 4.0  # MACD cross is very strong
+    elif signals.macd_above_signal:
+        new_indicator_bonus += 2.0
+    if signals.adx_trending:
+        new_indicator_bonus += 2.0
+    if signals.adx_strong_trend:
+        new_indicator_bonus += 1.0
+    if signals.price_above_vwap or signals.price_below_vwap:
+        new_indicator_bonus += 1.0
+    signal_conf = active_signals * 5 + new_indicator_bonus  # 0-30+ based on signals
+    components["signals"] = min(signal_conf, 30.0)
 
     # Factor 2: ATR stability (max 15 pts)
     atr_conf = 0.0
@@ -174,6 +186,31 @@ def _calculate_direction_coherence(signals: IndicatorSignals, direction: str) ->
         opposed += 1
     elif not is_long and signals.rsi_value > 60:
         opposed += 1
+
+    # MACD direction
+    if is_long and signals.macd_above_signal:
+        aligned += 1
+    elif not is_long and not signals.macd_above_signal:
+        aligned += 1
+    elif is_long and not signals.macd_above_signal:
+        opposed += 1
+    elif not is_long and signals.macd_above_signal:
+        opposed += 1
+
+    # ADX DI direction
+    if signals.adx_trending:
+        if is_long and signals.plus_di > signals.minus_di:
+            aligned += 1
+        elif not is_long and signals.minus_di > signals.plus_di:
+            aligned += 1
+        else:
+            opposed += 1
+
+    # VWAP
+    if is_long and signals.price_above_vwap:
+        aligned += 1
+    elif not is_long and signals.price_below_vwap:
+        aligned += 1
 
     total = aligned + opposed
     if total == 0:

@@ -631,16 +631,16 @@ def _score_historical_match(
 def _calculate_grade(
     confluence: float, aligned: int, opposing: int,
 ) -> str:
-    """Calculate confluence grade."""
-    if confluence >= 80 and aligned >= 7 and opposing <= 1:
+    """Calculate confluence grade - RELAXED for more trade opportunities."""
+    if confluence >= 75 and aligned >= 7 and opposing <= 1:
         return "A+"
-    elif confluence >= 70 and aligned >= 6 and opposing <= 2:
+    elif confluence >= 65 and aligned >= 5 and opposing <= 2:
         return "A"
-    elif confluence >= 55 and aligned >= 5 and opposing <= 3:
+    elif confluence >= 50 and aligned >= 4 and opposing <= 3:
         return "B"
-    elif confluence >= 40 and aligned >= 4:
+    elif confluence >= 35 and aligned >= 3:
         return "C"
-    elif confluence >= 25:
+    elif confluence >= 20:
         return "D"
     else:
         return "F"

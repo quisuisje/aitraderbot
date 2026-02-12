@@ -27,9 +27,9 @@ class RiskConfig:
     max_positions: int
     lot_size: float
     use_atr: bool = True
-    atr_multiplier: float = 1.2
-    time_limit_minutes: int = 60
-    cooldown_minutes: int = 3
+    atr_multiplier: float = 1.0  # Tighter ATR for higher TP hit rate
+    time_limit_minutes: int = 45  # Reduced to exit stale trades faster
+    cooldown_minutes: int = 2  # Reduced to catch more opportunities
     stop_loss_points: int = 200
     take_profit_points: int = 300
     rr_ratio: float = 2.0
@@ -83,11 +83,11 @@ class EmailConfig:
 
 @dataclass(frozen=True)
 class FiltersConfig:
-    min_confidence_score: int = 20
-    min_signal_score: int = 20
-    min_tp_score: float = 8.0
-    max_tp_minutes: int = 20
-    min_tp_success_likelihood: float = 0.40
+    min_confidence_score: int = 15  # Lowered from 20 to catch more opportunities
+    min_signal_score: int = 15  # Lowered from 20
+    min_tp_score: float = 6.0  # Lowered from 8.0 - new indicators boost scores
+    max_tp_minutes: int = 25  # Increased from 20 for wider window
+    min_tp_success_likelihood: float = 0.35  # Lowered from 0.40
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ class LearningConfig:
 
 @dataclass(frozen=True)
 class ExecutionConfig:
-    interval_seconds: int = 30
+    interval_seconds: int = 15  # Faster scanning for more opportunities
     enable_auto_trade: bool = True
     enable_end_of_day_routines: bool = True
     max_cpu_load_ratio: float = 1.0
@@ -120,8 +120,8 @@ class AIBrainConfig:
     min_trades_for_optimization: int = 5  # Min trades before AI starts optimizing
     optimization_interval_trades: int = 10  # Re-optimize every N trades
     # AI confidence thresholds
-    min_ai_confidence: int = 25  # Min AI confidence to allow trade
-    min_trade_quality: int = 25  # Min market quality to trade
+    min_ai_confidence: int = 20  # Lowered from 25 for more opportunities
+    min_trade_quality: int = 20  # Lowered from 25
     # Risk limits (hard caps that AI cannot exceed)
     max_lot_multiplier: float = 2.0  # AI cannot exceed this lot multiplier
     min_lot_multiplier: float = 0.3  # AI cannot go below this
@@ -143,14 +143,14 @@ class NanoscalperConfig:
     min_lot_size: float = 0.05          # Minimum lot size
     max_lot_size: float = 1.0           # Maximum lot size
     # AI-controlled TP/SL per mode
-    m1_tp_atr_mult: float = 0.4         # M1: tight TP (0.4x ATR)
-    m1_sl_atr_mult: float = 0.3         # M1: tight SL (0.3x ATR)
-    m1_max_duration: int = 5            # M1: max 5 min hold
-    m5_tp_atr_mult: float = 0.6         # M5: medium TP (0.6x ATR)
-    m5_sl_atr_mult: float = 0.4         # M5: medium SL (0.4x ATR)
-    m5_max_duration: int = 15           # M5: max 15 min hold
-    m15_tp_atr_mult: float = 0.8        # M15: wider TP (0.8x ATR)
-    m15_sl_atr_mult: float = 0.5        # M15: wider SL (0.5x ATR)
+    m1_tp_atr_mult: float = 0.35        # M1: tighter TP for faster hits
+    m1_sl_atr_mult: float = 0.25        # M1: tighter SL
+    m1_max_duration: int = 4            # M1: max 4 min hold
+    m5_tp_atr_mult: float = 0.5         # M5: tighter TP for better hit rate
+    m5_sl_atr_mult: float = 0.35        # M5: proportional SL
+    m5_max_duration: int = 12           # M5: max 12 min hold
+    m15_tp_atr_mult: float = 0.7        # M15: balanced TP
+    m15_sl_atr_mult: float = 0.45       # M15: balanced SL
     m15_max_duration: int = 30          # M15: max 30 min hold
     # Scalper-specific thresholds
     min_confidence: int = 15            # Lower confidence for speed
@@ -228,9 +228,9 @@ def load_config(path: str) -> BotConfig:
     _validate_root_config(data)
     risk_data = {
         "use_atr": True,
-        "atr_multiplier": 1.2,
-        "time_limit_minutes": 60,
-        "cooldown_minutes": 3,
+        "atr_multiplier": 1.0,
+        "time_limit_minutes": 45,
+        "cooldown_minutes": 2,
         "atr_high_threshold": 0.0,
         "atr_lot_reduction": 0.5,
         "spread_max": 0.0,
@@ -264,12 +264,12 @@ def load_config(path: str) -> BotConfig:
     }
     filters_data = data.get("filters", {}) or {}
     filters_config = {
-        "min_confidence_score": int(filters_data.get("min_confidence_score", 20)),
-        "min_signal_score": int(filters_data.get("min_signal_score", 20)),
-        "min_tp_score": float(filters_data.get("min_tp_score", 8.0)),
-        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 20)),
+        "min_confidence_score": int(filters_data.get("min_confidence_score", 15)),
+        "min_signal_score": int(filters_data.get("min_signal_score", 15)),
+        "min_tp_score": float(filters_data.get("min_tp_score", 6.0)),
+        "max_tp_minutes": int(filters_data.get("max_tp_minutes", 25)),
         "min_tp_success_likelihood": float(
-            filters_data.get("min_tp_success_likelihood", 0.40)
+            filters_data.get("min_tp_success_likelihood", 0.35)
         ),
     }
     learning_data = data.get("learning", {}) or {}
@@ -282,7 +282,7 @@ def load_config(path: str) -> BotConfig:
     }
     execution_data = data.get("execution", {}) or {}
     execution_config = {
-        "interval_seconds": int(execution_data.get("interval_seconds", 30)),
+        "interval_seconds": int(execution_data.get("interval_seconds", 15)),
         "enable_auto_trade": bool(execution_data.get("enable_auto_trade", True)),
         "enable_end_of_day_routines": bool(
             execution_data.get("enable_end_of_day_routines", True)
@@ -300,8 +300,8 @@ def load_config(path: str) -> BotConfig:
         "override_filters": bool(ai_brain_data.get("override_filters", True)),
         "min_trades_for_optimization": int(ai_brain_data.get("min_trades_for_optimization", 5)),
         "optimization_interval_trades": int(ai_brain_data.get("optimization_interval_trades", 10)),
-        "min_ai_confidence": int(ai_brain_data.get("min_ai_confidence", 25)),
-        "min_trade_quality": int(ai_brain_data.get("min_trade_quality", 25)),
+        "min_ai_confidence": int(ai_brain_data.get("min_ai_confidence", 20)),
+        "min_trade_quality": int(ai_brain_data.get("min_trade_quality", 20)),
         "max_lot_multiplier": float(ai_brain_data.get("max_lot_multiplier", 2.0)),
         "min_lot_multiplier": float(ai_brain_data.get("min_lot_multiplier", 0.3)),
         "max_rr_ratio": float(ai_brain_data.get("max_rr_ratio", 5.0)),

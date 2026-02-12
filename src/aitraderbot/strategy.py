@@ -102,13 +102,56 @@ def evaluate_strategy(
     if features.use_breakout and signals.breakout:
         active_signals.append("Breakout")
         total_score += weights["breakout"]
-    # RSI trend confirmation (replaces EMA trend signal)
+    # RSI trend confirmation
     if signals.rsi_value > 55 and is_long:
         active_signals.append("RSI Trend")
         total_score += 0.4
     elif signals.rsi_value < 45 and is_short:
         active_signals.append("RSI Trend")
         total_score += 0.4
+
+    # MACD signal - high value momentum indicator
+    if signals.macd_signal_cross == 1 and is_long:
+        active_signals.append("MACD Cross")
+        total_score += 0.6
+    elif signals.macd_signal_cross == -1 and is_short:
+        active_signals.append("MACD Cross")
+        total_score += 0.6
+    elif signals.macd_above_signal and is_long:
+        active_signals.append("MACD")
+        total_score += 0.3
+    elif not signals.macd_above_signal and is_short:
+        active_signals.append("MACD")
+        total_score += 0.3
+
+    # ADX trend strength confirmation
+    if signals.adx_trending:
+        if (signals.plus_di > signals.minus_di and is_long) or \
+           (signals.minus_di > signals.plus_di and is_short):
+            active_signals.append("ADX Trend")
+            total_score += 0.4
+            if signals.adx_strong_trend:
+                total_score += 0.2  # Extra bonus for strong trend
+
+    # VWAP institutional level
+    if signals.price_above_vwap and is_long:
+        active_signals.append("VWAP")
+        total_score += 0.3
+    elif signals.price_below_vwap and is_short:
+        active_signals.append("VWAP")
+        total_score += 0.3
+    elif signals.price_above_vwap and is_short:
+        total_score -= 0.15  # Against VWAP = slight penalty
+    elif signals.price_below_vwap and is_long:
+        total_score -= 0.15
+
+    # EMA perfect alignment bonus
+    if signals.ema_9 > signals.ema_20 > signals.ema_50 and is_long:
+        active_signals.append("EMA Align")
+        total_score += 0.3
+    elif signals.ema_9 < signals.ema_20 < signals.ema_50 and is_short:
+        active_signals.append("EMA Align")
+        total_score += 0.3
 
     heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
     total_score = heatmap_adjustment.adjusted_score
@@ -232,17 +275,11 @@ def build_order_request(
 
 
 def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | None = None) -> str:
-    """Smart multi-factor direction detection without EMA dependency.
+    """Smart multi-factor direction detection with 11 independent factors.
 
-    Uses 7 independent factors with weighted scoring for fast, accurate
-    direction finding:
-      1. RSI momentum & zones (weight: 3) - primary momentum indicator
-      2. Price momentum (weight: 3) - immediate price action
-      3. Candle body analysis (weight: 2) - order flow proxy
-      4. Higher-high / lower-low structure (weight: 2) - market structure
-      5. Stochastic cross direction (weight: 1) - mean-reversion timing
-      6. Bollinger band position (weight: 1) - volatility context
-      7. Volume-weighted direction (weight: 1) - smart money confirmation
+    Uses MACD, ADX, VWAP alongside price action for highly accurate
+    direction finding. Weighted scoring with lower dominance threshold
+    to catch more valid opportunities.
     """
     long_score = 0.0
     short_score = 0.0
@@ -277,6 +314,48 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
     elif pm < -0.005:
         short_score += 1.0
 
+    # Factor 3: MACD (weight: 4) - KEY momentum/trend indicator
+    if signals.macd_signal_cross == 1:
+        long_score += 4.0  # Bullish crossover = strong buy
+    elif signals.macd_signal_cross == -1:
+        short_score += 4.0  # Bearish crossover = strong sell
+    elif signals.macd_above_signal:
+        long_score += 2.0
+    else:
+        short_score += 2.0
+
+    if signals.macd_histogram > 0:
+        long_score += 1.0
+    elif signals.macd_histogram < 0:
+        short_score += 1.0
+
+    # Factor 4: ADX + DI direction (weight: 3)
+    if signals.adx_trending:
+        if signals.plus_di > signals.minus_di:
+            long_score += 2.0
+            if signals.adx_strong_trend:
+                long_score += 1.0
+        elif signals.minus_di > signals.plus_di:
+            short_score += 2.0
+            if signals.adx_strong_trend:
+                short_score += 1.0
+
+    # Factor 5: VWAP position (weight: 2) - institutional bias
+    if signals.price_above_vwap:
+        long_score += 2.0
+    elif signals.price_below_vwap:
+        short_score += 2.0
+
+    # Factor 6: EMA alignment (weight: 2)
+    if signals.ema_9 > signals.ema_20 > signals.ema_50:
+        long_score += 2.0  # Perfect bullish alignment
+    elif signals.ema_9 < signals.ema_20 < signals.ema_50:
+        short_score += 2.0  # Perfect bearish alignment
+    elif signals.ema_20 > signals.ema_50:
+        long_score += 1.0
+    elif signals.ema_20 < signals.ema_50:
+        short_score += 1.0
+
     if df is not None and len(df) >= 20:
         closes = df["close"].values
         highs = df["high"].values
@@ -284,25 +363,23 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
         opens = df["open"].values if "open" in df.columns else closes
         volumes = df["tick_volume"].values if "tick_volume" in df.columns else None
 
-        # Factor 3: Candle body analysis - order flow proxy (weight: 2)
-        # Analyze last 5 candle bodies: strong bodies = conviction
+        # Factor 7: Candle body analysis (weight: 2)
         body_sum = 0.0
         for i in range(-5, 0):
             body = closes[i] - opens[i]
             candle_range = highs[i] - lows[i]
             if candle_range > 0:
                 body_ratio = abs(body) / candle_range
-                if body_ratio > 0.6:  # Strong body = conviction candle
+                if body_ratio > 0.6:
                     body_sum += body
                 else:
-                    body_sum += body * 0.5  # Weak body = less conviction
+                    body_sum += body * 0.5
         if body_sum > 0:
             long_score += min(2.0, abs(body_sum) / (closes[-1] * 0.001) * 2.0)
         elif body_sum < 0:
             short_score += min(2.0, abs(body_sum) / (closes[-1] * 0.001) * 2.0)
 
-        # Factor 4: Higher-high/lower-low market structure (weight: 2)
-        # Check last 3 swing points
+        # Factor 8: Higher-high/lower-low structure (weight: 2)
         recent_highs = highs[-10:]
         recent_lows = lows[-10:]
         hh_count = 0
@@ -321,7 +398,7 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
         elif ll_count >= 2 and ll_count > hh_count:
             short_score += 1.0
 
-        # Factor 5: Volume-weighted direction (weight: 1)
+        # Factor 9: Volume-weighted direction (weight: 1)
         if volumes is not None and len(volumes) >= 10:
             vol_weighted_dir = 0.0
             total_vol = 0.0
@@ -336,46 +413,45 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
                 elif vwap_dir < -0.3:
                     short_score += 1.0
 
-        # Factor 6: Last 3 candle acceleration (weight: 1)
-        # Are candles getting bigger in one direction?
+        # Factor 10: Last 3 candle acceleration (weight: 1)
         if len(closes) >= 4:
             c1 = closes[-3] - opens[-3]
             c2 = closes[-2] - opens[-2]
             c3 = closes[-1] - opens[-1]
             if c1 > 0 and c2 > 0 and c3 > 0 and c3 > c2 > c1:
-                long_score += 1.0  # Accelerating bullish
+                long_score += 1.0
             elif c1 < 0 and c2 < 0 and c3 < 0 and c3 < c2 < c1:
-                short_score += 1.0  # Accelerating bearish
+                short_score += 1.0
 
-    # Factor 7: Stochastic zone (weight: 1)
-    if signals.stochastic:  # Oversold
+    # Factor 11: Stochastic zone (weight: 1)
+    if signals.stochastic:
         long_score += 1.0
     if signals.stochastic_overbought:
         short_score += 1.0
 
-    # Factor 8: Bollinger band position (weight: 1)
-    if signals.bollinger:  # Below lower band
+    # Factor 12: Bollinger band position (weight: 1)
+    if signals.bollinger:
         long_score += 1.0
-    if signals.bollinger_upper:  # Above upper band
+    if signals.bollinger_upper:
         short_score += 1.0
 
-    # Decision with minimum threshold
+    # Decision with LOWER dominance threshold (0.52 instead of 0.55) to catch more trades
     total = long_score + short_score
     if total == 0:
         return "none"
 
     if long_score > short_score:
         dominance = long_score / total
-        if dominance < 0.55:
-            return "none"  # Not enough conviction
+        if dominance < 0.52:
+            return "none"
         return "long"
     elif short_score > long_score:
         dominance = short_score / total
-        if dominance < 0.55:
+        if dominance < 0.52:
             return "none"
         return "short"
 
-    return "none"  # Tie = no trade, don't guess
+    return "none"
 
 
 def _build_combo_reason(active_signals: list[str]) -> str:

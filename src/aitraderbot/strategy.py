@@ -207,15 +207,21 @@ def build_order_request(
         sl = price - sl_distance if is_long else price + sl_distance
         tp = price + tp_distance if is_long else price - tp_distance
     order_type = mt5.ORDER_TYPE_BUY if is_long else mt5.ORDER_TYPE_SELL
-    # SL toggle: enable_stop_loss false ise SL konulmaz
+    # SL toggle: enable_stop_loss false ise genis guvenlik agi SL kullan (broker SL zorunlu tutuyor)
     enable_sl = getattr(risk, "enable_stop_loss", True)
+    if not enable_sl:
+        # Broker SL zorunlu tutuyorsa 0.0 gonderilemez - genis guvenlik agi SL koy
+        # Normal SL mesafesinin 3x'i: trailing stop asil koruma saglar
+        sl_distance = abs(price - sl) if sl != price else (atr * 2)
+        safety_sl_distance = sl_distance * 3.0
+        sl = price - safety_sl_distance if is_long else price + safety_sl_distance
     order = {
         "action": mt5.TRADE_ACTION_DEAL,
         "symbol": symbol,
         "volume": lot_size if lot_size is not None else risk.lot_size,
         "type": order_type,
         "price": price,
-        "sl": sl if enable_sl else 0.0,
+        "sl": sl,
         "tp": tp,
         "deviation": deviation,
         "comment": "ai-traderbot",

@@ -48,6 +48,7 @@ from .notifier import send_telegram
 from .smart_learner import build_fingerprint, record_outcome as record_learner_outcome
 from .ai_memory import AIMemory, TradeRecord
 from .ai_brain import ai_evaluate_trade, AITradeDecision
+from .backtest_lessons import extract_and_save_lessons
 from .indicators import evaluate_indicators
 
 logger = logging.getLogger(__name__)
@@ -729,6 +730,16 @@ def run_backtest(config: BotConfig) -> BacktestResult:
             logger.info("Backtest ogrenme: Yetersiz islem (%d), optimizasyon atlandı", total_bt_trades)
     except Exception as exc:
         logger.warning("Backtest ogrenme hatasi: %s", exc)
+
+    # === EXTRACT BACKTEST LESSONS ===
+    # Analyze all trades to extract condition-specific lessons for live trading
+    try:
+        if all_trades:
+            lessons = extract_and_save_lessons(all_trades)
+            lesson_count = len(lessons.get("conditions", {}))
+            logger.info("Backtest dersleri cikarildi: %d kosul icin dersler kaydedildi", lesson_count)
+    except Exception as exc:
+        logger.warning("Backtest ders cikarma hatasi: %s", exc)
 
     # Send report to Telegram
     if bt_config.send_report_to_telegram and config.telegram.enabled:

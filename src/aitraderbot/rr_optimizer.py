@@ -108,25 +108,31 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     # SL is always derived from TP and RR ratio to guarantee minimum RR
     sl_distance = tp_distance / max(rr_ratio, 0.5)
 
-    # Ensure SL is at least reasonable relative to ATR
-    min_sl = atr_value * 0.5
+    # Ensure SL is at least reasonable relative to ATR.
+    # GOLD has large intrabar wicks that routinely sweep 1x ATR.
+    # A floor of 0.5x ATR was far too tight and caused frequent SL hits.
+    # Raised to 0.8x ATR so the SL sits beyond normal price noise.
+    min_sl = atr_value * 0.8
     if sl_distance < min_sl:
         sl_distance = min_sl
 
     if sl_distance <= 0:
         sl_distance = tp_distance / max(rr_ratio, 0.5)
 
-    # Final RR sanity check - enforce minimum 1.5 RR for profitable trading
+    # Final RR sanity check - enforce minimum 1.5 RR for profitable trading.
+    # IMPORTANT: Scale TP *up* instead of shrinking SL when RR is too low.
+    # Shrinking SL defeated the purpose of the ATR-based SL floor above and
+    # caused frequent SL hits on GOLD.
     if tp_distance > 0 and sl_distance > 0:
         actual_rr = tp_distance / sl_distance
         if actual_rr < 1.5:
             if _sym_key not in _warned_rr_too_low:
                 logger.warning(
-                    "RR ratio too low (%.2f). Adjusting SL to enforce minimum RR=1.5",
+                    "RR ratio too low (%.2f). Increasing TP to enforce minimum RR=1.5",
                     actual_rr,
                 )
                 _warned_rr_too_low.add(_sym_key)
-            sl_distance = tp_distance / 1.5
+            tp_distance = sl_distance * 1.5
 
     # Enforce minimum distances for GOLD to avoid spread-eating trades
     min_distance = pip_value * 200  # At least 200 pips ($2.00 for GOLD)
@@ -136,7 +142,8 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
             tp_distance, min_distance,
         )
         tp_distance = min_distance
-        sl_distance = tp_distance / max(rr_ratio, 1.5)
+        # Re-derive SL but respect the ATR-based floor
+        sl_distance = max(tp_distance / max(rr_ratio, 1.5), min_sl)
 
     direction = getattr(config, "trade_direction", "long")
     is_long = direction == "long"

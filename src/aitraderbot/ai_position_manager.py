@@ -279,11 +279,47 @@ def evaluate_position(
                 )
 
     # ====================================================================
-    # PRIORITY 10: Stagnation detection (NEW)
-    # If trade has been open too long with little progress, cut losses or lock profit
+    # PRIORITY 10: Multi-level progressive profit locking (ENHANCED)
+    # Lock increasing percentages of profit as trade progresses
+    # This prevents giving back large gains from TP-vicinity trades
+    # ====================================================================
+    if progress >= 0.30 and not _is_sl_at_breakeven(is_long, open_price, sl_price):
+        # At 30%+ progress, at minimum move to breakeven
+        buffer = tp_distance * 0.02
+        new_sl = open_price + buffer if is_long else open_price - buffer
+        return PositionAction(
+            action="move_sl",
+            new_sl=new_sl,
+            reason=f"Progresif kilit Lv1: ilerleme {progress*100:.0f}% - breakeven",
+            urgency=48.0,
+        )
+
+    if progress >= 0.45 and current_profit_distance > 0:
+        # At 45%+ progress, lock 35% of profit
+        lock_ratio = 0.35
+        if is_long:
+            lock_sl = open_price + current_profit_distance * lock_ratio
+            if lock_sl > sl_price:
+                return PositionAction(
+                    action="trail",
+                    new_sl=round(lock_sl, 5),
+                    reason=f"Progresif kilit Lv2: ilerleme {progress*100:.0f}%, %{lock_ratio*100:.0f} kilit",
+                    urgency=52.0,
+                )
+        else:
+            lock_sl = open_price - abs(current_profit_distance) * lock_ratio
+            if lock_sl < sl_price:
+                return PositionAction(
+                    action="trail",
+                    new_sl=round(lock_sl, 5),
+                    reason=f"Progresif kilit Lv2: ilerleme {progress*100:.0f}%, %{lock_ratio*100:.0f} kilit",
+                    urgency=52.0,
+                )
+
+    # ====================================================================
+    # PRIORITY 11: Stagnation detection (ENHANCED)
     # ====================================================================
     if time_ratio >= 0.6 and abs(progress) < 0.15:
-        # Trade is stagnating - not going anywhere
         if progress > 0:
             buffer = tp_distance * 0.02
             new_sl = open_price + buffer if is_long else open_price - buffer
@@ -295,13 +331,42 @@ def evaluate_position(
                     urgency=45.0,
                 )
         elif time_ratio >= 0.8 and progress <= 0:
-            # 80% of time used, not even at breakeven - cut it
             return PositionAction(
                 action="close",
                 new_sl=None,
                 reason=f"Stagnasyon: %{time_ratio*100:.0f} sure gecti, ilerleme yok, zararda - kapat",
                 urgency=55.0,
             )
+
+    # ====================================================================
+    # PRIORITY 12: Early reversal detection with OBV/momentum divergence
+    # If we detect divergence against our position while in profit, protect it
+    # ====================================================================
+    if progress > 0.20 and analysis.momentum.rsi_divergence != "none":
+        is_against = (
+            (is_long and analysis.momentum.rsi_divergence == "bearish_div")
+            or (not is_long and analysis.momentum.rsi_divergence == "bullish_div")
+        )
+        if is_against and current_profit_distance > 0:
+            lock_ratio = max(0.50, profit_lock_pct)
+            if is_long:
+                div_sl = open_price + current_profit_distance * lock_ratio
+                if div_sl > sl_price:
+                    return PositionAction(
+                        action="trail",
+                        new_sl=round(div_sl, 5),
+                        reason=f"RSI sapma tespit edildi: kar koruma ({progress*100:.0f}%)",
+                        urgency=62.0,
+                    )
+            else:
+                div_sl = open_price - abs(current_profit_distance) * lock_ratio
+                if div_sl < sl_price:
+                    return PositionAction(
+                        action="trail",
+                        new_sl=round(div_sl, 5),
+                        reason=f"RSI sapma tespit edildi: kar koruma ({progress*100:.0f}%)",
+                        urgency=62.0,
+                    )
 
     # Default: hold
     return PositionAction(

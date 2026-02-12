@@ -236,7 +236,7 @@ def ai_evaluate_trade(
         analysis, strategy_direction, signals, smart_rec, historical_reasoning,
     )
 
-    # Step 8: Calculate AI confidence score (with historical reasoning)
+    # Step 8: Calculate AI confidence score (with historical reasoning + advanced indicators)
     ai_confidence = _calculate_ai_confidence(
         analysis=analysis,
         strategy_score=strategy_score,
@@ -248,6 +248,7 @@ def ai_evaluate_trade(
         regime_name=regime_name,
         session=session,
         historical_reasoning=historical_reasoning,
+        signals=signals,
     )
 
     # Step 9: AI risk decision
@@ -983,6 +984,59 @@ def _ai_determine_direction(
         elif pat.current_structure == "bearish":
             scores["short"] += 3
 
+    # === NEW ADVANCED INDICATOR FACTORS ===
+
+    # Factor 10: Ichimoku Cloud confluence (weight: 12%) - HIGH VALUE
+    if signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish:
+        scores["long"] += 8
+    elif signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish:
+        scores["short"] += 8
+    elif signals.ichimoku_above_cloud:
+        scores["long"] += 4
+    elif signals.ichimoku_below_cloud:
+        scores["short"] += 4
+    # TK Cross is a strong entry trigger
+    if signals.ichimoku_tk_cross_bull:
+        scores["long"] += 5
+    elif signals.ichimoku_tk_cross_bear:
+        scores["short"] += 5
+
+    # Factor 11: OBV divergence (weight: 10%) - VERY predictive
+    if signals.obv_divergence_bull:
+        scores["long"] += 10  # Smart money accumulating
+    elif signals.obv_divergence_bear:
+        scores["short"] += 10  # Smart money distributing
+    elif signals.obv_trend_up:
+        scores["long"] += 3
+    elif signals.obv_trend_down:
+        scores["short"] += 3
+
+    # Factor 12: Reversal candlestick patterns (weight: 8%)
+    if signals.bullish_engulfing or signals.morning_star:
+        scores["long"] += 6
+    elif signals.bearish_engulfing or signals.evening_star:
+        scores["short"] += 6
+    if signals.bullish_pin_bar:
+        scores["long"] += 4
+    elif signals.bearish_pin_bar:
+        scores["short"] += 4
+
+    # Factor 13: EMA200 position (weight: 5%) - Long-term trend
+    if signals.price_vs_ema200 > 0.3:
+        scores["long"] += 5
+    elif signals.price_vs_ema200 > 0:
+        scores["long"] += 2
+    elif signals.price_vs_ema200 < -0.3:
+        scores["short"] += 5
+    elif signals.price_vs_ema200 < 0:
+        scores["short"] += 2
+
+    # Factor 14: Williams %R extreme zones (weight: 4%)
+    if signals.williams_oversold:
+        scores["long"] += 4
+    elif signals.williams_overbought:
+        scores["short"] += 4
+
     # Determine direction
     long_score = scores["long"]
     short_score = scores["short"]
@@ -1015,6 +1069,7 @@ def _calculate_ai_confidence(
     regime_name: str,
     session: str,
     historical_reasoning: dict | None = None,
+    signals: IndicatorSignals | None = None,
 ) -> float:
     """Calculate AI's overall confidence score (0-100).
 
@@ -1131,11 +1186,33 @@ def _calculate_ai_confidence(
         if analysis.pattern_analysis.at_demand_zone or analysis.pattern_analysis.at_supply_zone:
             pattern_bonus += 5
 
+    # 13. Advanced indicator confluence bonus (NEW)
+    advanced_bonus = 0
+    # Ichimoku Cloud alignment
+    if (strategy_score > 0 and (
+        (signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish) or
+        (signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish)
+    )):
+        advanced_bonus += 5
+    # TK Cross entry signal
+    if signals.ichimoku_tk_cross_bull or signals.ichimoku_tk_cross_bear:
+        advanced_bonus += 3
+    # OBV divergence (strongest predictive signal)
+    if signals.obv_divergence_bull or signals.obv_divergence_bear:
+        advanced_bonus += 6
+    # Reversal pattern
+    if (signals.bullish_engulfing or signals.bearish_engulfing or
+        signals.morning_star or signals.evening_star):
+        advanced_bonus += 4
+    # Pin bar
+    if signals.bullish_pin_bar or signals.bearish_pin_bar:
+        advanced_bonus += 2
+
     total = (
         sum(components)
         + hr_adjustment
         - vol_penalty - spread_penalty - trap_penalty
-        + flow_bonus + pattern_bonus
+        + flow_bonus + pattern_bonus + advanced_bonus
     )
     return max(0, min(100, total))
 

@@ -84,16 +84,31 @@ def _score_signals(signals: IndicatorSignals) -> float:
     primary_active = sum(
         [signals.fvg, signals.stochastic, signals.bollinger, signals.volume, signals.breakout]
     )
-    # Count new high-value signals
+    # Count high-value secondary signals
     has_macd = signals.macd_signal_cross != 0 or signals.macd_above_signal
     has_adx = signals.adx_trending
     has_vwap = signals.price_above_vwap or signals.price_below_vwap
     secondary_active = sum([has_macd, has_adx, has_vwap])
 
-    # Combined signal score: more signals = exponentially better
-    total_active = primary_active + secondary_active
-    if total_active >= 6:
+    # Count advanced indicators
+    has_ichimoku = signals.ichimoku_above_cloud or signals.ichimoku_below_cloud
+    has_obv = signals.obv_trend_up or signals.obv_trend_down or signals.obv_divergence_bull or signals.obv_divergence_bear
+    has_reversal = (signals.bullish_engulfing or signals.bearish_engulfing or
+                    signals.bullish_pin_bar or signals.bearish_pin_bar or
+                    signals.morning_star or signals.evening_star)
+    has_williams = signals.williams_oversold or signals.williams_overbought
+    advanced_active = sum([has_ichimoku, has_obv, has_reversal, has_williams])
+
+    # Combined signal score: more signals = exponentially better (expanded scale)
+    total_active = primary_active + secondary_active + advanced_active
+    if total_active >= 9:
+        return 35.0  # Extreme confluence
+    if total_active >= 8:
+        return 32.0
+    if total_active >= 7:
         return 30.0
+    if total_active >= 6:
+        return 28.0
     if total_active >= 5:
         return 25.0
     if total_active >= 4:
@@ -207,7 +222,40 @@ def _score_direction_alignment(signals: IndicatorSignals, direction: str) -> flo
     elif not is_long and signals.price_below_vwap:
         score += 1.5
 
-    return max(-5.0, min(15.0, score))
+    # Ichimoku alignment (high confluence value)
+    if is_long and signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish:
+        score += 3.0
+    elif not is_long and signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish:
+        score += 3.0
+    elif is_long and signals.ichimoku_below_cloud:
+        score -= 2.0
+    elif not is_long and signals.ichimoku_above_cloud:
+        score -= 2.0
+
+    # OBV alignment
+    if is_long and signals.obv_trend_up:
+        score += 1.5
+    elif not is_long and signals.obv_trend_down:
+        score += 1.5
+    # OBV divergence is VERY high value
+    if is_long and signals.obv_divergence_bull:
+        score += 3.0
+    elif not is_long and signals.obv_divergence_bear:
+        score += 3.0
+
+    # Reversal pattern alignment
+    if is_long and (signals.bullish_engulfing or signals.morning_star or signals.bullish_pin_bar):
+        score += 2.5
+    elif not is_long and (signals.bearish_engulfing or signals.evening_star or signals.bearish_pin_bar):
+        score += 2.5
+
+    # EMA200 trend alignment
+    if is_long and signals.price_vs_ema200 > 0.1:
+        score += 1.0
+    elif not is_long and signals.price_vs_ema200 < -0.1:
+        score += 1.0
+
+    return max(-8.0, min(25.0, score))
 
 
 def _score_momentum_quality(signals: IndicatorSignals, direction: str) -> float:
@@ -266,4 +314,16 @@ def _score_momentum_quality(signals: IndicatorSignals, direction: str) -> float:
     if signals.adx_strong_trend:
         score += 1.5  # Strong trend = momentum confirmed
 
-    return max(-5.0, min(12.0, score))
+    # Ichimoku TK cross momentum
+    if is_long and signals.ichimoku_tk_cross_bull:
+        score += 2.0
+    elif not is_long and signals.ichimoku_tk_cross_bear:
+        score += 2.0
+
+    # Williams %R extreme confirmation
+    if is_long and signals.williams_oversold:
+        score += 1.5
+    elif not is_long and signals.williams_overbought:
+        score += 1.5
+
+    return max(-5.0, min(15.0, score))

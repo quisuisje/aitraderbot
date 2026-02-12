@@ -38,6 +38,31 @@ class IndicatorSignals:
     stochastic_k: float = 50.0  # Raw K% value for finer analysis
     stochastic_d: float = 50.0  # Raw D% value
     ema_9: float = 0.0  # Fast EMA for quick momentum
+    # Ichimoku Cloud
+    ichimoku_above_cloud: bool = False
+    ichimoku_below_cloud: bool = False
+    ichimoku_tk_cross_bull: bool = False  # Tenkan crosses above Kijun
+    ichimoku_tk_cross_bear: bool = False  # Tenkan crosses below Kijun
+    ichimoku_cloud_bullish: bool = False  # Senkou A > Senkou B
+    # OBV (On-Balance Volume)
+    obv_trend_up: bool = False
+    obv_trend_down: bool = False
+    obv_divergence_bull: bool = False  # Price down but OBV up
+    obv_divergence_bear: bool = False  # Price up but OBV down
+    # Reversal candlestick patterns
+    bullish_engulfing: bool = False
+    bearish_engulfing: bool = False
+    bullish_pin_bar: bool = False
+    bearish_pin_bar: bool = False
+    morning_star: bool = False
+    evening_star: bool = False
+    # Long-term trend reference
+    ema_200: float = 0.0
+    price_vs_ema200: float = 0.0  # % distance from EMA200
+    # Williams %R
+    williams_r: float = -50.0
+    williams_oversold: bool = False  # Below -80
+    williams_overbought: bool = False  # Above -20
 
 
 def calculate_stochastic(df: pd.DataFrame, k_window: int = 14, d_window: int = 3) -> tuple[pd.Series, pd.Series]:
@@ -204,6 +229,174 @@ def _calculate_price_momentum(df: pd.DataFrame, lookback: int = 10) -> float:
     return (current - past) / past * 100
 
 
+def calculate_ichimoku(df: pd.DataFrame, tenkan: int = 9, kijun: int = 26, senkou_b: int = 52) -> dict:
+    """Calculate Ichimoku Cloud components."""
+    if len(df) < senkou_b + 1:
+        return {
+            "above_cloud": False, "below_cloud": False,
+            "tk_cross_bull": False, "tk_cross_bear": False,
+            "cloud_bullish": False,
+        }
+    high = df["high"]
+    low = df["low"]
+    close_val = float(df["close"].iloc[-1])
+
+    tenkan_sen = (high.rolling(tenkan).max() + low.rolling(tenkan).min()) / 2
+    kijun_sen = (high.rolling(kijun).max() + low.rolling(kijun).min()) / 2
+    senkou_a = ((tenkan_sen + kijun_sen) / 2).shift(kijun)
+    senkou_b_line = ((high.rolling(senkou_b).max() + low.rolling(senkou_b).min()) / 2).shift(kijun)
+
+    sa = float(senkou_a.iloc[-1]) if not pd.isna(senkou_a.iloc[-1]) else close_val
+    sb = float(senkou_b_line.iloc[-1]) if not pd.isna(senkou_b_line.iloc[-1]) else close_val
+    cloud_top = max(sa, sb)
+    cloud_bottom = min(sa, sb)
+
+    above_cloud = close_val > cloud_top
+    below_cloud = close_val < cloud_bottom
+
+    # TK cross detection (last 2 bars)
+    tk_cross_bull = False
+    tk_cross_bear = False
+    if len(tenkan_sen) >= 2 and len(kijun_sen) >= 2:
+        t_prev = float(tenkan_sen.iloc[-2]) if not pd.isna(tenkan_sen.iloc[-2]) else 0
+        k_prev = float(kijun_sen.iloc[-2]) if not pd.isna(kijun_sen.iloc[-2]) else 0
+        t_curr = float(tenkan_sen.iloc[-1]) if not pd.isna(tenkan_sen.iloc[-1]) else 0
+        k_curr = float(kijun_sen.iloc[-1]) if not pd.isna(kijun_sen.iloc[-1]) else 0
+        if t_prev <= k_prev and t_curr > k_curr:
+            tk_cross_bull = True
+        elif t_prev >= k_prev and t_curr < k_curr:
+            tk_cross_bear = True
+
+    return {
+        "above_cloud": above_cloud,
+        "below_cloud": below_cloud,
+        "tk_cross_bull": tk_cross_bull,
+        "tk_cross_bear": tk_cross_bear,
+        "cloud_bullish": sa > sb,
+    }
+
+
+def calculate_obv(df: pd.DataFrame, lookback: int = 20) -> dict:
+    """Calculate On-Balance Volume and detect divergences."""
+    if len(df) < lookback + 2:
+        return {
+            "trend_up": False, "trend_down": False,
+            "divergence_bull": False, "divergence_bear": False,
+        }
+    close = df["close"].values
+    volume = df["tick_volume"].values
+
+    # Calculate OBV
+    obv = np.zeros(len(close))
+    for i in range(1, len(close)):
+        if close[i] > close[i - 1]:
+            obv[i] = obv[i - 1] + volume[i]
+        elif close[i] < close[i - 1]:
+            obv[i] = obv[i - 1] - volume[i]
+        else:
+            obv[i] = obv[i - 1]
+
+    # OBV trend (compare last value to lookback period average)
+    obv_recent = obv[-5:]
+    obv_past = obv[-lookback:-5] if len(obv) > lookback else obv[:5]
+    obv_slope = (obv_recent.mean() - obv_past.mean()) if len(obv_past) > 0 else 0
+    trend_up = obv_slope > 0
+    trend_down = obv_slope < 0
+
+    # Divergence detection: compare price trend vs OBV trend
+    price_change = close[-1] - close[-lookback] if len(close) >= lookback else 0
+    obv_change = obv[-1] - obv[-lookback] if len(obv) >= lookback else 0
+    divergence_bull = price_change < 0 and obv_change > 0  # Price down, OBV up
+    divergence_bear = price_change > 0 and obv_change < 0  # Price up, OBV down
+
+    return {
+        "trend_up": trend_up, "trend_down": trend_down,
+        "divergence_bull": divergence_bull, "divergence_bear": divergence_bear,
+    }
+
+
+def detect_reversal_patterns(df: pd.DataFrame) -> dict:
+    """Detect key reversal candlestick patterns."""
+    result = {
+        "bullish_engulfing": False, "bearish_engulfing": False,
+        "bullish_pin_bar": False, "bearish_pin_bar": False,
+        "morning_star": False, "evening_star": False,
+    }
+    if len(df) < 3:
+        return result
+
+    o = df["open"].values
+    h = df["high"].values
+    l = df["low"].values
+    c = df["close"].values
+
+    # Engulfing patterns (check last 2 candles)
+    prev_body = c[-2] - o[-2]
+    curr_body = c[-1] - o[-1]
+    prev_range = h[-2] - l[-2]
+    curr_range = h[-1] - l[-1]
+
+    if prev_range > 0 and curr_range > 0:
+        # Bullish engulfing: prev bearish, curr bullish and body engulfs
+        if prev_body < 0 and curr_body > 0:
+            if c[-1] > o[-2] and o[-1] < c[-2]:
+                result["bullish_engulfing"] = True
+
+        # Bearish engulfing: prev bullish, curr bearish and body engulfs
+        if prev_body > 0 and curr_body < 0:
+            if c[-1] < o[-2] and o[-1] > c[-2]:
+                result["bearish_engulfing"] = True
+
+    # Pin bar detection (last candle)
+    body = abs(c[-1] - o[-1])
+    total_range = h[-1] - l[-1]
+    if total_range > 0:
+        body_ratio = body / total_range
+        upper_wick = h[-1] - max(c[-1], o[-1])
+        lower_wick = min(c[-1], o[-1]) - l[-1]
+
+        # Bullish pin bar: small body, long lower wick (>60% of range)
+        if body_ratio < 0.35 and lower_wick > total_range * 0.60:
+            result["bullish_pin_bar"] = True
+        # Bearish pin bar: small body, long upper wick (>60% of range)
+        if body_ratio < 0.35 and upper_wick > total_range * 0.60:
+            result["bearish_pin_bar"] = True
+
+    # Morning/Evening star (3 candle pattern)
+    if len(df) >= 3:
+        body_1 = c[-3] - o[-3]
+        body_2 = abs(c[-2] - o[-2])
+        body_3 = c[-1] - o[-1]
+        range_1 = h[-3] - l[-3]
+
+        if range_1 > 0:
+            # Morning star: big bearish, small body (doji), big bullish
+            if body_1 < 0 and abs(body_1) > range_1 * 0.5:
+                if body_2 < range_1 * 0.25:  # Small middle candle
+                    if body_3 > 0 and body_3 > abs(body_1) * 0.4:
+                        result["morning_star"] = True
+
+            # Evening star: big bullish, small body, big bearish
+            if body_1 > 0 and body_1 > range_1 * 0.5:
+                if body_2 < range_1 * 0.25:
+                    if body_3 < 0 and abs(body_3) > body_1 * 0.4:
+                        result["evening_star"] = True
+
+    return result
+
+
+def calculate_williams_r(df: pd.DataFrame, period: int = 14) -> float:
+    """Calculate Williams %R oscillator (-100 to 0)."""
+    if len(df) < period:
+        return -50.0
+    high_max = df["high"].rolling(period).max().iloc[-1]
+    low_min = df["low"].rolling(period).min().iloc[-1]
+    if pd.isna(high_max) or pd.isna(low_min) or high_max == low_min:
+        return -50.0
+    close = df["close"].iloc[-1]
+    return float(-100 * (high_max - close) / (high_max - low_min))
+
+
 def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
     atr_series = calculate_atr(df)
@@ -291,6 +484,25 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     vwap_series = calculate_vwap(df)
     vwap_val = float(vwap_series.iloc[-1]) if not pd.isna(vwap_series.iloc[-1]) else close_val
 
+    # === ADVANCED INDICATORS ===
+
+    # Ichimoku Cloud
+    ichimoku = calculate_ichimoku(df)
+
+    # OBV (On-Balance Volume)
+    obv = calculate_obv(df)
+
+    # Reversal candlestick patterns
+    reversals = detect_reversal_patterns(df)
+
+    # EMA 200 (long-term trend)
+    ema_200_series = calculate_ema(df, span=200)
+    ema_200_value = float(ema_200_series.iloc[-1]) if len(ema_200_series) > 0 and not pd.isna(ema_200_series.iloc[-1]) else close_val
+    price_vs_ema200 = ((close_val - ema_200_value) / ema_200_value * 100) if ema_200_value > 0 else 0.0
+
+    # Williams %R
+    williams_r_val = calculate_williams_r(df)
+
     return IndicatorSignals(
         fvg=fvg_signal,
         stochastic=stochastic_signal,
@@ -308,21 +520,48 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
         price_momentum=price_momentum,
         fvg_bullish=fvg_bullish,
         fvg_bearish=fvg_bearish,
-        # New indicators
+        # MACD
         macd_histogram=macd_hist_val,
         macd_signal_cross=macd_cross,
         macd_above_signal=macd_above,
+        # ADX
         adx_value=adx_val,
         adx_trending=adx_val > 20,
         adx_strong_trend=adx_val > 30,
         plus_di=plus_di_val,
         minus_di=minus_di_val,
+        # VWAP
         vwap_value=vwap_val,
         price_above_vwap=close_val > vwap_val,
         price_below_vwap=close_val < vwap_val,
         stochastic_k=k_val,
         stochastic_d=d_val,
         ema_9=ema_9_value,
+        # Ichimoku Cloud
+        ichimoku_above_cloud=ichimoku["above_cloud"],
+        ichimoku_below_cloud=ichimoku["below_cloud"],
+        ichimoku_tk_cross_bull=ichimoku["tk_cross_bull"],
+        ichimoku_tk_cross_bear=ichimoku["tk_cross_bear"],
+        ichimoku_cloud_bullish=ichimoku["cloud_bullish"],
+        # OBV
+        obv_trend_up=obv["trend_up"],
+        obv_trend_down=obv["trend_down"],
+        obv_divergence_bull=obv["divergence_bull"],
+        obv_divergence_bear=obv["divergence_bear"],
+        # Reversal patterns
+        bullish_engulfing=reversals["bullish_engulfing"],
+        bearish_engulfing=reversals["bearish_engulfing"],
+        bullish_pin_bar=reversals["bullish_pin_bar"],
+        bearish_pin_bar=reversals["bearish_pin_bar"],
+        morning_star=reversals["morning_star"],
+        evening_star=reversals["evening_star"],
+        # Long-term
+        ema_200=ema_200_value,
+        price_vs_ema200=price_vs_ema200,
+        # Williams %R
+        williams_r=williams_r_val,
+        williams_oversold=williams_r_val < -80,
+        williams_overbought=williams_r_val > -20,
     )
 
 

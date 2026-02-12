@@ -107,13 +107,62 @@ def calculate_confidence_score(
     session_conf = 10.0 if _is_high_liquidity_session(timestamp) else 3.0
     components["session"] = session_conf
 
-    # Factor 6: Direction coherence (NEW, max 10 pts)
+    # Factor 6: Direction coherence (max 10 pts)
     coherence_conf = _calculate_direction_coherence(signals, trade_direction)
     components["coherence"] = coherence_conf
 
-    # Factor 7: Momentum quality (NEW, max 10 pts)
+    # Factor 7: Momentum quality (max 10 pts)
     momentum_conf = _calculate_momentum_confidence(signals, trade_direction)
     components["momentum"] = momentum_conf
+
+    # Factor 8: Ichimoku Cloud confluence (max 8 pts) - HIGH VALUE
+    ichimoku_conf = 0.0
+    is_long = trade_direction == "long"
+    if is_long:
+        if signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish:
+            ichimoku_conf = 8.0
+        elif signals.ichimoku_above_cloud:
+            ichimoku_conf = 5.0
+        elif signals.ichimoku_below_cloud:
+            ichimoku_conf = -3.0  # Against cloud
+        if signals.ichimoku_tk_cross_bull:
+            ichimoku_conf += 3.0
+    elif trade_direction == "short":
+        if signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish:
+            ichimoku_conf = 8.0
+        elif signals.ichimoku_below_cloud:
+            ichimoku_conf = 5.0
+        elif signals.ichimoku_above_cloud:
+            ichimoku_conf = -3.0
+        if signals.ichimoku_tk_cross_bear:
+            ichimoku_conf += 3.0
+    components["ichimoku"] = max(0, min(ichimoku_conf, 10.0))
+
+    # Factor 9: OBV divergence confidence (max 8 pts) - VERY predictive
+    obv_conf = 0.0
+    if is_long and signals.obv_divergence_bull:
+        obv_conf = 8.0  # Smart money signal
+    elif not is_long and trade_direction == "short" and signals.obv_divergence_bear:
+        obv_conf = 8.0
+    elif is_long and signals.obv_trend_up:
+        obv_conf = 3.0
+    elif trade_direction == "short" and signals.obv_trend_down:
+        obv_conf = 3.0
+    components["obv"] = obv_conf
+
+    # Factor 10: Reversal pattern confirmation (max 6 pts)
+    reversal_conf = 0.0
+    if is_long:
+        if signals.bullish_engulfing or signals.morning_star:
+            reversal_conf += 5.0
+        if signals.bullish_pin_bar:
+            reversal_conf += 3.0
+    elif trade_direction == "short":
+        if signals.bearish_engulfing or signals.evening_star:
+            reversal_conf += 5.0
+        if signals.bearish_pin_bar:
+            reversal_conf += 3.0
+    components["reversal_pattern"] = min(reversal_conf, 6.0)
 
     # Bayesian combination: start with base, each factor updates
     score = 0.0
@@ -210,6 +259,32 @@ def _calculate_direction_coherence(signals: IndicatorSignals, direction: str) ->
     if is_long and signals.price_above_vwap:
         aligned += 1
     elif not is_long and signals.price_below_vwap:
+        aligned += 1
+
+    # Ichimoku
+    if is_long and signals.ichimoku_above_cloud:
+        aligned += 1
+    elif not is_long and signals.ichimoku_below_cloud:
+        aligned += 1
+    elif is_long and signals.ichimoku_below_cloud:
+        opposed += 1
+    elif not is_long and signals.ichimoku_above_cloud:
+        opposed += 1
+
+    # OBV
+    if is_long and signals.obv_trend_up:
+        aligned += 1
+    elif not is_long and signals.obv_trend_down:
+        aligned += 1
+    elif is_long and signals.obv_trend_down:
+        opposed += 1
+    elif not is_long and signals.obv_trend_up:
+        opposed += 1
+
+    # EMA 200
+    if is_long and signals.price_vs_ema200 > 0:
+        aligned += 1
+    elif not is_long and signals.price_vs_ema200 < 0:
         aligned += 1
 
     total = aligned + opposed

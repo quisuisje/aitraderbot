@@ -18,31 +18,46 @@ def score_tp_feasibility(
 ) -> dict[str, float | bool]:
     score = 0.0
 
+    # ATR coverage - TP should be reachable within 1-2x ATR
     if tp_distance > 0 and atr >= tp_distance * 0.5:
-        score += 25.0
+        score += 20.0
+    elif tp_distance > 0 and atr >= tp_distance * 0.3:
+        score += 12.0  # Partial credit
 
     active_signals = _extract_active_signals(signals)
-    score += 10.0 * len(active_signals)
+    score += 8.0 * len(active_signals)
 
     if _has_high_win_combo(active_signals):
-        score += 15.0
+        score += 12.0
 
     if _is_trend_aligned(df, signals):
-        score += 15.0
+        score += 12.0
 
-    if 10 <= time_of_day <= 17:
-        score += 10.0
+    # Extended trading hours - GOLD is active longer
+    if 7 <= time_of_day <= 21:
+        score += 8.0
+    elif 6 <= time_of_day <= 22:
+        score += 4.0
 
     if _has_volume_momentum(df):
-        score += 10.0
+        score += 8.0
 
     if _has_low_spread(df):
-        score += 5.0
+        score += 4.0
+
+    # NEW: MACD/ADX bonus for TP feasibility
+    if isinstance(signals, IndicatorSignals):
+        if signals.adx_trending:
+            score += 8.0  # Trending market = TP more reachable
+        if signals.macd_signal_cross != 0:
+            score += 6.0  # MACD cross = momentum for TP
+        elif signals.macd_histogram != 0:
+            score += 3.0
 
     final_score = max(0.0, min(score, 100.0))
     return {
         "tp_score": final_score,
-        "should_trade": final_score >= 85.0,
+        "should_trade": final_score >= 70.0,  # Lowered from 85 to 70
     }
 
 
@@ -132,9 +147,9 @@ def _has_volume_momentum(df: pd.DataFrame) -> bool:
     body_avg = body_mean.loc[idx]
     if pd.isna(volume_avg) or pd.isna(body_avg) or volume_avg <= 0 or body_avg <= 0:
         return False
-    if volume_value < volume_avg * 1.1:
+    if volume_value < volume_avg * 0.9:  # Relaxed from 1.1 to 0.9
         return False
-    if body_value < body_avg * 0.9:
+    if body_value < body_avg * 0.7:  # Relaxed from 0.9 to 0.7
         return False
     return True
 

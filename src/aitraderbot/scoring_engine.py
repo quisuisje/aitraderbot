@@ -80,16 +80,29 @@ def calculate_total_score(
 
 
 def _score_signals(signals: IndicatorSignals) -> float:
-    active = sum(
+    # Count primary signals
+    primary_active = sum(
         [signals.fvg, signals.stochastic, signals.bollinger, signals.volume, signals.breakout]
     )
-    if active >= 4:
+    # Count new high-value signals
+    has_macd = signals.macd_signal_cross != 0 or signals.macd_above_signal
+    has_adx = signals.adx_trending
+    has_vwap = signals.price_above_vwap or signals.price_below_vwap
+    secondary_active = sum([has_macd, has_adx, has_vwap])
+
+    # Combined signal score: more signals = exponentially better
+    total_active = primary_active + secondary_active
+    if total_active >= 6:
+        return 30.0
+    if total_active >= 5:
         return 25.0
-    if active == 3:
-        return 20.0
-    if active == 2:
+    if total_active >= 4:
+        return 22.0
+    if total_active >= 3:
+        return 18.0
+    if total_active >= 2:
         return 12.0
-    if active == 1:
+    if total_active >= 1:
         return 6.0
     return 0.0
 
@@ -167,7 +180,34 @@ def _score_direction_alignment(signals: IndicatorSignals, direction: str) -> flo
     elif not is_long and signals.price_momentum < -0.02:
         score += 1.5
 
-    return max(-5.0, min(10.0, score))
+    # MACD alignment (high value)
+    if is_long and signals.macd_signal_cross == 1:
+        score += 3.0
+    elif not is_long and signals.macd_signal_cross == -1:
+        score += 3.0
+    elif is_long and signals.macd_above_signal:
+        score += 1.5
+    elif not is_long and not signals.macd_above_signal:
+        score += 1.5
+
+    # ADX + DI alignment
+    if signals.adx_trending:
+        if is_long and signals.plus_di > signals.minus_di:
+            score += 2.0
+        elif not is_long and signals.minus_di > signals.plus_di:
+            score += 2.0
+        elif is_long and signals.minus_di > signals.plus_di:
+            score -= 1.5  # Against DI direction
+        elif not is_long and signals.plus_di > signals.minus_di:
+            score -= 1.5
+
+    # VWAP alignment
+    if is_long and signals.price_above_vwap:
+        score += 1.5
+    elif not is_long and signals.price_below_vwap:
+        score += 1.5
+
+    return max(-5.0, min(15.0, score))
 
 
 def _score_momentum_quality(signals: IndicatorSignals, direction: str) -> float:
@@ -202,13 +242,28 @@ def _score_momentum_quality(signals: IndicatorSignals, direction: str) -> float:
     rsi = signals.rsi_value
     if is_long:
         if 55 <= rsi <= 70:
-            score += 2.0  # Strong but not overbought
+            score += 2.0
         elif rsi > 75:
-            score -= 1.0  # Overbought risk
+            score -= 1.0
     else:
         if 30 <= rsi <= 45:
-            score += 2.0  # Strong but not oversold
+            score += 2.0
         elif rsi < 25:
-            score -= 1.0  # Oversold risk
+            score -= 1.0
 
-    return max(-5.0, min(8.0, score))
+    # MACD histogram momentum
+    hist = signals.macd_histogram
+    if is_long and hist > 0:
+        score += min(2.0, abs(hist) * 100)  # Scale to useful range
+    elif not is_long and hist < 0:
+        score += min(2.0, abs(hist) * 100)
+    elif is_long and hist < 0:
+        score -= 1.0
+    elif not is_long and hist > 0:
+        score -= 1.0
+
+    # ADX strength boost
+    if signals.adx_strong_trend:
+        score += 1.5  # Strong trend = momentum confirmed
+
+    return max(-5.0, min(12.0, score))

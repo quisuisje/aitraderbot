@@ -19,6 +19,7 @@ def calculate_tp_confidence_score(
 ) -> float:
     score = 0.0
 
+    # Primary signals - each worth 12 pts (was 15 - rebalanced for new indicators)
     active_signal_count = sum(
         [
             signals.fvg,
@@ -28,7 +29,23 @@ def calculate_tp_confidence_score(
             signals.breakout,
         ]
     )
-    score += active_signal_count * 15.0
+    score += active_signal_count * 12.0
+
+    # NEW: MACD confirmation = strong TP predictor
+    if signals.macd_signal_cross != 0:
+        score += 12.0  # MACD cross = high TP probability
+    elif signals.macd_above_signal or not signals.macd_above_signal:
+        score += 5.0  # Clear MACD direction = moderate boost
+
+    # NEW: ADX trending = TP more likely to be reached
+    if signals.adx_trending:
+        score += 8.0
+    if signals.adx_strong_trend:
+        score += 5.0  # Strong trend = TP very likely
+
+    # NEW: VWAP alignment
+    if signals.price_above_vwap or signals.price_below_vwap:
+        score += 3.0
 
     atr_series = calculate_atr(df)
     recent_atr = atr_series.tail(20).dropna()
@@ -36,14 +53,14 @@ def calculate_tp_confidence_score(
         mean_atr = float(recent_atr.mean())
         if mean_atr > 0:
             deviation = float(recent_atr.std())
-            if deviation <= mean_atr * 0.2:
-                score += 10.0
+            if deviation <= mean_atr * 0.3:  # Relaxed from 0.2 to 0.3
+                score += 8.0
 
-    # Trend alignment: both long and short directions get credit
+    # Trend alignment
     if signals.ema_20 > signals.ema_50:
-        score += 15.0
+        score += 10.0
     elif signals.ema_20 < signals.ema_50:
-        score += 12.0  # Short trend also valid
+        score += 8.0
 
     spread_pips = None
     if "spread_pips" in df.columns:
@@ -52,21 +69,19 @@ def calculate_tp_confidence_score(
         except (TypeError, ValueError):
             spread_pips = None
     if spread_pips is not None and spread_pips < 5.0:
-        score += 10.0
+        score += 5.0
 
     if len(df) >= 2:
         last_green = df["close"].iloc[-1] > df["open"].iloc[-1]
         prev_green = df["close"].iloc[-2] > df["open"].iloc[-2]
         last_red = df["close"].iloc[-1] < df["open"].iloc[-1]
         prev_red = df["close"].iloc[-2] < df["open"].iloc[-2]
-        # Consecutive candles in same direction = momentum confirmation
         if (last_green and prev_green) or (last_red and prev_red):
-            score += 10.0
+            score += 8.0
 
     current_hour = datetime.now(timezone.utc).hour
-    # London (7-12) + NY overlap (12-17) + early NY (17-20) are all active
-    if 7 <= current_hour < 20:
-        score += 10.0
+    if 7 <= current_hour < 22:  # Extended to cover full NY session
+        score += 5.0
 
     return max(0.0, min(score, 100.0))
 

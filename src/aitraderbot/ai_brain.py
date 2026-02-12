@@ -506,9 +506,38 @@ def ai_evaluate_trade(
         except Exception as exc:
             logger.warning("Entry quality evaluation failed: %s", exc)
 
-    # Apply backtest lessons if available
+    # Apply backtest lessons if available - now actually modifies trade parameters
     bt_lessons = _apply_backtest_lessons(memory, regime_name, session, ai_direction)
     if bt_lessons.get("has_lessons"):
+        bt_samples = bt_lessons.get("sample_count", 0)
+
+        # Apply backtest TP/SL multiplier recommendations (only with enough data)
+        if bt_samples >= 5:
+            bt_tp_mult = bt_lessons.get("recommended_tp_mult", 1.0)
+            bt_sl_mult = bt_lessons.get("recommended_sl_mult", 1.0)
+            if bt_tp_mult != 1.0:
+                risk_decision = calculate_ai_risk(
+                    analysis=analysis,
+                    memory=memory,
+                    base_lot=0.01,
+                    ai_confidence=ai_confidence,
+                    streak_type=streak_type,
+                    streak_count=streak_count,
+                )
+                # Blend backtest recommendation with AI risk decision
+                risk_decision.tp_multiplier = risk_decision.tp_multiplier * 0.6 + bt_tp_mult * 0.4
+                risk_decision.sl_multiplier = risk_decision.sl_multiplier * 0.6 + bt_sl_mult * 0.4
+                reasons.append(f"BT TP/SL ayar: TP x{bt_tp_mult:.2f}, SL x{bt_sl_mult:.2f}")
+
+            # Use backtest win rate to adjust confidence
+            bt_wr = bt_lessons.get("win_rate", 0.5)
+            if bt_wr >= 0.6:
+                ai_confidence = min(100, ai_confidence + 5)
+                reasons.append(f"BT basari yuksek: %{bt_wr*100:.0f} -> guven +5")
+            elif bt_wr < 0.35:
+                ai_confidence = max(0, ai_confidence - 8)
+                reasons.append(f"BT basari dusuk: %{bt_wr*100:.0f} -> guven -8")
+
         for note in bt_lessons.get("notes", [])[:2]:
             reasons.append(f"BT DERS: {note}")
 
@@ -1166,7 +1195,7 @@ def _get_signal_weight_overrides(
     session: str,
 ) -> dict[str, float]:
     """Calculate signal weights optimized for current conditions."""
-    if optimal_params.sample_count < 10:
+    if optimal_params.sample_count < 5:
         return {
             "fvg": 1.0, "stochastic": 0.8, "bollinger": 0.7,
             "volume": 0.5, "breakout": 0.9,
@@ -1252,7 +1281,7 @@ def _build_historical_reasoning(
 
     # Get all trades for this regime+session
     regime_stats = memory.get_regime_stats(regime)
-    if not regime_stats or regime_stats.get("total_trades", 0) < 3:
+    if not regime_stats or regime_stats.get("total_trades", 0) < 2:
         return result
 
     total = regime_stats.get("total_trades", 0)
@@ -1274,24 +1303,24 @@ def _build_historical_reasoning(
     ]
 
     # Level 2: regime+direction (ignore session) - if not enough exact matches
-    if len(dir_trades) < 3:
+    if len(dir_trades) < 2:
         dir_trades_broad = [
             t for t in recent_trades
             if t.get("regime") == regime
             and t.get("direction") == direction
             and t.get("result") in ("tp", "sl")
         ]
-        if len(dir_trades_broad) >= 3:
+        if len(dir_trades_broad) >= 2:
             dir_trades = dir_trades_broad
 
     # Level 3: direction only (last resort) - if still not enough
-    if len(dir_trades) < 3:
+    if len(dir_trades) < 2:
         dir_trades_dir_only = [
             t for t in recent_trades
             if t.get("direction") == direction
             and t.get("result") in ("tp", "sl")
         ]
-        if len(dir_trades_dir_only) >= 5:
+        if len(dir_trades_dir_only) >= 3:
             dir_trades = dir_trades_dir_only
 
     dir_tp = sum(1 for t in dir_trades if t["result"] == "tp")
@@ -1311,11 +1340,11 @@ def _build_historical_reasoning(
     exit_aggressive = exit_intel.get("aggressive_protection", False) if exit_intel.get("has_data") else False
     exit_miss_rate = exit_intel.get("tp_miss_rate", 0.0) if exit_intel.get("has_data") else 0.0
 
-    # Build lessons learned (lower thresholds = learn faster)
+    # Build lessons learned (learn from even 2 trades)
     lessons = []
-    if dir_total >= 3 and dir_wr >= 0.55:
+    if dir_total >= 2 and dir_wr >= 0.55:
         lessons.append(f"{direction.upper()} bu kosulda guclu: %{dir_wr*100:.0f} basari ({dir_total} islem)")
-    elif dir_total >= 3 and dir_wr < 0.40:
+    elif dir_total >= 2 and dir_wr < 0.40:
         lessons.append(f"{direction.upper()} bu kosulda zayif: %{dir_wr*100:.0f} basari ({dir_total} islem)")
 
     if tp_miss_rate > 0.10:
@@ -1332,7 +1361,7 @@ def _build_historical_reasoning(
     # Negative = past data suggests caution
     # Larger range and lower sample requirements for faster adaptation
     confidence_adjustment = 0.0
-    if dir_total >= 3:  # Lowered from 5: learn faster
+    if dir_total >= 2:  # Learn from just 2 trades
         if dir_wr >= 0.55:
             confidence_adjustment = min((dir_wr - 0.45) * 50, 15)  # Stronger +boost
         elif dir_wr < 0.40:

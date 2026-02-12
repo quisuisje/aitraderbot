@@ -390,7 +390,7 @@ class AIMemory:
             if t.get("regime") == regime and t.get("session") == session
             and t.get("max_favorable_excursion", 0) > 0
         ]
-        if len(trades) < 3:
+        if len(trades) < 2:
             return {
                 "avg_mfe": 0.0, "median_mfe": 0.0, "min_mfe": 0.0,
                 "sl_trades_avg_mfe": 0.0, "sample_count": 0,
@@ -446,7 +446,7 @@ class AIMemory:
             and t.get("direction") == direction
         ]
 
-        if len(trades) < 5:
+        if len(trades) < 3:
             return {
                 "has_data": False,
                 "early_exit_recommended": False,
@@ -525,7 +525,7 @@ class AIMemory:
             if t.get("regime") == regime and t.get("session") == session
         ]
 
-        if len(trades) < 5:
+        if len(trades) < 3:
             # Not enough data, return defaults
             existing = self.get_optimized_params(condition_key)
             if existing:

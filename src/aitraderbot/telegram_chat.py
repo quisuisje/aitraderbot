@@ -858,10 +858,15 @@ _REPORT_INTERVAL_SECONDS = 300  # 5 minutes
 
 
 def _generate_periodic_report(state: dict) -> str:
-    """Generate a comprehensive Turkish market report.
+    """Generate a comprehensive Turkish market report with AI reasoning.
 
     This report is sent every 5 minutes automatically and can also
-    be triggered manually via /rapor command.
+    be triggered manually via /rapor command. Includes:
+    - Full market analysis in Turkish
+    - AI reasoning and lessons from past trades
+    - Support/resistance levels
+    - Trade recommendations with confidence breakdown
+    - Historical pattern insights
     """
     price = state.get("current_price", 0)
     direction = state.get("ai_direction", "belirsiz")
@@ -876,6 +881,21 @@ def _generate_periodic_report(state: dict) -> str:
     micro_trend = state.get("micro_trend", "flat")
     short_trend = state.get("short_trend", "flat")
     medium_trend = state.get("medium_trend", "flat")
+    buy_score = state.get("buy_score", 50)
+    sell_score = state.get("sell_score", 50)
+
+    # S/R levels
+    support = state.get("nearest_support", 0)
+    resistance = state.get("nearest_resistance", 0)
+    support_str = state.get("support_strength", 0)
+    resistance_str = state.get("resistance_strength", 0)
+    price_pos = state.get("price_position", 0.5)
+
+    # Volatility details
+    current_atr = state.get("current_atr", 0)
+    atr_mean = state.get("atr_mean", 0)
+    squeeze = state.get("squeeze_detected", False)
+    vol_trend = state.get("volatility_trend", "stable")
 
     # Performance
     total_trades = state.get("total_trades", 0)
@@ -884,65 +904,266 @@ def _generate_periodic_report(state: dict) -> str:
     total_profit = state.get("total_profit_pips", 0)
     recent_wr = state.get("recent_win_rate", 0)
     today_profit = state.get("today_profit_pips", 0)
+    drawdown = state.get("drawdown_level", 0)
+    autonomous_mode = state.get("autonomous_mode", "normal")
+    current_streak = state.get("current_streak", 0)
+    streak_type = state.get("streak_type", "none")
 
     # Position
     has_position = state.get("has_open_position", False)
     pos_type = state.get("position_type", "")
     pos_profit = state.get("position_profit_pips", 0)
+    pos_entry = state.get("position_entry_price", 0)
+    pos_tp = state.get("position_tp", 0)
+    pos_sl = state.get("position_sl", 0)
+    pos_elapsed = state.get("position_elapsed_minutes", 0)
+
+    # Active signals
+    active_signals = state.get("active_signals", [])
+    risk_level = state.get("risk_level", "normal")
+    lot_multiplier = state.get("lot_multiplier", 1.0)
 
     wr = (total_tp / total_trades * 100) if total_trades > 0 else 0
 
     dir_emoji = "📈" if direction == "long" else "📉" if direction == "short" else "⏸"
+    dir_text = "YUKARI (LONG)" if direction == "long" else "ASAGI (SHORT)" if direction == "short" else "BELIRSIZ"
     vol_text = {"low": "Dusuk", "medium": "Normal", "high": "Yuksek", "extreme": "Asiri"}.get(vol_regime, vol_regime)
+    vol_trend_text = {"expanding": "Artiyor", "contracting": "Azaliyor", "stable": "Stabil"}.get(vol_trend, vol_trend)
+    phase_text = {
+        "markup": "YUKSELIS", "markdown": "DUSUS",
+        "accumulation": "BIRIKIM", "distribution": "DAGITIM",
+    }.get(phase, phase.upper())
+    risk_text = {"aggressive": "AGRESIF", "normal": "NORMAL", "cautious": "DIKKATLI", "defensive": "DEFANSIF"}.get(risk_level, risk_level.upper())
+    mode_text = {"aggressive": "AGRESIF", "normal": "NORMAL", "cautious": "DIKKATLI", "defensive": "DEFANSIF", "paused": "DURDURULDU"}.get(autonomous_mode, autonomous_mode.upper())
 
     now = datetime.now(timezone.utc)
     time_str = now.strftime("%H:%M UTC")
 
+    # Determine trading session
+    hour = now.hour
+    if 7 <= hour < 13:
+        session_text = "LONDRA"
+    elif 13 <= hour < 22:
+        session_text = "NEW YORK"
+    elif 0 <= hour < 7:
+        session_text = "ASYA"
+    else:
+        session_text = "KAPALI"
+
     lines = [
-        f"📊 *GOLD PIYASA RAPORU* ({time_str})",
-        f"{'=' * 30}",
+        f"🤖 *AI PIYASA RAPORU* ({time_str})",
+        f"{'─' * 28}",
         f"",
-        f"💰 *Fiyat:* {price:.2f}",
-        f"{dir_emoji} *AI Yonu:* {direction.upper()} (%{confidence:.0f} guven)",
-        f"🔄 *Faz:* {phase.upper()}",
-        f"🌊 *Volatilite:* {vol_text}",
-        f"📉 *Spread:* {spread:.1f} pip",
-        f"⭐ *Kalite:* {trade_quality:.0f}/100",
+        f"💰 *GOLD/XAUUSD:* {price:.2f}",
+        f"📉 Spread: {spread:.1f} pip | Seans: {session_text}",
         f"",
-        f"📊 *Trend Analizi:*",
-        f"  {_trend_emoji(micro_trend)} Mikro: {micro_trend.upper()}",
-        f"  {_trend_emoji(short_trend)} Kisa: {short_trend.upper()}",
-        f"  {_trend_emoji(medium_trend)} Orta: {medium_trend.upper()}",
-        f"  💪 Guc: {trend_strength:.0f}/100",
-        f"",
-        f"📈 *Indikatörler:*",
-        f"  RSI: {rsi:.1f} | Momentum: {momentum:.1f}",
+        f"{'─' * 28}",
+        f"📊 *TREND ANALIZI*",
+        f"{'─' * 28}",
+        f"  {_trend_emoji(micro_trend)} Mikro (5 mum): {micro_trend.upper()}",
+        f"  {_trend_emoji(short_trend)} Kisa (20 mum): {short_trend.upper()}",
+        f"  {_trend_emoji(medium_trend)} Orta (50 mum): {medium_trend.upper()}",
+        f"  💪 Trend Gucu: {trend_strength:.0f}/100",
         f"",
     ]
 
-    # Position info
-    if has_position:
-        pos_emoji = "💚" if pos_profit > 0 else "❤️"
-        lines.append(f"📬 *Acik Pozisyon:* {pos_type.upper()} | {pos_emoji} {pos_profit:+.1f} pip")
+    # Trend alignment analysis
+    trends = [micro_trend, short_trend, medium_trend]
+    up_count = sum(1 for t in trends if t in ("up", "bullish"))
+    down_count = sum(1 for t in trends if t in ("down", "bearish"))
+    if up_count == 3:
+        lines.append(f"  ✅ Tum trendler YUKARI - Guclu boga sinyali")
+    elif down_count == 3:
+        lines.append(f"  ✅ Tum trendler ASAGI - Guclu ayi sinyali")
+    elif up_count >= 2:
+        lines.append(f"  ⚠️ Cogunluk YUKARI - Orta boga sinyali")
+    elif down_count >= 2:
+        lines.append(f"  ⚠️ Cogunluk ASAGI - Orta ayi sinyali")
     else:
-        lines.append(f"📭 *Pozisyon:* Yok")
+        lines.append(f"  ❌ Trendler karisik - Net sinyal yok")
 
     lines.extend([
         f"",
-        f"📊 *Performans:*",
-        f"  Toplam: {total_trades} islem | WR: %{wr:.1f}",
-        f"  TP: {total_tp} | SL: {total_sl}",
-        f"  Bugun: {today_profit:+.1f} pip | Toplam: {total_profit:+.1f} pip",
+        f"{'─' * 28}",
+        f"📈 *INDIKATORLER*",
+        f"{'─' * 28}",
+        f"  RSI: {rsi:.1f}",
+    ])
+    if rsi > 70:
+        lines.append(f"  ⚠️ RSI asiri alim bolgesinde - Duzeltme riski")
+    elif rsi < 30:
+        lines.append(f"  ⚠️ RSI asiri satim bolgesinde - Toparlanma olasi")
+    elif rsi > 60:
+        lines.append(f"  📈 RSI boga bolgesinde")
+    elif rsi < 40:
+        lines.append(f"  📉 RSI ayi bolgesinde")
+    else:
+        lines.append(f"  ➖ RSI notr bolgede")
+
+    lines.extend([
+        f"  Momentum: {momentum:.1f}",
+        f"  Alis Skoru: {buy_score:.0f}/100 | Satis Skoru: {sell_score:.0f}/100",
+    ])
+    if active_signals:
+        lines.append(f"  Aktif Sinyaller: {', '.join(active_signals)}")
+
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+        f"🌊 *VOLATILITE*",
+        f"{'─' * 28}",
+        f"  Rejim: {vol_text} | Trend: {vol_trend_text}",
+    ])
+    if current_atr > 0:
+        lines.append(f"  ATR: {current_atr:.2f} (Ort: {atr_mean:.2f})")
+        if atr_mean > 0:
+            atr_ratio = current_atr / atr_mean
+            if atr_ratio > 1.3:
+                lines.append(f"  ⚠️ Volatilite ortalamanin %{(atr_ratio-1)*100:.0f} ustunde")
+            elif atr_ratio < 0.7:
+                lines.append(f"  📊 Volatilite ortalamanin %{(1-atr_ratio)*100:.0f} altinda")
+    if squeeze:
+        lines.append(f"  🚨 BOLLINGER SQUEEZE! Buyuk hareket bekleniyor")
+
+    lines.extend([
+        f"  Piyasa Fazi: {phase_text}",
+        f"",
+        f"{'─' * 28}",
+        f"📐 *DESTEK & DIRENC*",
+        f"{'─' * 28}",
+    ])
+    if support > 0:
+        lines.append(f"  🟢 Destek: {support:.2f} (Guc: {support_str:.0f})")
+    if resistance > 0:
+        lines.append(f"  🔴 Direnc: {resistance:.2f} (Guc: {resistance_str:.0f})")
+    if support > 0 and resistance > 0:
+        range_size = resistance - support
+        lines.append(f"  📏 Aralik: {range_size:.2f}")
+        if price_pos < 0.3:
+            lines.append(f"  ✅ Fiyat destege yakin - Alis bolgesinde")
+        elif price_pos > 0.7:
+            lines.append(f"  ⚠️ Fiyat dirence yakin - Satis bolgesinde")
+        else:
+            lines.append(f"  ➖ Fiyat orta bolgede (%{price_pos*100:.0f})")
+
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+        f"{dir_emoji} *AI KARAR*",
+        f"{'─' * 28}",
+        f"  Yon: {dir_text}",
+        f"  Guven: %{confidence:.0f}",
+        f"  Kalite: {trade_quality:.0f}/100",
+        f"  Risk: {risk_text} | Lot: x{lot_multiplier:.2f}",
+        f"  Otonom Mod: {mode_text}",
     ])
 
-    # Trading recommendation
-    lines.append("")
-    if trade_quality >= 60 and confidence >= 50:
-        lines.append(f"✅ *Durum:* Islem icin uygun kosullar")
-    elif trade_quality >= 40:
-        lines.append(f"⚠️ *Durum:* Dikkatli islem onerilir")
+    # AI reasoning summary
+    if confidence >= 70:
+        lines.append(f"  ✅ GUCLU SINYAL - Yuksek guvenle {dir_text}")
+    elif confidence >= 50:
+        lines.append(f"  ⚠️ ORTA SINYAL - Dikkatli islem onerilir")
+    elif confidence >= 30:
+        lines.append(f"  ❌ ZAYIF SINYAL - Bekleme modu onerilir")
     else:
-        lines.append(f"❌ *Durum:* Bekleme modu - kosullar zayif")
+        lines.append(f"  🚫 COK ZAYIF - Islem yapilmamali")
+
+    # Position info
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+    ])
+    if has_position:
+        pos_emoji = "💚" if pos_profit > 0 else "❤️"
+        pos_dir = "LONG" if pos_type.lower() in ("long", "buy") else "SHORT"
+        lines.extend([
+            f"📬 *ACIK POZISYON*",
+            f"{'─' * 28}",
+            f"  {pos_dir} | Giris: {pos_entry:.2f}",
+            f"  TP: {pos_tp:.2f} | SL: {pos_sl:.2f}",
+            f"  {pos_emoji} Kar/Zarar: {pos_profit:+.1f} pip",
+            f"  Sure: {pos_elapsed:.0f} dk",
+        ])
+        if pos_tp > 0 and pos_entry > 0:
+            tp_dist = abs(pos_tp - pos_entry)
+            if tp_dist > 0:
+                if pos_type.lower() in ("long", "buy"):
+                    prog = (price - pos_entry) / tp_dist
+                else:
+                    prog = (pos_entry - price) / tp_dist
+                prog_pct = max(0, min(100, prog * 100))
+                bar_len = 10
+                filled = int(prog_pct / 100 * bar_len)
+                bar = "█" * filled + "░" * (bar_len - filled)
+                lines.append(f"  TP Ilerleme: [{bar}] %{prog_pct:.0f}")
+    else:
+        lines.append(f"📭 *Pozisyon:* Yok")
+
+    # Performance summary
+    streak_emoji = "🔥" if streak_type == "tp" else "❄️" if streak_type == "sl" else "➖"
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+        f"📊 *PERFORMANS*",
+        f"{'─' * 28}",
+        f"  Toplam: {total_trades} islem | WR: %{wr:.1f}",
+        f"  TP: {total_tp} | SL: {total_sl}",
+        f"  Son 20 WR: %{recent_wr:.1f}",
+        f"  {streak_emoji} Seri: {current_streak} ({streak_type.upper() if streak_type != 'none' else '-'})",
+        f"  Bugun: {today_profit:+.1f} pip",
+        f"  Toplam: {total_profit:+.1f} pip",
+    ])
+    if drawdown > 0:
+        lines.append(f"  📉 Drawdown: %{drawdown:.1f}")
+
+    # AI learning insights
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+        f"🧠 *AI OGRENME DURUMU*",
+        f"{'─' * 28}",
+    ])
+    if total_trades >= 5:
+        if wr >= 60:
+            lines.append(f"  ✅ AI iyi performans gosteriyor (%{wr:.0f} WR)")
+            lines.append(f"  Strateji calisma modunda - parametreler optimize")
+        elif wr >= 45:
+            lines.append(f"  ⚠️ AI orta performans (%{wr:.0f} WR)")
+            lines.append(f"  Parametreler ayarlaniyor - ogrenme devam ediyor")
+        else:
+            lines.append(f"  ❌ AI dusuk performans (%{wr:.0f} WR)")
+            lines.append(f"  Agresif ogrenme modu - stratejiler guncelleniyor")
+    else:
+        lines.append(f"  📚 Veri toplama asamasinda ({total_trades} islem)")
+        lines.append(f"  En az 5 islem sonrasi AI tamamen aktif olacak")
+
+    # Trading recommendation
+    lines.extend([
+        f"",
+        f"{'─' * 28}",
+        f"💡 *ONERI*",
+        f"{'─' * 28}",
+    ])
+    if has_position:
+        if pos_profit > 0:
+            lines.append(f"  Pozisyon karda - Trailing stop korumasi aktif")
+        else:
+            lines.append(f"  Pozisyon zararda - AI pozisyon yonetimi aktif")
+    elif trade_quality >= 60 and confidence >= 60:
+        lines.append(f"  ✅ Islem icin uygun kosullar mevcut")
+        lines.append(f"  {dir_text} yonunde islem aranıyor")
+    elif trade_quality >= 40 and confidence >= 40:
+        lines.append(f"  ⚠️ Kosullar kabul edilebilir - Dikkatli islem")
+    elif squeeze:
+        lines.append(f"  🚨 Squeeze modu - Kirilma yonunu bekleyin")
+    else:
+        lines.append(f"  ❌ Bekleme modu - Kosullar yetersiz")
+        if vol_regime == "extreme":
+            lines.append(f"  Neden: Asiri volatilite")
+        elif spread > 4:
+            lines.append(f"  Neden: Yuksek spread ({spread:.1f})")
+        elif confidence < 30:
+            lines.append(f"  Neden: Dusuk AI guven (%{confidence:.0f})")
 
     return "\n".join(lines)
 

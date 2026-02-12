@@ -704,7 +704,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
         bt_memory = _get_backtest_memory()
         perf = bt_memory.get_performance_summary()
         total_bt_trades = perf.get("total_trades", 0)
-        if total_bt_trades >= 10:
+        if total_bt_trades >= 5:
             logger.info(
                 "Backtest ogrenme: %d islemden parametre optimizasyonu yapiliyor...",
                 total_bt_trades,
@@ -717,7 +717,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 for _session in sessions:
                     try:
                         params = bt_memory.optimize_params_for_condition(_regime, _session)
-                        if params.sample_count >= 5:
+                        if params.sample_count >= 3:
                             optimized_count += 1
                     except Exception:
                         pass

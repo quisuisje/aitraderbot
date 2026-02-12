@@ -82,6 +82,7 @@ def analyze_traps(
     traps.extend(_detect_bull_bear_traps(data, current_price))
     traps.extend(_detect_whipsaws(data))
     traps.extend(_detect_absorption(data, current_price))
+    traps.extend(_detect_volume_divergence_traps(data, current_price))
 
     # Calculate overall trap risk
     trap_risk = _calculate_trap_risk(traps, data)
@@ -557,6 +558,73 @@ def _find_equal_levels(values: np.ndarray, tolerance: float, mode: str = "high")
     return levels
 
 
+def _detect_volume_divergence_traps(df: pd.DataFrame, current_price: float) -> list[TrapSignal]:
+    """Detect volume-price divergence traps using OBV analysis.
+
+    When price makes new highs/lows but volume (OBV) doesn't confirm,
+    it signals a potential trap/reversal. This is one of the most reliable
+    trap detection methods used by institutional traders.
+    """
+    traps = []
+    if len(df) < 20 or "tick_volume" not in df.columns:
+        return traps
+
+    closes = df["close"].values
+    volumes = df["tick_volume"].values
+
+    # Calculate OBV
+    obv = np.zeros(len(closes))
+    for i in range(1, len(closes)):
+        if closes[i] > closes[i - 1]:
+            obv[i] = obv[i - 1] + volumes[i]
+        elif closes[i] < closes[i - 1]:
+            obv[i] = obv[i - 1] - volumes[i]
+        else:
+            obv[i] = obv[i - 1]
+
+    # Check if price made new high but OBV didn't (bearish divergence = bull trap)
+    recent_price_high = np.max(closes[-10:])
+    past_price_high = np.max(closes[-20:-10]) if len(closes) >= 20 else np.max(closes[:10])
+    recent_obv_high = np.max(obv[-10:])
+    past_obv_high = np.max(obv[-20:-10]) if len(obv) >= 20 else np.max(obv[:10])
+
+    if recent_price_high > past_price_high and recent_obv_high < past_obv_high:
+        # Price making new highs but OBV declining = hidden distribution
+        confidence = 65.0
+        price_diff = (recent_price_high - past_price_high) / past_price_high * 100
+        if price_diff > 0.1:
+            confidence += 10
+        traps.append(TrapSignal(
+            trap_type="bull_trap",
+            direction="bearish",
+            confidence=min(confidence, 90),
+            level=float(recent_price_high),
+            description="OBV sapması: Fiyat yeni zirve ama hacim onaylamıyor - gizli dağıtım",
+        ))
+
+    # Check if price made new low but OBV didn't (bullish divergence = bear trap)
+    recent_price_low = np.min(closes[-10:])
+    past_price_low = np.min(closes[-20:-10]) if len(closes) >= 20 else np.min(closes[:10])
+    recent_obv_low = np.min(obv[-10:])
+    past_obv_low = np.min(obv[-20:-10]) if len(obv) >= 20 else np.min(obv[:10])
+
+    if recent_price_low < past_price_low and recent_obv_low > past_obv_low:
+        # Price making new lows but OBV rising = hidden accumulation
+        confidence = 65.0
+        price_diff = (past_price_low - recent_price_low) / past_price_low * 100
+        if price_diff > 0.1:
+            confidence += 10
+        traps.append(TrapSignal(
+            trap_type="bear_trap",
+            direction="bullish",
+            confidence=min(confidence, 90),
+            level=float(recent_price_low),
+            description="OBV sapması: Fiyat yeni dip ama hacim onaylamıyor - gizli birikim",
+        ))
+
+    return traps
+
+
 def _calculate_trap_risk(traps: list[TrapSignal], df: pd.DataFrame) -> float:
     """Calculate overall trap risk score (0-100)."""
     if not traps:
@@ -574,6 +642,7 @@ def _calculate_trap_risk(traps: list[TrapSignal], df: pd.DataFrame) -> float:
             "bear_trap": 1.0,
             "whipsaw": 1.5,  # Whipsaw is most dangerous
             "absorption": 0.8,  # Absorption can be opportunity
+            "volume_divergence": 1.1,  # OBV-based divergence trap
         }.get(trap.trap_type, 1.0)
 
         risk += trap.confidence * weight * 0.3

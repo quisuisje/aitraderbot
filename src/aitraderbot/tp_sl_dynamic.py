@@ -84,10 +84,34 @@ def smart_trailing_tp(
     else:
         progress = (entry_price - current_price) / tp_distance
 
-    # Fiyat TP'nin %80'ine ulastiysa, TP'yi genislet
-    if progress >= 0.80:
-        extension = atr * 0.6  # ATR'nin %60'i kadar uzat
-        current_tp = position.tp
+    # OPTIMIZED: Multi-level TP extension for maximum profit capture
+    # As price approaches TP, extend it progressively to let winners run
+    current_tp = position.tp
+    current_sl = position.sl
+
+    if progress >= 0.90:
+        # At 90%+: big extension, also tighten SL aggressively
+        extension = atr * 0.8
+        # Lock 80% of current profit via SL move
+        profit_dist = abs(current_price - entry_price)
+        if is_buy:
+            new_tp = max(current_tp, current_price + extension)
+            new_sl = max(current_sl, entry_price + profit_dist * 0.80)
+        else:
+            new_tp = min(current_tp, current_price - extension)
+            new_sl = min(current_sl, entry_price - profit_dist * 0.80)
+
+        modified = False
+        if (is_buy and new_tp > current_tp) or (not is_buy and new_tp < current_tp):
+            logger.info(
+                "Smart trailing TP Lv3: ticket=%s, progress=%.0f%%, TP %.2f -> %.2f",
+                ticket, progress * 100, current_tp, new_tp,
+            )
+            modified = _modify_position(position, new_tp=new_tp, new_sl=new_sl)
+        return modified
+
+    elif progress >= 0.80:
+        extension = atr * 0.6
         if is_buy:
             new_tp = max(current_tp, current_price + extension)
         else:
@@ -95,8 +119,24 @@ def smart_trailing_tp(
 
         if (is_buy and new_tp > current_tp) or (not is_buy and new_tp < current_tp):
             logger.info(
-                "Smart trailing TP: ticket=%s, progress=%.0f%%, TP %.2f -> %.2f",
+                "Smart trailing TP Lv2: ticket=%s, progress=%.0f%%, TP %.2f -> %.2f",
                 ticket, progress * 100, current_tp, new_tp,
             )
             return _modify_position(position, new_tp=new_tp)
+
+    elif progress >= 0.70:
+        # At 70%+: smaller extension to start capturing momentum
+        extension = atr * 0.35
+        if is_buy:
+            new_tp = max(current_tp, current_price + extension)
+        else:
+            new_tp = min(current_tp, current_price - extension)
+
+        if (is_buy and new_tp > current_tp) or (not is_buy and new_tp < current_tp):
+            logger.info(
+                "Smart trailing TP Lv1: ticket=%s, progress=%.0f%%, TP %.2f -> %.2f",
+                ticket, progress * 100, current_tp, new_tp,
+            )
+            return _modify_position(position, new_tp=new_tp)
+
     return False

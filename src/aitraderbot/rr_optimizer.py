@@ -64,21 +64,40 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
 
     low_atr_threshold = min_tp_distance or (price * 0.0005)
 
-    # ATR-based TP: OPTIMIZED for higher TP hit rate
+    # Detect trading session for session-specific TP optimization
+    import datetime as _dt
+    _now = _dt.datetime.now(_dt.timezone.utc)
+    _hour = _now.hour
+    _is_london = 7 <= _hour < 13
+    _is_ny = 13 <= _hour < 22
+    _is_overlap = 13 <= _hour < 16  # London/NY overlap = highest volatility
+
+    # Session-specific ATR multipliers for GOLD
+    # London/NY overlap: highest vol = larger TP achievable
+    # Asian session: low vol = tighter TP needed
+    session_mult = 1.0
+    if _is_overlap:
+        session_mult = 1.15  # Overlap has most movement
+    elif _is_london or _is_ny:
+        session_mult = 1.05  # Active sessions
+    else:
+        session_mult = 0.85  # Asian/off hours = tighter TP
+
+    # ATR-based TP: OPTIMIZED for higher TP hit rate with session awareness
     # Key insight: tighter TP = more frequent hits = compounding profits
     # Let trailing stop handle extended moves; TP should be reliably reachable
     if atr_value <= low_atr_threshold:
-        tp_distance = atr_value * 1.0
+        tp_distance = atr_value * 1.0 * session_mult
     elif trend_strength > 80:
-        tp_distance = atr_value * 1.6  # Strong trend = moderate TP (trailing extends)
+        tp_distance = atr_value * 1.5 * session_mult  # Strong trend = moderate TP
     elif trend_strength > 60:
-        tp_distance = atr_value * 1.4  # Good trend = balanced TP
+        tp_distance = atr_value * 1.3 * session_mult  # Good trend = balanced TP
     elif trend_strength > 40:
-        tp_distance = atr_value * 1.2  # Moderate = achievable TP
+        tp_distance = atr_value * 1.1 * session_mult  # Moderate = achievable TP
     elif trend_strength < 30:
-        tp_distance = atr_value * 0.8  # Weak trend = tight TP for quick capture
+        tp_distance = atr_value * 0.75 * session_mult  # Weak trend = tight TP
     else:
-        tp_distance = atr_value * 1.0  # Normal = 1x ATR (statistically reachable)
+        tp_distance = atr_value * 0.95 * session_mult  # Normal = slightly under 1x ATR
 
     # Apply clamps only if they are reasonable
     if min_tp_distance > 0:

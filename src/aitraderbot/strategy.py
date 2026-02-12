@@ -153,6 +153,74 @@ def evaluate_strategy(
         active_signals.append("EMA Align")
         total_score += 0.3
 
+    # === NEW INDICATOR SIGNALS ===
+
+    # Ichimoku Cloud confirmation (high-value confluence signal)
+    if signals.ichimoku_above_cloud and is_long and signals.ichimoku_cloud_bullish:
+        active_signals.append("Ichimoku")
+        total_score += 0.5
+    elif signals.ichimoku_below_cloud and is_short and not signals.ichimoku_cloud_bullish:
+        active_signals.append("Ichimoku")
+        total_score += 0.5
+    elif signals.ichimoku_above_cloud and is_short:
+        total_score -= 0.2  # Contradictory
+    elif signals.ichimoku_below_cloud and is_long:
+        total_score -= 0.2
+
+    # Ichimoku TK Cross (strong entry trigger)
+    if signals.ichimoku_tk_cross_bull and is_long:
+        active_signals.append("TK Cross")
+        total_score += 0.6
+    elif signals.ichimoku_tk_cross_bear and is_short:
+        active_signals.append("TK Cross")
+        total_score += 0.6
+
+    # OBV divergence (very predictive reversal signal)
+    if signals.obv_divergence_bull and is_long:
+        active_signals.append("OBV Div")
+        total_score += 0.7  # High value - smart money signal
+    elif signals.obv_divergence_bear and is_short:
+        active_signals.append("OBV Div")
+        total_score += 0.7
+    elif signals.obv_trend_up and is_long:
+        active_signals.append("OBV")
+        total_score += 0.3
+    elif signals.obv_trend_down and is_short:
+        active_signals.append("OBV")
+        total_score += 0.3
+
+    # Reversal candlestick patterns (strong entry confirmation)
+    if (signals.bullish_engulfing or signals.morning_star) and is_long:
+        active_signals.append("Reversal Pattern")
+        total_score += 0.5
+    elif (signals.bearish_engulfing or signals.evening_star) and is_short:
+        active_signals.append("Reversal Pattern")
+        total_score += 0.5
+    if signals.bullish_pin_bar and is_long:
+        if "Reversal Pattern" not in active_signals:
+            active_signals.append("Pin Bar")
+        total_score += 0.3
+    elif signals.bearish_pin_bar and is_short:
+        if "Reversal Pattern" not in active_signals:
+            active_signals.append("Pin Bar")
+        total_score += 0.3
+
+    # Williams %R extreme zones
+    if signals.williams_oversold and is_long:
+        active_signals.append("Williams")
+        total_score += 0.3
+    elif signals.williams_overbought and is_short:
+        active_signals.append("Williams")
+        total_score += 0.3
+
+    # EMA 200 trend confirmation
+    if signals.price_vs_ema200 > 0.1 and is_long:
+        active_signals.append("EMA200")
+        total_score += 0.2
+    elif signals.price_vs_ema200 < -0.1 and is_short:
+        active_signals.append("EMA200")
+        total_score += 0.2
+
     heatmap_adjustment = adjust_score_with_heatmap(total_score, active_signals, timestamp)
     total_score = heatmap_adjustment.adjusted_score
     signal_flags = {
@@ -435,19 +503,71 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
     if signals.bollinger_upper:
         short_score += 1.0
 
-    # Decision with LOWER dominance threshold (0.52 instead of 0.55) to catch more trades
+    # === NEW FACTORS FROM ADVANCED INDICATORS ===
+
+    # Factor 13: Ichimoku Cloud (weight: 4) - Very high confluence value
+    if signals.ichimoku_above_cloud:
+        long_score += 2.5
+    elif signals.ichimoku_below_cloud:
+        short_score += 2.5
+    if signals.ichimoku_tk_cross_bull:
+        long_score += 2.0  # TK cross is a strong entry signal
+    elif signals.ichimoku_tk_cross_bear:
+        short_score += 2.0
+    if signals.ichimoku_cloud_bullish:
+        long_score += 0.5
+    else:
+        short_score += 0.5
+
+    # Factor 14: OBV divergence (weight: 3) - Very predictive of reversals
+    if signals.obv_divergence_bull:
+        long_score += 3.0  # Smart money accumulating while price drops
+    elif signals.obv_divergence_bear:
+        short_score += 3.0  # Smart money distributing while price rises
+    elif signals.obv_trend_up:
+        long_score += 1.0
+    elif signals.obv_trend_down:
+        short_score += 1.0
+
+    # Factor 15: Reversal candlestick patterns (weight: 2.5)
+    if signals.bullish_engulfing or signals.morning_star:
+        long_score += 2.5
+    elif signals.bearish_engulfing or signals.evening_star:
+        short_score += 2.5
+    if signals.bullish_pin_bar:
+        long_score += 1.5
+    elif signals.bearish_pin_bar:
+        short_score += 1.5
+
+    # Factor 16: EMA 200 position (weight: 2) - Long-term trend reference
+    if signals.price_vs_ema200 > 0.5:
+        long_score += 2.0
+    elif signals.price_vs_ema200 > 0.1:
+        long_score += 1.0
+    elif signals.price_vs_ema200 < -0.5:
+        short_score += 2.0
+    elif signals.price_vs_ema200 < -0.1:
+        short_score += 1.0
+
+    # Factor 17: Williams %R (weight: 1.5) - Extreme zones
+    if signals.williams_oversold:
+        long_score += 1.5
+    elif signals.williams_overbought:
+        short_score += 1.5
+
+    # Decision: Lowered dominance threshold to 0.51 to catch maximum opportunities
     total = long_score + short_score
     if total == 0:
         return "none"
 
     if long_score > short_score:
         dominance = long_score / total
-        if dominance < 0.52:
+        if dominance < 0.51:
             return "none"
         return "long"
     elif short_score > long_score:
         dominance = short_score / total
-        if dominance < 0.52:
+        if dominance < 0.51:
             return "none"
         return "short"
 

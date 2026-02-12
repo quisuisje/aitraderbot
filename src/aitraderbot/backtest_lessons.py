@@ -109,7 +109,7 @@ def extract_and_save_lessons(trades: list[Any]) -> dict[str, Any]:
 
 def _analyze_condition(key: str, trades: list[dict]) -> dict[str, Any] | None:
     """Analyze trades for a specific condition and extract lessons."""
-    if len(trades) < 3:
+    if len(trades) < 2:
         return None
 
     tp_count = sum(1 for t in trades if t["result"] == "tp")
@@ -182,15 +182,33 @@ def _analyze_condition(key: str, trades: list[dict]) -> dict[str, Any] | None:
     # Recommended multipliers based on winning trade patterns
     recommended_tp_mult = 1.0
     recommended_sl_mult = 1.0
-    if winning_trades and tp_distances:
+    if tp_distances:
         avg_tp_dist = sum(tp_distances) / len(tp_distances)
         avg_sl_dist = sum(sl_distances) / len(sl_distances) if sl_distances else avg_tp_dist
         if avg_tp_dist > 0 and avg_sl_dist > 0:
             # If many trades timeout, TP might be too far
             timeout_count = sum(1 for t in trades if t["result"] == "timeout")
-            if timeout_count / len(trades) > 0.3:
+            timeout_ratio = timeout_count / len(trades)
+            if timeout_ratio > 0.4:
+                recommended_tp_mult = 0.75
+                notes.append(f"TP cok uzak (%{timeout_ratio*100:.0f} timeout) - %25 azaltma onerilir")
+            elif timeout_ratio > 0.25:
                 recommended_tp_mult = 0.85
-                notes.append("TP cok uzak - %15 azaltma onerilir")
+                notes.append(f"TP uzak (%{timeout_ratio*100:.0f} timeout) - %15 azaltma onerilir")
+
+            # If SL hits fast but TP eventually reachable, tighten SL
+            if losing_trades:
+                avg_loss_duration = sum(t["duration"] for t in losing_trades) / len(losing_trades)
+                if winning_trades:
+                    avg_win_duration = sum(t["duration"] for t in winning_trades) / len(winning_trades)
+                    if avg_loss_duration < avg_win_duration * 0.3 and win_rate < 0.5:
+                        recommended_sl_mult = 1.15
+                        notes.append("SL cok yakin - %15 genisletme onerilir")
+
+            # If win rate is very high, can be more aggressive with TP
+            if win_rate >= 0.65 and total_completed >= 5:
+                recommended_tp_mult = min(recommended_tp_mult * 1.1, 1.3)
+                notes.append(f"Yuksek basari orani - TP genisletilebilir")
 
     return {
         "win_rate": round(win_rate, 3),

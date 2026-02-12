@@ -30,6 +30,7 @@ from .mt5_client import (
     get_positions_for_symbol,
     get_closed_deals_since,
     get_rates,
+    get_symbol_volume_limits,
     get_tick,
     initialize,
     modify_position_sl,
@@ -1775,6 +1776,15 @@ def run(config_path: str) -> None:
 
                             if not (_ns_active and _ns_params):
                                 lot_size = adjust_lot_for_risk(lot_size, risk_score)
+                            # Broker minimum volume kontrolu: lot broker min altindaysa
+                            # risk hesaplamasi bozulmasin diye min lot'a yukselt
+                            _vol_min, _vol_max, _vol_step = get_symbol_volume_limits(symbol)
+                            if lot_size < _vol_min:
+                                logger.info(
+                                    "Lot size %.4f broker min %.4f altinda, min lot kullaniliyor",
+                                    lot_size, _vol_min,
+                                )
+                                lot_size = _vol_min
                             request = build_order_request(
                                 symbol,
                                 price,
@@ -1793,37 +1803,40 @@ def run(config_path: str) -> None:
                                     _ns_params, symbol=symbol,
                                 )
                                 request["tp"] = _ns_tp
-                                request["sl"] = _ns_sl if _enable_sl else 0.0
+                                if _enable_sl:
+                                    request["sl"] = _ns_sl
+                                else:
+                                    # Genis guvenlik agi SL: broker SL zorunlu tutuyor
+                                    _ns_sl_dist = abs(price - _ns_sl)
+                                    _safety_dist = _ns_sl_dist * 3.0
+                                    request["sl"] = price - _safety_dist if trade_direction == "long" else price + _safety_dist
                                 record_nanoscalper_trade()
                                 logger.info(
                                     "Nanoscalper TP/SL: TP=%.2f, SL=%.2f, Lot=%.2f (SL enabled=%s)",
-                                    _ns_tp, _ns_sl if _enable_sl else 0.0, lot_size, _enable_sl,
+                                    _ns_tp, request["sl"], lot_size, _enable_sl,
                                 )
                             # Apply AI SL multiplier: TP was scaled by ai_tp_mult,
                             # but SL should use ai_sl_mult instead.  Correct the SL
                             # distance ratio after the order is built.
                             elif ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
-                                if _enable_sl:
-                                    _current_sl_dist = abs(price - request["sl"])
-                                    _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
-                                    if trade_direction == "long":
-                                        request["sl"] = price - _corrected_sl_dist
-                                    else:
-                                        request["sl"] = price + _corrected_sl_dist
+                                _current_sl_dist = abs(price - request["sl"])
+                                _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
+                                if trade_direction == "long":
+                                    request["sl"] = price - _corrected_sl_dist
                                 else:
-                                    request["sl"] = 0.0
+                                    request["sl"] = price + _corrected_sl_dist
                             if not _enable_sl:
-                                request["sl"] = 0.0
-                                logger.info("SL devre disi: enable_stop_loss=false")
+                                logger.info("SL guvenlik agi modu: enable_stop_loss=false, genis SL kullaniliyor (trailing stop korur)")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)
                             if ai_brain_active and ai_dec:
                                 logger.info("AI Brain karar: %s", ai_dec.reason_text)
                             logger.info("Order request: %s", request)
                             order_result = send_order(request)
-                            last_trade_attempt[symbol] = datetime.now(timezone.utc)
                             if order_result is None or order_result.retcode != mt5.TRADE_RETCODE_DONE:
-                                logger.warning("Order failed for %s, not recording trade state", symbol)
+                                logger.warning("Order failed for %s, not recording trade state (cooldown tetiklenmedi)", symbol)
                             else:
+                                # Cooldown sadece basarili order sonrasi tetiklenir
+                                last_trade_attempt[symbol] = datetime.now(timezone.utc)
                                 signal_list = [
                                     name
                                     for name, active in {

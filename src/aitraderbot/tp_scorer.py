@@ -15,23 +15,34 @@ def score_tp_feasibility(
     signals: IndicatorSignals | dict[str, bool] | list[str],
     time_of_day: int,
     trend_strength: float,
+    trade_direction: str = "none",
 ) -> dict[str, float | bool]:
     score = 0.0
 
-    # ATR coverage - TP should be reachable within 1-2x ATR
-    if tp_distance > 0 and atr >= tp_distance * 0.5:
-        score += 20.0
-    elif tp_distance > 0 and atr >= tp_distance * 0.3:
-        score += 12.0  # Partial credit
+    # ATR coverage - granular scoring based on TP/ATR ratio
+    # Closer to 1x ATR = highest reachability
+    if tp_distance > 0 and atr > 0:
+        atr_ratio = tp_distance / atr
+        if atr_ratio <= 0.8:
+            score += 25.0  # Well within 1 ATR
+        elif atr_ratio <= 1.0:
+            score += 22.0  # Within 1 ATR
+        elif atr_ratio <= 1.3:
+            score += 18.0  # Slightly beyond 1 ATR
+        elif atr_ratio <= 1.8:
+            score += 12.0  # Needs good momentum
+        elif atr_ratio <= 2.5:
+            score += 6.0   # Difficult but possible
+        # Beyond 2.5x ATR gets 0
 
     active_signals = _extract_active_signals(signals)
-    score += 8.0 * len(active_signals)
+    score += 7.0 * len(active_signals)
 
     if _has_high_win_combo(active_signals):
         score += 12.0
 
     if _is_trend_aligned(df, signals):
-        score += 12.0
+        score += 10.0
 
     # Extended trading hours - GOLD is active longer
     if 7 <= time_of_day <= 21:
@@ -45,19 +56,67 @@ def score_tp_feasibility(
     if _has_low_spread(df):
         score += 4.0
 
-    # NEW: MACD/ADX bonus for TP feasibility
+    # Direction-aware advanced indicator scoring for TP feasibility
     if isinstance(signals, IndicatorSignals):
+        is_long = trade_direction == "long"
+        is_short = trade_direction == "short"
+
+        # ADX trending - strong predictor of TP reachability
         if signals.adx_trending:
-            score += 8.0  # Trending market = TP more reachable
+            score += 8.0
+            if signals.adx_strong_trend:
+                score += 4.0  # Strong trend bonus
+
+        # MACD momentum toward TP direction
         if signals.macd_signal_cross != 0:
-            score += 6.0  # MACD cross = momentum for TP
+            if (signals.macd_signal_cross == 1 and is_long) or \
+               (signals.macd_signal_cross == -1 and is_short):
+                score += 8.0  # Fresh MACD cross in TP direction
+            else:
+                score += 2.0
         elif signals.macd_histogram != 0:
+            if (signals.macd_histogram > 0 and is_long) or \
+               (signals.macd_histogram < 0 and is_short):
+                score += 4.0
+
+        # Ichimoku alignment for TP probability
+        if (is_long and signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish) or \
+           (is_short and signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish):
+            score += 6.0  # Full Ichimoku alignment
+        elif (is_long and signals.ichimoku_above_cloud) or \
+             (is_short and signals.ichimoku_below_cloud):
             score += 3.0
+
+        # Momentum persistence toward TP
+        if len(df) >= 5:
+            closes = df["close"].values
+            mom_3 = closes[-1] - closes[-4]
+            mom_1 = closes[-1] - closes[-2]
+            if is_long and mom_3 > 0 and mom_1 > 0:
+                score += 5.0  # Momentum persisting toward TP
+            elif is_short and mom_3 < 0 and mom_1 < 0:
+                score += 5.0
+            elif (is_long and mom_3 > 0) or (is_short and mom_3 < 0):
+                score += 2.0  # Momentum partially aligned
+
+        # ATR expansion check: expanding ATR = more likely to reach TP
+        if len(df) >= 20:
+            from .indicators import calculate_atr as _calc_atr
+            _atr_series = _calc_atr(df)
+            if len(_atr_series) >= 10:
+                _atr_recent = float(_atr_series.iloc[-1]) if not pd.isna(_atr_series.iloc[-1]) else 0.0
+                _atr_prev = float(_atr_series.iloc[-10]) if not pd.isna(_atr_series.iloc[-10]) else 0.0
+                if _atr_prev > 0:
+                    _atr_change = (_atr_recent - _atr_prev) / _atr_prev
+                    if _atr_change > 0.10:
+                        score += 4.0  # Expanding volatility = TP reachable
+                    elif _atr_change < -0.15:
+                        score -= 3.0  # Contracting = harder to reach
 
     final_score = max(0.0, min(score, 100.0))
     return {
         "tp_score": final_score,
-        "should_trade": final_score >= 70.0,  # Lowered from 85 to 70
+        "should_trade": final_score >= 65.0,  # Balanced threshold
     }
 
 

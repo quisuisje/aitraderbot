@@ -126,6 +126,18 @@ def evaluate_entry_quality(
     micro_score = _analyze_micro_structure(df, is_long)
     score += micro_score
 
+    # 8. Momentum exhaustion check - don't enter when momentum is fading
+    exhaustion_score = _check_momentum_exhaustion(df, is_long)
+    score += exhaustion_score
+    if exhaustion_score < -5:
+        reasons.append("Momentum tukenme riski")
+
+    # 9. Volatility squeeze detection - great entry on squeeze breakout
+    squeeze_score = _detect_squeeze_entry(df, is_long)
+    score += squeeze_score
+    if squeeze_score > 5:
+        reasons.append("Squeeze kirilim girisi")
+
     # Final scoring
     score = max(0, min(100, score))
     should_enter = score >= 45 and not should_wait
@@ -415,5 +427,116 @@ def _analyze_micro_structure(df: pd.DataFrame, is_long: bool) -> float:
                 if closes[-1] < lows[i]:
                     score += 3.0
                     break
+
+    return score
+
+
+def _check_momentum_exhaustion(df: pd.DataFrame, is_long: bool) -> float:
+    """Detect if momentum is exhausting before entry.
+
+    Signs of exhaustion:
+    - Decreasing candle bodies in the direction of trade
+    - Increasing wicks against the direction
+    - Volume declining on last candles
+    """
+    if len(df) < 8:
+        return 0.0
+
+    closes = df["close"].values
+    opens = df["open"].values
+    highs = df["high"].values
+    lows = df["low"].values
+
+    score = 0.0
+
+    # Check last 5 candle bodies - are they getting smaller?
+    bodies = []
+    for i in range(-5, 0):
+        body = abs(closes[i] - opens[i])
+        candle_range = highs[i] - lows[i]
+        if candle_range > 0:
+            bodies.append(body / candle_range)
+
+    if len(bodies) >= 4:
+        # Check if bodies are shrinking (momentum fading)
+        early_avg = sum(bodies[:2]) / 2
+        late_avg = sum(bodies[2:]) / len(bodies[2:])
+        if early_avg > 0 and late_avg < early_avg * 0.5:
+            score -= 8.0  # Bodies shrinking significantly
+
+    # Check for increasing rejection wicks against our direction
+    rejection_count = 0
+    for i in range(-3, 0):
+        candle_range = highs[i] - lows[i]
+        if candle_range <= 0:
+            continue
+        if is_long:
+            upper_wick = highs[i] - max(closes[i], opens[i])
+            if upper_wick > candle_range * 0.5:
+                rejection_count += 1
+        else:
+            lower_wick = min(closes[i], opens[i]) - lows[i]
+            if lower_wick > candle_range * 0.5:
+                rejection_count += 1
+
+    if rejection_count >= 2:
+        score -= 7.0  # Multiple rejection wicks
+
+    # Volume declining check
+    if "tick_volume" in df.columns and len(df) >= 6:
+        volumes = df["tick_volume"].values
+        vol_early = float(np.mean(volumes[-6:-3]))
+        vol_late = float(np.mean(volumes[-3:]))
+        if vol_early > 0 and vol_late < vol_early * 0.6:
+            score -= 5.0  # Volume declining significantly
+
+    return max(-15.0, score)
+
+
+def _detect_squeeze_entry(df: pd.DataFrame, is_long: bool) -> float:
+    """Detect Bollinger Band squeeze breakout - excellent entry opportunity.
+
+    A squeeze occurs when Bollinger Bands narrow significantly,
+    indicating low volatility about to expand. Entering on the breakout
+    direction captures the initial move.
+    """
+    if len(df) < 25:
+        return 0.0
+
+    closes = df["close"].values
+    score = 0.0
+
+    # Calculate Bollinger Band width
+    window = 20
+    recent_closes = closes[-window:]
+    mean = float(np.mean(recent_closes))
+    std = float(np.std(recent_closes))
+
+    if mean <= 0 or std <= 0:
+        return 0.0
+
+    bb_width = (std * 2) / mean * 100  # Bandwidth as percentage
+
+    # Calculate historical bandwidth for comparison
+    prev_closes = closes[-window - 10:-10]
+    if len(prev_closes) >= window:
+        prev_std = float(np.std(prev_closes[-window:]))
+        prev_mean = float(np.mean(prev_closes[-window:]))
+        if prev_mean > 0 and prev_std > 0:
+            prev_bb_width = (prev_std * 2) / prev_mean * 100
+
+            # Squeeze detected: current width < 60% of previous width
+            if bb_width < prev_bb_width * 0.6:
+                # Check if breakout is happening now
+                last_close = closes[-1]
+                upper_band = mean + std * 2
+                lower_band = mean - std * 2
+
+                if is_long and last_close > upper_band:
+                    score += 10.0  # Bullish squeeze breakout
+                elif not is_long and last_close < lower_band:
+                    score += 10.0  # Bearish squeeze breakout
+                elif bb_width < prev_bb_width * 0.4:
+                    score += 3.0  # Very tight squeeze, breakout imminent
 
     return score

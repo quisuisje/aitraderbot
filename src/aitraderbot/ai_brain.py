@@ -427,20 +427,37 @@ def ai_evaluate_trade(
                 should_trade = False
                 reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
 
-    # === Confluence gate (relaxed - only block F grade) ===
+    # === Confluence gate (balanced - block poor setups, reward great ones) ===
     if should_trade and confluence_result:
-        if confluence_result.confluence_grade == "F" and ai_confidence < 40:
+        if confluence_result.confluence_grade == "F":
             should_trade = False
             reasons.append(f"Confluence yetersiz: {confluence_result.confluence_grade} ({confluence_result.aligned_factors}/{len(confluence_result.factors)} uyumlu)")
-        elif confluence_result.confluence_grade == "D" and ai_confidence < 30:
+        elif confluence_result.confluence_grade == "D" and ai_confidence < 35:
             should_trade = False
             reasons.append(f"Dusuk confluence + dusuk guven: {confluence_result.confluence_grade}")
+        elif confluence_result.confluence_grade == "D" and confluence_result.opposing_factors >= 4:
+            should_trade = False
+            reasons.append(f"Cok fazla karsi faktor: {confluence_result.opposing_factors} karsi")
         else:
-            reasons.append(
-                f"Confluence: {confluence_result.confluence_grade} "
-                f"({confluence_result.aligned_factors} uyumlu, "
-                f"{confluence_result.opposing_factors} karsi)"
-            )
+            # High confluence bonus: boost confidence for A/A+ grades
+            if confluence_result.confluence_grade in ("A+", "A"):
+                ai_confidence = min(100, ai_confidence + 8)
+                reasons.append(
+                    f"YUKSEK Confluence: {confluence_result.confluence_grade} "
+                    f"({confluence_result.aligned_factors} uyumlu) -> guven +8"
+                )
+            elif confluence_result.confluence_grade == "B":
+                ai_confidence = min(100, ai_confidence + 3)
+                reasons.append(
+                    f"Iyi Confluence: {confluence_result.confluence_grade} "
+                    f"({confluence_result.aligned_factors} uyumlu) -> guven +3"
+                )
+            else:
+                reasons.append(
+                    f"Confluence: {confluence_result.confluence_grade} "
+                    f"({confluence_result.aligned_factors} uyumlu, "
+                    f"{confluence_result.opposing_factors} karsi)"
+                )
 
     # Add historical lessons to reasons for transparency
     if historical_reasoning.get("has_data") and historical_reasoning.get("lessons"):
@@ -496,14 +513,22 @@ def ai_evaluate_trade(
                 spread_pips=spread_pips,
             )
 
-            if entry_result.score < 15:
+            if entry_result.score < 20:
                 should_trade = False
                 reasons.append(f"Giris kalitesi cok dusuk ({entry_result.score:.0f})")
-            elif entry_result.wait_for_pullback and entry_result.score < 30:
+            elif entry_result.wait_for_pullback and entry_result.score < 35:
                 should_trade = False
                 reasons.append(f"Pullback beklenmeli ({entry_result.expected_pullback_level:.2f})")
+            elif entry_result.rr_at_entry < 1.3:
+                should_trade = False
+                reasons.append(f"R:R giris noktasinda yetersiz ({entry_result.rr_at_entry:.1f})")
             else:
-                reasons.append(f"Giris: {entry_result.entry_zone} ({entry_result.score:.0f}) R:R={entry_result.rr_at_entry:.1f}")
+                # High quality entry bonus
+                if entry_result.score >= 75 and entry_result.entry_zone == "optimal":
+                    ai_confidence = min(100, ai_confidence + 5)
+                    reasons.append(f"OPTIMAL Giris: {entry_result.entry_zone} ({entry_result.score:.0f}) R:R={entry_result.rr_at_entry:.1f} -> guven +5")
+                else:
+                    reasons.append(f"Giris: {entry_result.entry_zone} ({entry_result.score:.0f}) R:R={entry_result.rr_at_entry:.1f}")
         except Exception as exc:
             logger.warning("Entry quality evaluation failed: %s", exc)
 
@@ -1037,21 +1062,46 @@ def _ai_determine_direction(
     elif signals.williams_overbought:
         scores["short"] += 4
 
-    # Determine direction
+    # Determine direction with adaptive threshold
     long_score = scores["long"]
     short_score = scores["short"]
     total = long_score + short_score
     if total == 0:
         return "none", 0.0
 
+    # Count strong directional signals for adaptive threshold
+    _strong_signals = 0
+    if signals.ichimoku_above_cloud or signals.ichimoku_below_cloud:
+        _strong_signals += 1
+    if signals.obv_divergence_bull or signals.obv_divergence_bear:
+        _strong_signals += 1
+    if signals.adx_strong_trend:
+        _strong_signals += 1
+    if signals.macd_signal_cross != 0:
+        _strong_signals += 1
+    if signals.bullish_engulfing or signals.bearish_engulfing or signals.morning_star or signals.evening_star:
+        _strong_signals += 1
+
+    # Adaptive confidence threshold:
+    # With strong signal support, accept slightly lower threshold
+    # Without strong signals, require clearer directional consensus
+    if _strong_signals >= 3:
+        _min_confidence = 50  # Strong multi-signal confirmation
+    elif _strong_signals >= 2:
+        _min_confidence = 52
+    elif _strong_signals >= 1:
+        _min_confidence = 54
+    else:
+        _min_confidence = 56  # No strong signals -> require clear dominance
+
     if long_score > short_score:
         confidence = (long_score / total) * 100
-        if confidence < 48:
+        if confidence < _min_confidence:
             return "none", confidence
         return "long", confidence
     elif short_score > long_score:
         confidence = (short_score / total) * 100
-        if confidence < 48:
+        if confidence < _min_confidence:
             return "none", confidence
         return "short", confidence
     else:

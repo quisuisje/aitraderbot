@@ -368,6 +368,42 @@ def evaluate_position(
                         urgency=62.0,
                     )
 
+    # ====================================================================
+    # PRIORITY 13: Momentum exhaustion detection
+    # When momentum is losing steam at high profit, lock profits aggressively
+    # ====================================================================
+    if progress >= 0.55 and current_profit_distance > 0:
+        accel = getattr(analysis.momentum, 'acceleration', 0.0)
+        mom_score = getattr(analysis.momentum, 'momentum_score', 0.0)
+        # Check for momentum exhaustion: acceleration turning against us
+        _exhaustion = False
+        if is_long and accel < -0.03 and mom_score < 5:
+            _exhaustion = True
+        elif not is_long and accel > 0.03 and mom_score > -5:
+            _exhaustion = True
+
+        if _exhaustion:
+            lock_ratio = 0.60 + (progress - 0.55) * 0.5  # 60-82.5% lock
+            lock_ratio = min(lock_ratio, 0.85)
+            if is_long:
+                exhaust_sl = open_price + current_profit_distance * lock_ratio
+                if exhaust_sl > sl_price:
+                    return PositionAction(
+                        action="trail",
+                        new_sl=round(exhaust_sl, 5),
+                        reason=f"Momentum tukenme: ivme azaliyor, %{lock_ratio*100:.0f} kar kilidi ({progress*100:.0f}%)",
+                        urgency=63.0,
+                    )
+            else:
+                exhaust_sl = open_price - abs(current_profit_distance) * lock_ratio
+                if exhaust_sl < sl_price:
+                    return PositionAction(
+                        action="trail",
+                        new_sl=round(exhaust_sl, 5),
+                        reason=f"Momentum tukenme: ivme azaliyor, %{lock_ratio*100:.0f} kar kilidi ({progress*100:.0f}%)",
+                        urgency=63.0,
+                    )
+
     # Default: hold
     return PositionAction(
         action="hold",
@@ -405,6 +441,39 @@ def _check_profit_decay(
 
     current_profit_distance = (current_price - open_price) if is_long else (open_price - current_price)
     decay = peak_progress - progress  # How much progress we've lost from peak
+
+    # CASE -1: Extremely close to TP (>=92%) - almost no tolerance for decay
+    # This is the MOST CRITICAL case: price was virtually at TP
+    if peak_progress >= 0.92 and decay >= 0.05:
+        if progress > 0:
+            lock_ratio = max(profit_lock_pct, 0.90)
+            if is_long:
+                new_sl = open_price + current_profit_distance * lock_ratio
+                if new_sl <= sl_price:
+                    return None
+            else:
+                new_sl = open_price - abs(current_profit_distance) * lock_ratio
+                if new_sl >= sl_price:
+                    return None
+            return PositionAction(
+                action="trail",
+                new_sl=round(new_sl, 5),
+                reason=(
+                    f"TP NEREDEYSE ALINDI: Zirve %{peak_progress*100:.0f} -> %{progress*100:.0f}, "
+                    f"SL %{lock_ratio*100:.0f} kilit - minimum kayip toleransi"
+                ),
+                urgency=95.0,
+            )
+        else:
+            return PositionAction(
+                action="close",
+                new_sl=None,
+                reason=(
+                    f"TP KACTI (zirve %{peak_progress*100:.0f}): "
+                    f"simdi zararda - hemen kapat"
+                ),
+                urgency=95.0,
+            )
 
     # CASE 0: Very close to TP (>=85%) - lock almost everything
     # This is the most critical case: we were ALMOST at TP
@@ -712,18 +781,24 @@ def _calculate_trailing_sl(
         # Weak/medium trend: lock aggressively
         trail_pct = max(0.4 + progress * 0.35, profit_lock_pct)
 
-    # At high progress, lock much more aggressively
-    # This is critical to prevent "TP olacak islemleri kaciyor"
-    if progress >= 0.90:
+    # Progressive profit locking - CRITICAL for TP rate
+    # Micro-level trailing at high progress prevents giving back gains
+    if progress >= 0.95:
+        trail_pct = max(trail_pct, 0.93)  # Lock 93% - almost at TP
+    elif progress >= 0.90:
         trail_pct = max(trail_pct, 0.88)  # Lock 88% very near TP
+    elif progress >= 0.85:
+        trail_pct = max(trail_pct, 0.83)  # Lock 83% - TP vicinity
     elif progress >= 0.80:
-        trail_pct = max(trail_pct, 0.80)  # Lock 80% near TP
+        trail_pct = max(trail_pct, 0.78)  # Lock 78% near TP
     elif progress >= 0.70:
-        trail_pct = max(trail_pct, 0.70)  # Lock 70% at 70%+
-    elif progress >= 0.55:
-        trail_pct = max(trail_pct, 0.55)  # Lock 55% at 55%+
+        trail_pct = max(trail_pct, 0.68)  # Lock 68% at 70%+
+    elif progress >= 0.60:
+        trail_pct = max(trail_pct, 0.58)  # Lock 58% at 60%+
+    elif progress >= 0.50:
+        trail_pct = max(trail_pct, 0.48)  # Lock 48% at 50%+
     elif progress >= 0.40:
-        trail_pct = max(trail_pct, 0.40)  # Lock 40% at 40%+
+        trail_pct = max(trail_pct, 0.38)  # Lock 38% at 40%+
 
     # Institutional support = trail more loosely
     if analysis.order_flow:

@@ -399,6 +399,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     decision.signals,
                     bar_time.hour,
                     trend_strength,
+                    trade_direction=decision.trade_direction,
                 )
                 tp_score = float(tp_result["tp_score"])
                 # Nanoscalper uses lower threshold for fast entries

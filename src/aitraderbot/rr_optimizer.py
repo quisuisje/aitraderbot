@@ -83,21 +83,21 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     else:
         session_mult = 0.85  # Asian/off hours = tighter TP
 
-    # ATR-based TP: OPTIMIZED for higher TP hit rate with session awareness
-    # Key insight: tighter TP = more frequent hits = compounding profits
-    # Let trailing stop handle extended moves; TP should be reliably reachable
+    # ATR-based TP: OPTIMIZED for maximum TP hit rate
+    # Philosophy: TP should be RELIABLY reachable, trailing stop captures extended moves
+    # Key insight: slightly under 1x ATR has highest historical hit rate for GOLD
     if atr_value <= low_atr_threshold:
-        tp_distance = atr_value * 1.0 * session_mult
+        tp_distance = atr_value * 0.9 * session_mult
     elif trend_strength > 80:
-        tp_distance = atr_value * 1.5 * session_mult  # Strong trend = moderate TP
+        tp_distance = atr_value * 1.3 * session_mult  # Very strong trend = moderate TP
     elif trend_strength > 60:
-        tp_distance = atr_value * 1.3 * session_mult  # Good trend = balanced TP
+        tp_distance = atr_value * 1.1 * session_mult  # Good trend = achievable TP
     elif trend_strength > 40:
-        tp_distance = atr_value * 1.1 * session_mult  # Moderate = achievable TP
+        tp_distance = atr_value * 0.95 * session_mult  # Moderate = reliable TP
     elif trend_strength < 30:
-        tp_distance = atr_value * 0.75 * session_mult  # Weak trend = tight TP
+        tp_distance = atr_value * 0.70 * session_mult  # Weak trend = tight TP
     else:
-        tp_distance = atr_value * 0.95 * session_mult  # Normal = slightly under 1x ATR
+        tp_distance = atr_value * 0.85 * session_mult  # Normal = conservative TP
 
     # Apply clamps only if they are reasonable
     if min_tp_distance > 0:

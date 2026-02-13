@@ -933,6 +933,7 @@ def run(config_path: str) -> None:
                             simulated_decision.signals,
                             bar_time.hour,
                             trend_strength,
+                            trade_direction=simulated_decision.trade_direction,
                         )
                         tp_score = float(tp_result["tp_score"])
                         if tp_score < config.filters.min_tp_score:
@@ -1087,6 +1088,7 @@ def run(config_path: str) -> None:
                     decision.signals,
                     current_time.hour,
                     trend_strength,
+                    trade_direction=decision.trade_direction,
                 )
                 tp_score = float(tp_result["tp_score"])
                 tp_passed = tp_score >= config.filters.min_tp_score

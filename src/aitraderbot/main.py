@@ -1815,16 +1815,31 @@ def run(config_path: str) -> None:
                                     "Nanoscalper TP/SL: TP=%.2f, SL=%.2f, Lot=%.2f (SL enabled=%s)",
                                     _ns_tp, request["sl"], lot_size, _enable_sl,
                                 )
-                            # Apply AI SL multiplier: TP was scaled by ai_tp_mult,
-                            # but SL should use ai_sl_mult instead.  Correct the SL
-                            # distance ratio after the order is built.
+                            # Apply AI SL multiplier: TP was built using
+                            # atr*ai_tp_mult so SL is also scaled by ai_tp_mult.
+                            # Recalculate SL independently from original ATR and
+                            # ai_sl_mult so the two distances are truly independent.
                             elif ai_sl_mult != ai_tp_mult and ai_tp_mult > 0:
-                                _current_sl_dist = abs(price - request["sl"])
-                                _corrected_sl_dist = _current_sl_dist * (ai_sl_mult / ai_tp_mult)
+                                # Build SL from scratch using original ATR * ai_sl_mult
+                                _sl_atr = atr_value * ai_sl_mult
+                                _sl_rr_context = SimpleNamespace(
+                                    risk=config.risk,
+                                    trade_direction=trade_direction,
+                                )
+                                _, _independent_sl = get_dynamic_tp_sl(
+                                    price, trend_strength, _sl_atr, _sl_rr_context, symbol=symbol,
+                                )
+                                # Use the independently-calculated SL distance but
+                                # ensure it is at least 1.0x original ATR to survive
+                                # GOLD's intrabar noise / wicks.
+                                _indep_sl_dist = abs(price - _independent_sl)
+                                _min_sl_dist = atr_value * 1.0
+                                if _indep_sl_dist < _min_sl_dist:
+                                    _indep_sl_dist = _min_sl_dist
                                 if trade_direction == "long":
-                                    request["sl"] = price - _corrected_sl_dist
+                                    request["sl"] = price - _indep_sl_dist
                                 else:
-                                    request["sl"] = price + _corrected_sl_dist
+                                    request["sl"] = price + _indep_sl_dist
                             if not _enable_sl:
                                 logger.info("SL guvenlik agi modu: enable_stop_loss=false, genis SL kullaniliyor (trailing stop korur)")
                             logger.info("Trade signal (%s): %s", symbol, decision.reason)

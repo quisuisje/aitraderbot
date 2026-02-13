@@ -555,19 +555,44 @@ def _determine_trade_direction(signals: IndicatorSignals, df: pd.DataFrame | Non
     elif signals.williams_overbought:
         short_score += 1.5
 
-    # Decision: Lowered dominance threshold to 0.51 to catch maximum opportunities
+    # Direction decision with adaptive dominance threshold
+    # Higher threshold = fewer but higher quality trades = higher TP rate
     total = long_score + short_score
     if total == 0:
         return "none"
 
+    # Count how many strong factors agree on direction
+    strong_factor_count = 0
+    if signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish:
+        strong_factor_count += 1 if long_score > short_score else -1
+    elif signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish:
+        strong_factor_count += 1 if short_score > long_score else -1
+    if signals.obv_divergence_bull:
+        strong_factor_count += 1 if long_score > short_score else -1
+    elif signals.obv_divergence_bear:
+        strong_factor_count += 1 if short_score > long_score else -1
+    if signals.adx_strong_trend:
+        if signals.plus_di > signals.minus_di:
+            strong_factor_count += 1 if long_score > short_score else -1
+        else:
+            strong_factor_count += 1 if short_score > long_score else -1
+
+    # Adaptive threshold: lower when strong signals align, higher when ambiguous
+    if strong_factor_count >= 2:
+        min_dominance = 0.52  # Strong factor agreement -> slightly relaxed
+    elif strong_factor_count >= 1:
+        min_dominance = 0.55  # Some strong factor support
+    else:
+        min_dominance = 0.58  # No strong factor -> require clearer dominance
+
     if long_score > short_score:
         dominance = long_score / total
-        if dominance < 0.51:
+        if dominance < min_dominance:
             return "none"
         return "long"
     elif short_score > long_score:
         dominance = short_score / total
-        if dominance < 0.51:
+        if dominance < min_dominance:
             return "none"
         return "short"
 

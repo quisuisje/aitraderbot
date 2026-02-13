@@ -80,46 +80,77 @@ def calculate_total_score(
 
 
 def _score_signals(signals: IndicatorSignals) -> float:
-    # Count primary signals
+    # Quality-weighted signal scoring
+    # Not all signals are equal - weight by predictive power
+    score = 0.0
+
+    # PRIMARY signals (base weight)
     primary_active = sum(
         [signals.fvg, signals.stochastic, signals.bollinger, signals.volume, signals.breakout]
     )
-    # Count high-value secondary signals
-    has_macd = signals.macd_signal_cross != 0 or signals.macd_above_signal
+    score += primary_active * 4.0
+
+    # HIGH-VALUE secondary signals (stronger weight)
+    has_macd_cross = signals.macd_signal_cross != 0
+    has_macd = signals.macd_above_signal and not has_macd_cross
     has_adx = signals.adx_trending
+    has_adx_strong = signals.adx_strong_trend
     has_vwap = signals.price_above_vwap or signals.price_below_vwap
-    secondary_active = sum([has_macd, has_adx, has_vwap])
 
-    # Count advanced indicators
-    has_ichimoku = signals.ichimoku_above_cloud or signals.ichimoku_below_cloud
-    has_obv = signals.obv_trend_up or signals.obv_trend_down or signals.obv_divergence_bull or signals.obv_divergence_bear
-    has_reversal = (signals.bullish_engulfing or signals.bearish_engulfing or
-                    signals.bullish_pin_bar or signals.bearish_pin_bar or
-                    signals.morning_star or signals.evening_star)
+    if has_macd_cross:
+        score += 6.0  # MACD cross is very high value
+    elif has_macd:
+        score += 3.0
+    if has_adx:
+        score += 3.0
+    if has_adx_strong:
+        score += 2.0  # Extra for strong trend
+    if has_vwap:
+        score += 2.0
+
+    # ADVANCED indicators (highest predictive power)
+    has_ichimoku_full = ((signals.ichimoku_above_cloud and signals.ichimoku_cloud_bullish) or
+                         (signals.ichimoku_below_cloud and not signals.ichimoku_cloud_bullish))
+    has_ichimoku_partial = (signals.ichimoku_above_cloud or signals.ichimoku_below_cloud) and not has_ichimoku_full
+    has_obv_divergence = signals.obv_divergence_bull or signals.obv_divergence_bear
+    has_obv_trend = (signals.obv_trend_up or signals.obv_trend_down) and not has_obv_divergence
+    has_strong_reversal = (signals.bullish_engulfing or signals.bearish_engulfing or
+                           signals.morning_star or signals.evening_star)
+    has_pin_bar = (signals.bullish_pin_bar or signals.bearish_pin_bar) and not has_strong_reversal
+    has_tk_cross = signals.ichimoku_tk_cross_bull or signals.ichimoku_tk_cross_bear
     has_williams = signals.williams_oversold or signals.williams_overbought
-    advanced_active = sum([has_ichimoku, has_obv, has_reversal, has_williams])
 
-    # Combined signal score: more signals = exponentially better (expanded scale)
-    total_active = primary_active + secondary_active + advanced_active
-    if total_active >= 9:
-        return 35.0  # Extreme confluence
-    if total_active >= 8:
-        return 32.0
-    if total_active >= 7:
-        return 30.0
-    if total_active >= 6:
-        return 28.0
-    if total_active >= 5:
-        return 25.0
-    if total_active >= 4:
-        return 22.0
-    if total_active >= 3:
-        return 18.0
-    if total_active >= 2:
-        return 12.0
-    if total_active >= 1:
-        return 6.0
-    return 0.0
+    if has_ichimoku_full:
+        score += 5.0  # Full Ichimoku alignment is very predictive
+    elif has_ichimoku_partial:
+        score += 2.5
+    if has_tk_cross:
+        score += 3.0
+    if has_obv_divergence:
+        score += 6.0  # OBV divergence is the strongest predictive signal
+    elif has_obv_trend:
+        score += 2.0
+    if has_strong_reversal:
+        score += 4.0
+    elif has_pin_bar:
+        score += 2.0
+    if has_williams:
+        score += 1.5
+
+    # Confluence multiplier: quality signals compound
+    high_quality_count = sum([
+        has_macd_cross,
+        has_ichimoku_full,
+        has_obv_divergence,
+        has_strong_reversal,
+        has_adx_strong,
+    ])
+    if high_quality_count >= 3:
+        score *= 1.15  # 15% bonus for 3+ high-quality signals
+    elif high_quality_count >= 2:
+        score *= 1.08
+
+    return min(score, 40.0)  # Cap at 40
 
 
 def _score_spread(spread_pips: float | None) -> float:

@@ -169,6 +169,43 @@ def calculate_confidence_score(
     for component_score in components.values():
         score += component_score
 
+    # Confluence multiplier: when multiple HIGH-VALUE signals align,
+    # confidence should compound rather than just add.
+    # Count how many strong directional confirmations we have
+    strong_confirmations = 0
+    if components.get("ichimoku", 0) >= 6:
+        strong_confirmations += 1
+    if components.get("obv", 0) >= 6:
+        strong_confirmations += 1
+    if components.get("trend", 0) >= 15:
+        strong_confirmations += 1
+    if components.get("coherence", 0) >= 7:
+        strong_confirmations += 1
+    if components.get("momentum", 0) >= 6:
+        strong_confirmations += 1
+    if components.get("reversal_pattern", 0) >= 4:
+        strong_confirmations += 1
+
+    # Confluence bonus: exponential reward for multiple strong confirmations
+    if strong_confirmations >= 4:
+        score *= 1.15  # 15% boost for 4+ strong confirmations
+    elif strong_confirmations >= 3:
+        score *= 1.08  # 8% boost for 3 strong confirmations
+    elif strong_confirmations >= 2:
+        score *= 1.03  # 3% boost for 2 strong confirmations
+
+    # Contradiction penalty: if key indicators contradict direction, penalize
+    contradiction_count = 0
+    if components.get("ichimoku", 0) < 0:
+        contradiction_count += 1
+    if components.get("momentum", 0) < 0:
+        contradiction_count += 1
+    if components.get("coherence", 0) < 3:
+        contradiction_count += 1
+
+    if contradiction_count >= 2:
+        score *= 0.85  # 15% penalty for multiple contradictions
+
     score = min(score, 100.0)
 
     return ConfidenceResult(

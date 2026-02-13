@@ -631,16 +631,24 @@ def _score_historical_match(
 def _calculate_grade(
     confluence: float, aligned: int, opposing: int,
 ) -> str:
-    """Calculate confluence grade - RELAXED for more trade opportunities."""
+    """Calculate confluence grade - balanced for quality and opportunity.
+
+    Key insight: higher grade requirements = higher TP rate.
+    But too strict = missing valid opportunities.
+    The sweet spot is requiring good alignment with tolerable opposition.
+    """
+    total = aligned + opposing
+    alignment_ratio = aligned / total if total > 0 else 0.0
+
     if confluence >= 75 and aligned >= 7 and opposing <= 1:
         return "A+"
-    elif confluence >= 65 and aligned >= 5 and opposing <= 2:
+    elif confluence >= 65 and aligned >= 6 and opposing <= 2:
         return "A"
-    elif confluence >= 50 and aligned >= 4 and opposing <= 3:
+    elif confluence >= 50 and aligned >= 4 and opposing <= 3 and alignment_ratio >= 0.55:
         return "B"
-    elif confluence >= 35 and aligned >= 3:
+    elif confluence >= 35 and aligned >= 3 and alignment_ratio >= 0.45:
         return "C"
-    elif confluence >= 20:
+    elif confluence >= 20 and aligned >= 2:
         return "D"
     else:
         return "F"

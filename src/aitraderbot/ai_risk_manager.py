@@ -273,17 +273,29 @@ def _calculate_tp_sl_multipliers(
     memory: AIMemory,
 ) -> tuple[float, float]:
     """Calculate TP and SL distance multipliers on ATR."""
-    # Base TP multiplier based on market phase - wider targets for more profit
-    if analysis.phase.phase == "markup" and analysis.trend.ema_alignment == "bullish":
-        tp_mult = 2.0  # Let winners run in strong bullish trends
+    # Base TP multiplier based on market phase and trend strength
+    # KEY INSIGHT: TP should be ACHIEVABLE, not aspirational
+    # Tighter TP = higher hit rate = compounding profits
+    # Trailing stop handles extended moves beyond TP
+    trend_str = analysis.trend.trend_strength
+    trend_cons = analysis.trend.trend_consistency
+
+    if analysis.volatility.squeeze_detected:
+        tp_mult = 2.0  # Big move expected after squeeze - wider TP justified
+    elif analysis.phase.phase == "markup" and analysis.trend.ema_alignment == "bullish":
+        if trend_str > 75 and trend_cons > 70:
+            tp_mult = 1.8  # Very strong trend = can afford wider TP
+        else:
+            tp_mult = 1.4  # Moderate trend = achievable TP
     elif analysis.phase.phase == "markdown" and analysis.trend.ema_alignment == "bearish":
-        tp_mult = 2.0  # Let winners run in strong bearish trends
-    elif analysis.volatility.squeeze_detected:
-        tp_mult = 2.5  # Big move expected after squeeze
+        if trend_str > 75 and trend_cons > 70:
+            tp_mult = 1.8
+        else:
+            tp_mult = 1.4
     elif analysis.phase.phase in ("accumulation", "distribution"):
-        tp_mult = 1.2  # Wider TP even in ranges for better reward
+        tp_mult = 1.0  # Range-bound = tight TP, quick in-out
     else:
-        tp_mult = 1.5  # Default wider TP
+        tp_mult = 1.2  # Default = moderately achievable TP
 
     # SL multiplier
     if analysis.volatility.volatility_regime == "high":
@@ -295,14 +307,18 @@ def _calculate_tp_sl_multipliers(
     else:
         sl_mult = 1.0
 
-    # Risk level adjustment - more aggressive TP expansion
+    # Risk level adjustment - balanced TP sizing
+    # Aggressive doesn't mean wider TP - it means more confidence in setup
     if risk_level == "aggressive":
-        tp_mult *= 1.3  # Even wider TP when aggressive
+        tp_mult *= 1.15  # Slightly wider - trailing handles the rest
         sl_mult *= 0.9
     elif risk_level == "normal":
-        tp_mult *= 1.1  # Slight TP boost even in normal mode
+        tp_mult *= 1.0  # Keep as-is in normal mode
+    elif risk_level == "cautious":
+        tp_mult *= 0.9  # Tighter for faster hits
+        sl_mult *= 1.05
     elif risk_level == "defensive":
-        tp_mult *= 0.9  # Still decent TP in defensive mode
+        tp_mult *= 0.8  # Conservative - quick profit taking
         sl_mult *= 1.1
 
     # Supply/demand zone awareness (NEW)
@@ -393,14 +409,14 @@ def _calculate_trailing_stop(
         or risk_level in ("aggressive", "normal")
     )
 
-    # Activation level - activate earlier for better profit capture
+    # Activation level - activate as early as possible for maximum profit protection
     if analysis.trend.trend_strength > 70:
-        activation = 0.2  # Very early activation in strong trends
+        activation = 0.15  # Very early activation in strong trends
     elif analysis.trend.trend_strength > 50:
-        activation = 0.3  # Early activation
+        activation = 0.20  # Early activation
     elif analysis.trend.trend_strength > 30:
-        activation = 0.4
+        activation = 0.30
     else:
-        activation = 0.5
+        activation = 0.35  # Even in weak trends, activate reasonably early
 
     return use_trailing, activation

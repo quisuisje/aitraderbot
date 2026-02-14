@@ -182,6 +182,12 @@ class AIMemory:
             "last_optimization": "",
         }
 
+    def reset(self) -> None:
+        """Reset AI memory to empty state for a fresh backtest run."""
+        self._data = self._empty_db()
+        self.save()
+        logger.info("AI memory reset for new backtest run")
+
     def save(self) -> None:
         try:
             with self._path.open("w", encoding="utf-8") as f:

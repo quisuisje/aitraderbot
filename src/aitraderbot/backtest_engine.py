@@ -45,7 +45,7 @@ from .strategy import evaluate_strategy
 from .trend_strength import calculate_trend_strength
 from .tp_scorer import score_tp_feasibility
 from .notifier import send_telegram
-from .smart_learner import build_fingerprint, get_recommendation, record_outcome as record_learner_outcome
+from .smart_learner import build_fingerprint, get_recommendation, record_outcome as record_learner_outcome, reset_backtest_state as reset_smart_learner
 from .ai_memory import AIMemory, TradeRecord
 from .ai_brain import ai_evaluate_trade, AITradeDecision
 from .backtest_lessons import extract_and_save_lessons
@@ -241,6 +241,14 @@ def run_backtest(config: BotConfig) -> BacktestResult:
             "Nanoscalper backtest active: mode=%s, lot=%.2f, timeframes=%s",
             ns_config.mode, ns_params.lot_size, timeframes,
         )
+
+    # Reset learning state so each backtest starts fresh.
+    # Without this, patterns recorded in previous runs accumulate and
+    # progressively block more trades (20 → 6 → 5 trade degradation).
+    reset_smart_learner()
+    global _backtest_memory
+    _backtest_memory = AIMemory()
+    _backtest_memory.reset()
 
     # Notify start via Telegram
     if bt_config.send_signals_to_telegram and config.telegram.enabled:

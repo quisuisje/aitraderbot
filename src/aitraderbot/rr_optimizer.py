@@ -85,19 +85,19 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
 
     # ATR-based TP: OPTIMIZED for maximum TP hit rate
     # Philosophy: TP should be RELIABLY reachable, trailing stop captures extended moves
-    # Key insight: slightly under 1x ATR has highest historical hit rate for GOLD
+    # Key insight: 1.2-1.5x ATR balances reachability and reward for GOLD M5
     if atr_value <= low_atr_threshold:
-        tp_distance = atr_value * 0.9 * session_mult
+        tp_distance = atr_value * 1.0 * session_mult
     elif trend_strength > 80:
-        tp_distance = atr_value * 1.3 * session_mult  # Very strong trend = moderate TP
+        tp_distance = atr_value * 1.5 * session_mult  # Very strong trend = wider TP
     elif trend_strength > 60:
-        tp_distance = atr_value * 1.1 * session_mult  # Good trend = achievable TP
+        tp_distance = atr_value * 1.3 * session_mult  # Good trend = achievable TP
     elif trend_strength > 40:
-        tp_distance = atr_value * 0.95 * session_mult  # Moderate = reliable TP
+        tp_distance = atr_value * 1.2 * session_mult  # Moderate = solid TP
     elif trend_strength < 30:
-        tp_distance = atr_value * 0.70 * session_mult  # Weak trend = tight TP
+        tp_distance = atr_value * 1.0 * session_mult  # Weak trend = conservative TP
     else:
-        tp_distance = atr_value * 0.85 * session_mult  # Normal = conservative TP
+        tp_distance = atr_value * 1.1 * session_mult  # Normal = balanced TP
 
     # Apply clamps only if they are reasonable
     if min_tp_distance > 0:
@@ -109,30 +109,30 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
     sl_distance = tp_distance / max(rr_ratio, 0.5)
 
     # Ensure SL is at least reasonable relative to ATR.
-    # GOLD has large intrabar wicks that routinely sweep 1x ATR.
-    # A floor of 0.5x ATR was far too tight and caused frequent SL hits.
-    # Raised to 0.8x ATR so the SL sits beyond normal price noise.
-    min_sl = atr_value * 0.8
+    # GOLD has large intrabar wicks that routinely sweep 1x ATR on M5.
+    # 0.8x ATR was still too tight and caused frequent SL hits.
+    # Raised to 1.0x ATR to sit beyond normal M5 price noise.
+    min_sl = atr_value * 1.0
     if sl_distance < min_sl:
         sl_distance = min_sl
 
     if sl_distance <= 0:
         sl_distance = tp_distance / max(rr_ratio, 0.5)
 
-    # Final RR sanity check - enforce minimum 1.5 RR for profitable trading.
-    # IMPORTANT: Scale TP *up* instead of shrinking SL when RR is too low.
-    # Shrinking SL defeated the purpose of the ATR-based SL floor above and
-    # caused frequent SL hits on GOLD.
+    # Final RR sanity check - enforce minimum 1.2 RR for profitable trading.
+    # Lowered from 1.5 to 1.2: forcing TP too far makes it unreachable,
+    # especially when SL is already at the ATR floor. A 1.2 RR with higher
+    # win rate is more profitable than 1.5 RR with low win rate.
     if tp_distance > 0 and sl_distance > 0:
         actual_rr = tp_distance / sl_distance
-        if actual_rr < 1.5:
+        if actual_rr < 1.2:
             if _sym_key not in _warned_rr_too_low:
                 logger.warning(
-                    "RR ratio too low (%.2f). Increasing TP to enforce minimum RR=1.5",
+                    "RR ratio too low (%.2f). Increasing TP to enforce minimum RR=1.2",
                     actual_rr,
                 )
                 _warned_rr_too_low.add(_sym_key)
-            tp_distance = sl_distance * 1.5
+            tp_distance = sl_distance * 1.2
 
     # Enforce minimum distances for GOLD to avoid spread-eating trades
     min_distance = pip_value * 200  # At least 200 pips ($2.00 for GOLD)
@@ -143,7 +143,7 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
         )
         tp_distance = min_distance
         # Re-derive SL but respect the ATR-based floor
-        sl_distance = max(tp_distance / max(rr_ratio, 1.5), min_sl)
+        sl_distance = max(tp_distance / max(rr_ratio, 1.2), min_sl)
 
     direction = getattr(config, "trade_direction", "long")
     is_long = direction == "long"

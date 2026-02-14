@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 # so TP must be large enough to capture ATR-scale moves.
 _GOLD_MIN_TP_PIPS_FLOOR = 100      # $1.00 min TP distance (covers spread + room)
 _GOLD_MAX_TP_PIPS_FLOOR = 500      # $5.00 max TP floor (must cover GOLD ATR 5-15)
-_RR_RATIO_MINIMUM = 1.5
+_RR_RATIO_MINIMUM = 1.2
 
 
 @dataclass(frozen=True)

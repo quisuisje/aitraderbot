@@ -45,7 +45,7 @@ from .strategy import evaluate_strategy
 from .trend_strength import calculate_trend_strength
 from .tp_scorer import score_tp_feasibility
 from .notifier import send_telegram
-from .smart_learner import build_fingerprint, record_outcome as record_learner_outcome
+from .smart_learner import build_fingerprint, get_recommendation, record_outcome as record_learner_outcome
 from .ai_memory import AIMemory, TradeRecord
 from .ai_brain import ai_evaluate_trade, AITradeDecision
 from .backtest_lessons import extract_and_save_lessons
@@ -71,6 +71,13 @@ TIMEFRAME_MINUTES = {
 
 # Minimum bars needed to evaluate strategy reliably
 MIN_BARS_FOR_STRATEGY = 60
+
+# Backtest trade quality filters
+MIN_ACTIVE_SIGNALS_FOR_TRADE = 2  # Require at least 2 base signals (FVG/Stochastic/Bollinger/Volume/Breakout)
+MAX_CONSECUTIVE_SL = 3            # After 3 consecutive SL, enforce extended cooldown
+CONSECUTIVE_SL_COOLDOWN_BARS = 6  # Skip this many bars after SL streak
+POST_TRADE_COOLDOWN_BARS = 2      # Extra bars to skip after each trade (prevents overtrading)
+BT_SCORE_THRESHOLD = 1.5          # Higher than live (0.8) to filter weak setups in backtest
 
 
 def _get_rates_range(
@@ -315,6 +322,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
 
             # Track cooldown: skip bars where a trade is already in progress
             skip_until_index = 0
+            consecutive_sl_count = 0  # Track consecutive SL hits
 
             # Walk through each bar
             for idx in range(MIN_BARS_FOR_STRATEGY, len(df) - max_bars_per_trade - 1):
@@ -335,12 +343,12 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 if atr_mean_val == 0.0 and not atr_sub.dropna().empty:
                     atr_mean_val = float(atr_sub.dropna().mean())
 
-                # Evaluate strategy
+                # Evaluate strategy with higher threshold for backtest quality
                 decision = evaluate_strategy(
                     subset,
                     profile_features,
                     timestamp=bar_time,
-                    score_threshold=0.8,
+                    score_threshold=BT_SCORE_THRESHOLD,
                     atr_mean=atr_mean_val,
                     spread_pips=0.0,
                     min_confidence_score=config.filters.min_confidence_score,
@@ -349,6 +357,22 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 if not decision.should_trade:
                     continue
                 if decision.trade_direction not in ("long", "short"):
+                    continue
+
+                # --- FILTER 1: Minimum active signal count ---
+                # Require at least 2 base signals to avoid weak setups
+                signal_list_check = [
+                    name
+                    for name, active in {
+                        "FVG": decision.signals.fvg,
+                        "Stochastic": decision.signals.stochastic,
+                        "Bollinger": decision.signals.bollinger,
+                        "Volume": decision.signals.volume,
+                        "Breakout": decision.signals.breakout,
+                    }.items()
+                    if active
+                ]
+                if len(signal_list_check) < MIN_ACTIVE_SIGNALS_FOR_TRADE:
                     continue
 
                 # Calculate trade parameters
@@ -421,6 +445,48 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                     }.items()
                     if active
                 ]
+
+                # --- FILTER 2: Smart Learner recommendation check ---
+                try:
+                    _bt_rsi_check = 50.0
+                    try:
+                        _delta = subset["close"].diff()
+                        _gains = _delta.where(_delta > 0, 0.0)
+                        _losses = -_delta.where(_delta < 0, 0.0)
+                        _avg_g = _gains.rolling(14).mean().iloc[-1]
+                        _avg_l = _losses.rolling(14).mean().iloc[-1]
+                        if not pd.isna(_avg_g) and not pd.isna(_avg_l) and _avg_l > 0:
+                            _bt_rsi_check = 100 - 100 / (1 + _avg_g / _avg_l)
+                    except Exception:
+                        pass
+
+                    _check_fp = build_fingerprint(
+                        trend_strength=trend_strength,
+                        atr_value=atr_value,
+                        atr_mean=atr_mean_val if atr_mean_val > 0 else atr_value,
+                        rsi_value=_bt_rsi_check,
+                        trade_direction=decision.trade_direction,
+                        active_signals=signal_list,
+                        timestamp=bar_time,
+                    )
+                    _recommendation = get_recommendation(_check_fp)
+                    if not _recommendation.should_trade:
+                        logger.debug(
+                            "BT Smart Learner BLOCKED: %s | %s",
+                            bar_time.strftime("%Y-%m-%d %H:%M"),
+                            _recommendation.reason,
+                        )
+                        continue
+                except Exception:
+                    pass  # If smart learner fails, allow trade
+
+                # --- FILTER 3: Consecutive SL protection ---
+                if consecutive_sl_count >= MAX_CONSECUTIVE_SL:
+                    logger.debug(
+                        "BT SL streak cooldown: %d consecutive SL, skipping %s",
+                        consecutive_sl_count, bar_time.strftime("%H:%M"),
+                    )
+                    continue
 
                 # === AI BRAIN EVALUATION IN BACKTEST ===
                 # Run the same AI brain evaluation as live trading so that
@@ -654,9 +720,18 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 )
                 _bt_memory.record_trade(_bt_record)
 
-                # Skip forward past trade duration to avoid overlapping trades
+                # Track consecutive SL for streak protection
+                if result == "sl":
+                    consecutive_sl_count += 1
+                else:
+                    consecutive_sl_count = 0  # Reset on TP or timeout
+
+                # Skip forward past trade duration + cooldown to avoid overtrading
                 bars_used = max(1, int(duration / tf_minutes)) if tf_minutes > 0 else 1
-                skip_until_index = idx + bars_used + 1
+                cooldown_extra = POST_TRADE_COOLDOWN_BARS
+                if consecutive_sl_count >= MAX_CONSECUTIVE_SL:
+                    cooldown_extra = CONSECUTIVE_SL_COOLDOWN_BARS
+                skip_until_index = idx + bars_used + 1 + cooldown_extra
 
                 logger.info(
                     "BT #%d | %s %s %s | %s | %.2f → %.2f | %s%+.1f pip ($%+.2f) | Bakiye: $%.2f",

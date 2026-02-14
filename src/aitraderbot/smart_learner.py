@@ -676,6 +676,18 @@ def _prune_patterns(patterns: dict[str, Any]) -> None:
         del patterns[key]
 
 
+def reset_backtest_state() -> None:
+    """Reset smart learner state for a fresh backtest run.
+
+    Clears all accumulated patterns and recent trades so that each
+    backtest run starts from a clean slate instead of being progressively
+    blocked by patterns recorded in previous runs.
+    """
+    empty = {"patterns": {}, "recent_trades": []}
+    _save_db(empty)
+    logger.info("Smart learner state reset for new backtest run")
+
+
 def _load_db() -> dict[str, Any]:
     if not LEARNER_DB_PATH.exists():
         return {"patterns": {}, "recent_trades": []}

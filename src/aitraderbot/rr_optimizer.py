@@ -26,7 +26,7 @@ def _pip_value_for_symbol(symbol: str | None) -> float:
     return 0.0001
 
 
-def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any, symbol: str | None = None) -> tuple[float, float]:
+def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any, symbol: str | None = None, timestamp: Any | None = None) -> tuple[float, float]:
     risk = getattr(config, "risk", config)
     rr_ratio = float(getattr(risk, "rr_ratio", 2.0))
     min_tp_pips = float(getattr(risk, "min_tp_pips", 0.0))
@@ -66,7 +66,16 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
 
     # Detect trading session for session-specific TP optimization
     import datetime as _dt
-    _now = _dt.datetime.now(_dt.timezone.utc)
+    if timestamp is not None:
+        if hasattr(timestamp, 'hour'):
+            _ts = timestamp
+            if _ts.tzinfo is None:
+                _ts = _ts.replace(tzinfo=_dt.timezone.utc)
+            _now = _ts
+        else:
+            _now = _dt.datetime.now(_dt.timezone.utc)
+    else:
+        _now = _dt.datetime.now(_dt.timezone.utc)
     _hour = _now.hour
     _is_london = 7 <= _hour < 13
     _is_ny = 13 <= _hour < 22

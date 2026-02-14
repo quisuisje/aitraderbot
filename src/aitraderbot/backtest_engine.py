@@ -75,9 +75,9 @@ MIN_BARS_FOR_STRATEGY = 60
 # Backtest trade quality filters
 MIN_ACTIVE_SIGNALS_FOR_TRADE = 2  # Require at least 2 base signals (FVG/Stochastic/Bollinger/Volume/Breakout)
 MAX_CONSECUTIVE_SL = 3            # After 3 consecutive SL, enforce extended cooldown
-CONSECUTIVE_SL_COOLDOWN_BARS = 6  # Skip this many bars after SL streak
-POST_TRADE_COOLDOWN_BARS = 2      # Extra bars to skip after each trade (prevents overtrading)
-BT_SCORE_THRESHOLD = 1.5          # Higher than live (0.8) to filter weak setups in backtest
+CONSECUTIVE_SL_COOLDOWN_BARS = 10 # Skip this many bars after SL streak (was 6, raised to avoid revenge trading)
+POST_TRADE_COOLDOWN_BARS = 4      # Extra bars to skip after each trade (was 2, raised to prevent overtrading)
+BT_SCORE_THRESHOLD = 2.0          # Higher threshold for better trade quality (was 1.5)
 
 
 def _get_rates_range(
@@ -359,6 +359,13 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 if decision.trade_direction not in ("long", "short"):
                     continue
 
+                # --- FILTER 0: Off-session filter ---
+                # Skip trades during low-liquidity off-hours (22:00-07:00 UTC)
+                # These sessions have wide spreads, low volume, and poor price follow-through
+                _bar_session = _detect_session_from_time(bar_time)
+                if _bar_session in ("off", "asia"):
+                    continue
+
                 # --- FILTER 1: Minimum active signal count ---
                 # Require at least 2 base signals to avoid weak setups
                 signal_list_check = [
@@ -393,7 +400,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                         risk=config.risk, trade_direction=decision.trade_direction
                     )
                     tp_price, sl_price = get_dynamic_tp_sl(
-                        entry_price, trend_strength, atr_value, rr_context, symbol=symbol
+                        entry_price, trend_strength, atr_value, rr_context, symbol=symbol, timestamp=bar_time
                     )
 
                 # Fallback if TP/SL equal to entry
@@ -414,6 +421,15 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                 tp_distance = abs(tp_price - entry_price)
                 sl_distance = abs(entry_price - sl_price)
                 rr_ratio = tp_distance / sl_distance if sl_distance > 0 else 0.0
+
+                # --- FILTER 1.5: Trend-direction alignment ---
+                # Reject trades that go against a clear trend
+                # If trend_strength > 65 (strong up), only allow longs
+                # If trend_strength < 35 (strong down), only allow shorts
+                if trend_strength > 65 and decision.trade_direction == "short":
+                    continue
+                if trend_strength < 35 and decision.trade_direction == "long":
+                    continue
 
                 # TP feasibility check
                 tp_result = score_tp_feasibility(
@@ -545,7 +561,7 @@ def run_backtest(config: BotConfig) -> BacktestResult:
                                 )
                                 tp_price, sl_price = get_dynamic_tp_sl(
                                     entry_price, trend_strength, _ai_atr,
-                                    rr_context, symbol=symbol,
+                                    rr_context, symbol=symbol, timestamp=bar_time,
                                 )
                                 # Correct SL for AI multiplier
                                 if ai_bt_sl_mult != ai_bt_tp_mult and ai_bt_tp_mult > 0:

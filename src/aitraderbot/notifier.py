@@ -131,8 +131,10 @@ def send_telegram(config: TelegramConfig, message: str) -> None:
         ctx = _get_ssl_context()
         with request.urlopen(req, timeout=10, context=ctx) as response:
             response.read()
-    except URLError as exc:
+    except (URLError, OSError) as exc:
         logger.warning("Failed to send Telegram message: %s", exc)
+    except Exception as exc:
+        logger.warning("Unexpected error sending Telegram message: %s", exc)
 
 
 def send_email(config: EmailConfig, subject: str, body: str) -> None:

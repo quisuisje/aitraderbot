@@ -24,7 +24,7 @@ MAX_PATTERNS = 500
 MIN_SAMPLES_FOR_DECISION = 3    # Exact pattern: 3+ sample ile karar vermeye basla (hizli ogrenme)
 MIN_SAMPLES_FOR_BROAD = 3       # Broader patterns: 3+ sample yeterli
 MIN_SAMPLES_FOR_TREND_DIR = 5   # Broadest pattern: 5+ sample ile guvenilir
-MIN_WIN_RATE_FOR_TRADE = 0.35   # More permissive to not block marginal trades with few samples
+MIN_WIN_RATE_FOR_TRADE = 0.45   # Require meaningful edge before taking a trade
 ADAPTIVE_THRESHOLD_WINDOW = 20
 RECENCY_DECAY_FACTOR = 0.95     # Recent trades weighted more: 0.95^n decay per trade age
 
@@ -146,7 +146,39 @@ def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
     avg_tp_mult = 1.0
     avg_sl_mult = 1.0
 
+    # Helper to check if a pattern is deeply unprofitable or has very low MFE
+    def _is_toxic_pattern(pdata: dict) -> tuple[bool, str]:
+        total = pdata.get("total", 0)
+        if total < 3:
+            return False, ""
+        avg_mfe = pdata.get("avg_mfe", 1.0)
+        total_pips = pdata.get("total_profit_pips", 0.0)
+        tp_count = pdata.get("tp", 0)
+        sl_count = pdata.get("sl", 0)
+        # Block if avg MFE < 0.15 (price barely moves in trade direction)
+        if avg_mfe < 0.15 and total >= 3:
+            return True, f"Cok dusuk MFE ({avg_mfe:.2f}) - fiyat islem yonune hareket etmiyor"
+        # Block if total profit deeply negative (losing pattern)
+        if total_pips < -200 and total >= 3:
+            return True, f"Zarar eden pattern (toplam {total_pips:.0f} pip kayip, {total} islem)"
+        # Block if 0 TP hits with 3+ SL hits
+        if tp_count == 0 and sl_count >= 3:
+            return True, f"Hic TP yok, {sl_count} SL - tamamen basarisiz pattern"
+        return False, ""
+
     if exact and exact.get("total", 0) >= MIN_SAMPLES_FOR_DECISION:
+        # Check for toxic pattern before using it
+        toxic, toxic_reason = _is_toxic_pattern(exact)
+        if toxic:
+            return TradeRecommendation(
+                should_trade=False,
+                confidence=5.0,
+                reason=f"Toksik pattern (exact): {toxic_reason} - ENGELLENDI",
+                pattern_win_rate=exact["tp"] / exact["total"] if exact["total"] > 0 else 0.0,
+                pattern_samples=exact["total"],
+                suggested_tp_multiplier=1.0,
+                suggested_sl_multiplier=1.0,
+            )
         win_rate = exact["tp"] / exact["total"]
         samples = exact["total"]
         pattern_level = "exact"
@@ -160,6 +192,18 @@ def get_recommendation(fingerprint: MarketFingerprint) -> TradeRecommendation:
         avg_tp_mult = fuzzy_match.get("avg_tp_mult", 1.0)
         avg_sl_mult = fuzzy_match.get("avg_sl_mult", 1.0)
     elif broad and broad.get("total", 0) >= MIN_SAMPLES_FOR_BROAD:
+        # Check broad pattern toxicity too
+        toxic, toxic_reason = _is_toxic_pattern(broad)
+        if toxic:
+            return TradeRecommendation(
+                should_trade=False,
+                confidence=10.0,
+                reason=f"Toksik pattern (broad): {toxic_reason} - ENGELLENDI",
+                pattern_win_rate=broad["tp"] / broad["total"] if broad["total"] > 0 else 0.0,
+                pattern_samples=broad["total"],
+                suggested_tp_multiplier=1.0,
+                suggested_sl_multiplier=1.0,
+            )
         win_rate = broad["tp"] / broad["total"]
         samples = broad["total"]
         pattern_level = "broad"

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -587,8 +587,11 @@ def ai_evaluate_trade(
                     streak_count=streak_count,
                 )
                 # Blend backtest recommendation with AI risk decision
-                risk_decision.tp_multiplier = risk_decision.tp_multiplier * 0.6 + bt_tp_mult * 0.4
-                risk_decision.sl_multiplier = risk_decision.sl_multiplier * 0.6 + bt_sl_mult * 0.4
+                risk_decision = replace(
+                    risk_decision,
+                    tp_multiplier=risk_decision.tp_multiplier * 0.6 + bt_tp_mult * 0.4,
+                    sl_multiplier=risk_decision.sl_multiplier * 0.6 + bt_sl_mult * 0.4,
+                )
                 reasons.append(f"BT TP/SL ayar: TP x{bt_tp_mult:.2f}, SL x{bt_sl_mult:.2f}")
 
             # Use backtest win rate to adjust confidence

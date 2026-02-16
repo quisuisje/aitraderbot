@@ -362,8 +362,9 @@ def ai_evaluate_trade(
     should_trade = True
 
     # AI confidence gate (with autonomous confidence boost)
-    # Use lower default threshold (15) to let more opportunities through
-    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 15
+    # Minimum 45 to avoid low-quality trades that consistently hit SL
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 45
+    min_confidence = max(min_confidence, 40)  # Never go below 40 regardless of optimization
     min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False
@@ -374,18 +375,23 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("AI yon belirleyemedi")
 
-    # Smart learner veto - require meaningful sample size to block trades.
-    # With fewer than 15 samples, the smart learner's data is too noisy to veto.
-    if not smart_rec.should_trade and smart_rec.pattern_samples >= 15:
+    # Smart learner veto - 5 samples is enough to detect toxic patterns.
+    # Waiting for 15 samples means losing money on 10+ bad trades first.
+    if not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
         should_trade = False
         reasons.append(f"Smart learner engelledi: {smart_rec.reason}")
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
-    # Market quality gate (very low threshold - only block truly dead markets)
-    if analysis.trade_quality < 5:
+    # Active signals gate - never trade without at least one confirmed signal
+    if not active_signals or len(active_signals) == 0:
         should_trade = False
-        reasons.append(f"Piyasa kalitesi cok dusuk ({analysis.trade_quality:.0f})")
+        reasons.append("Aktif sinyal yok - islem reddedildi")
+
+    # Market quality gate (raised threshold to filter out poor setups)
+    if analysis.trade_quality < 20:
+        should_trade = False
+        reasons.append(f"Piyasa kalitesi dusuk ({analysis.trade_quality:.0f} < 20)")
 
     # Spread gate
     if analysis.liquidity.spread_quality == "extreme":
@@ -402,14 +408,36 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("Defansif risk seviyesi, guven yetersiz")
 
-    # Direction alignment (lowered threshold to catch more opportunities)
+    # Direction alignment - raised threshold to avoid counter-trend trades
     if should_trade and ai_direction != "none":
-        if ai_direction == "long" and analysis.buy_score < 25:
+        if ai_direction == "long" and analysis.buy_score < 35:
             should_trade = False
-            reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f})")
-        elif ai_direction == "short" and analysis.sell_score < 25:
+            reasons.append(f"Long skor dusuk ({analysis.buy_score:.0f} < 35)")
+        elif ai_direction == "short" and analysis.sell_score < 35:
             should_trade = False
-            reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f})")
+            reasons.append(f"Short skor dusuk ({analysis.sell_score:.0f} < 35)")
+
+    # Trend consistency gate - block trades against strong multi-timeframe trend
+    if should_trade and ai_direction != "none":
+        _trend = analysis.trend
+        _opposing_trends = 0
+        if ai_direction == "long":
+            if _trend.micro_trend == "down":
+                _opposing_trends += 1
+            if _trend.short_trend == "down":
+                _opposing_trends += 1
+            if _trend.medium_trend == "down":
+                _opposing_trends += 1
+        elif ai_direction == "short":
+            if _trend.micro_trend == "up":
+                _opposing_trends += 1
+            if _trend.short_trend == "up":
+                _opposing_trends += 1
+            if _trend.medium_trend == "up":
+                _opposing_trends += 1
+        if _opposing_trends >= 2:
+            should_trade = False
+            reasons.append(f"Trend karsi: {_opposing_trends}/3 timeframe islem yonune karsi")
 
     # === Trap safety gate (relaxed to avoid blocking good trades) ===
     if should_trade and analysis.trap_analysis:
@@ -427,17 +455,14 @@ def ai_evaluate_trade(
                 should_trade = False
                 reasons.append(f"Tuzak analizi: Ayri yon ({trap.trap_risk_score:.0f} risk)")
 
-    # === Confluence gate (balanced - block poor setups, reward great ones) ===
+    # === Confluence gate (strict - D and F grades consistently lose money) ===
     if should_trade and confluence_result:
         if confluence_result.confluence_grade == "F":
             should_trade = False
             reasons.append(f"Confluence yetersiz: {confluence_result.confluence_grade} ({confluence_result.aligned_factors}/{len(confluence_result.factors)} uyumlu)")
-        elif confluence_result.confluence_grade == "D" and ai_confidence < 35:
+        elif confluence_result.confluence_grade == "D":
             should_trade = False
-            reasons.append(f"Dusuk confluence + dusuk guven: {confluence_result.confluence_grade}")
-        elif confluence_result.confluence_grade == "D" and confluence_result.opposing_factors >= 4:
-            should_trade = False
-            reasons.append(f"Cok fazla karsi faktor: {confluence_result.opposing_factors} karsi")
+            reasons.append(f"Confluence D seviyesi yetersiz: {confluence_result.aligned_factors} uyumlu, {confluence_result.opposing_factors} karsi - ENGELLENDI")
         else:
             # High confluence bonus: boost confidence for A/A+ grades
             if confluence_result.confluence_grade in ("A+", "A"):
@@ -458,6 +483,17 @@ def ai_evaluate_trade(
                     f"({confluence_result.aligned_factors} uyumlu, "
                     f"{confluence_result.opposing_factors} karsi)"
                 )
+
+    # Historical win rate gate - block trades in conditions that historically lose
+    if historical_reasoning.get("has_data"):
+        _hr_dir_wr = historical_reasoning.get("direction_win_rate", 0.5)
+        _hr_samples = historical_reasoning.get("sample_count", 0)
+        if _hr_samples >= 3 and _hr_dir_wr < 0.35:
+            should_trade = False
+            reasons.append(
+                f"Gecmis veri engeli: Bu kosulda %{_hr_dir_wr*100:.0f} basari "
+                f"({_hr_samples} islem) - cok dusuk"
+            )
 
     # Add historical lessons to reasons for transparency
     if historical_reasoning.get("has_data") and historical_reasoning.get("lessons"):

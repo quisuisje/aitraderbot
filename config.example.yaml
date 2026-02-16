@@ -29,7 +29,7 @@ risk:
   atr_lot_reduction: 0.3
   spread_max: 5.0
   rr_ratio: 2.0
-  min_tp_pips: 200
+  min_tp_pips: 400
   max_tp_pips: 1500
   enable_stop_loss: false          # SL ana anahtari: true=SL konulur, false=SL konulmaz (trailing ile korunur)
 
@@ -67,11 +67,11 @@ logging:
   level: "INFO"
 
 filters:
-  min_confidence_score: 20
-  min_signal_score: 20
+  min_confidence_score: 40
+  min_signal_score: 30
   min_tp_score: 8.0
   max_tp_minutes: 20
-  min_tp_success_likelihood: 0.40
+  min_tp_success_likelihood: 0.45
 
 learning:
   enabled: true
@@ -94,8 +94,8 @@ ai_brain:
   override_filters: true               # AI eşik değerlerini dinamik ayarlar
   min_trades_for_optimization: 5       # Optimizasyon için min işlem sayısı
   optimization_interval_trades: 10     # Her N işlemde bir optimize et
-  min_ai_confidence: 25                # AI min güven skoru (0-100)
-  min_trade_quality: 25                # Min piyasa kalitesi (0-100)
+  min_ai_confidence: 45                # AI min güven skoru (0-100) - raised from 25
+  min_trade_quality: 35                # Min piyasa kalitesi (0-100) - raised from 25
   max_lot_multiplier: 2.0             # AI max lot çarpanı
   min_lot_multiplier: 0.3             # AI min lot çarpanı
   max_rr_ratio: 5.0                   # Max risk/ödül oranı

@@ -1832,12 +1832,15 @@ def run(config_path: str) -> None:
                                     price, trend_strength, _sl_atr, _sl_rr_context, symbol=symbol,
                                 )
                                 # Use the independently-calculated SL distance but
-                                # ensure it is at least 1.0x original ATR to survive
-                                # GOLD's intrabar noise / wicks.
+                                # ensure it is at least 1.5x original ATR to survive
+                                # GOLD's intrabar noise / wicks (raised from 1.0x).
                                 _indep_sl_dist = abs(price - _independent_sl)
-                                _min_sl_dist = atr_value * 1.0
+                                _min_sl_dist = atr_value * 1.5
                                 if _indep_sl_dist < _min_sl_dist:
                                     _indep_sl_dist = _min_sl_dist
+                                # Respect enable_stop_loss=false: widen SL 3x for safety net
+                                if not _enable_sl:
+                                    _indep_sl_dist = _indep_sl_dist * 3.0
                                 if trade_direction == "long":
                                     request["sl"] = price - _indep_sl_dist
                                 else:

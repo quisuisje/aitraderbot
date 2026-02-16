@@ -83,11 +83,11 @@ class EmailConfig:
 
 @dataclass(frozen=True)
 class FiltersConfig:
-    min_confidence_score: int = 15  # Lowered from 20 to catch more opportunities
-    min_signal_score: int = 15  # Lowered from 20
-    min_tp_score: float = 6.0  # Lowered from 8.0 - new indicators boost scores
-    max_tp_minutes: int = 25  # Increased from 20 for wider window
-    min_tp_success_likelihood: float = 0.35  # Lowered from 0.40
+    min_confidence_score: int = 40  # Raised: low confidence trades consistently lose
+    min_signal_score: int = 30  # Raised: require meaningful signal strength
+    min_tp_score: float = 8.0  # Raised: TP must be realistically reachable
+    max_tp_minutes: int = 25
+    min_tp_success_likelihood: float = 0.45  # Raised: require better TP probability
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ class ExecutionConfig:
     enable_auto_trade: bool = True
     enable_end_of_day_routines: bool = True
     max_cpu_load_ratio: float = 1.0
-    max_consecutive_sl: int = 5
+    max_consecutive_sl: int = 3  # Stop after 3 consecutive SL to prevent bleeding
     notify_errors: bool = False
 
 
@@ -120,8 +120,8 @@ class AIBrainConfig:
     min_trades_for_optimization: int = 5  # Min trades before AI starts optimizing
     optimization_interval_trades: int = 10  # Re-optimize every N trades
     # AI confidence thresholds
-    min_ai_confidence: int = 20  # Lowered from 25 for more opportunities
-    min_trade_quality: int = 20  # Lowered from 25
+    min_ai_confidence: int = 45  # Raised: low confidence = consistent SL
+    min_trade_quality: int = 35  # Raised: poor quality trades lose money
     # Risk limits (hard caps that AI cannot exceed)
     max_lot_multiplier: float = 2.0  # AI cannot exceed this lot multiplier
     min_lot_multiplier: float = 0.3  # AI cannot go below this

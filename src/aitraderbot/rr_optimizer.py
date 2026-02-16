@@ -119,9 +119,9 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
 
     # Ensure SL is at least reasonable relative to ATR.
     # GOLD has large intrabar wicks that routinely sweep 1x ATR on M5.
-    # 0.8x ATR was still too tight and caused frequent SL hits.
-    # Raised to 1.0x ATR to sit beyond normal M5 price noise.
-    min_sl = atr_value * 1.0
+    # 1.0x ATR was still too tight - SL gets clipped by normal wick noise.
+    # Raised to 1.5x ATR to survive GOLD's volatile M5 candles.
+    min_sl = atr_value * 1.5
     if sl_distance < min_sl:
         sl_distance = min_sl
 
@@ -144,7 +144,9 @@ def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: A
             tp_distance = sl_distance * 1.2
 
     # Enforce minimum distances for GOLD to avoid spread-eating trades
-    min_distance = pip_value * 200  # At least 200 pips ($2.00 for GOLD)
+    # Raised from 200 to 400 pips ($4.00 for GOLD): 2-point TP is eaten by
+    # spread + slippage. 4-point minimum gives price room to reach TP.
+    min_distance = pip_value * 400  # At least 400 pips ($4.00 for GOLD)
     if tp_distance < min_distance:
         logger.warning(
             "TP distance too small (%.4f < %.4f). Adjusting to minimum.",

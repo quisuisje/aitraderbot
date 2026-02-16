@@ -178,9 +178,9 @@ def autonomous_tick(
 
             # Check for critical issues
             critical_count = sum(1 for i in heal_issues if i.severity == "critical")
-            if critical_count >= 3:
+            if critical_count >= 5:
                 _activate_circuit_breaker(
-                    state, "Coklu kritik sorun tespit edildi", minutes=30
+                    state, "Coklu kritik sorun tespit edildi", minutes=15
                 )
                 directives["allow_trade"] = False
                 directives["alerts"].append("3+ kritik sorun, 30dk durduruldu")

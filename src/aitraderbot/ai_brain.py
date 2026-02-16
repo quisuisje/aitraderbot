@@ -363,8 +363,8 @@ def ai_evaluate_trade(
 
     # AI confidence gate (with autonomous confidence boost)
     # Minimum 45 to avoid low-quality trades that consistently hit SL
-    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 45
-    min_confidence = max(min_confidence, 40)  # Never go below 40 regardless of optimization
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 35
+    min_confidence = max(min_confidence, 30)  # Never go below 30 regardless of optimization
     min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False

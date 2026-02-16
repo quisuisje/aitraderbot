@@ -54,7 +54,7 @@ def is_signal_historically_successful(df: pd.DataFrame, signal_name: str) -> boo
     total = len(relevant)
     success_rate = tp_count / total if total else 0.0
     success_pct = int(round(success_rate * 100))
-    if success_rate < 0.75:
+    if success_rate < 0.55:
         logger.info(
             "Signal '%s' TP success rate: %s%% ❌ → skipped",
             signal_key,

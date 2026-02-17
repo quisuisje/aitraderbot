@@ -362,9 +362,9 @@ def ai_evaluate_trade(
     should_trade = True
 
     # AI confidence gate (with autonomous confidence boost)
-    # Minimum 45 to avoid low-quality trades that consistently hit SL
-    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 35
-    min_confidence = max(min_confidence, 30)  # Never go below 30 regardless of optimization
+    # Minimum 25 base - let other gates (smart learner, confluence) handle quality
+    min_confidence = optimal_params.min_confidence if optimal_params.sample_count >= 5 else 25
+    min_confidence = max(min_confidence, 20)  # Floor at 20
     min_confidence += autonomous_confidence_boost
     if ai_confidence < min_confidence:
         should_trade = False
@@ -375,11 +375,15 @@ def ai_evaluate_trade(
         should_trade = False
         reasons.append("AI yon belirleyemedi")
 
-    # Smart learner veto - 5 samples is enough to detect toxic patterns.
-    # Waiting for 15 samples means losing money on 10+ bad trades first.
-    if not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
+    # Smart learner veto - need enough samples to be statistically meaningful.
+    # Low sample counts (5-7) can produce false negatives that block good trades.
+    if not smart_rec.should_trade and smart_rec.pattern_samples >= 10:
         should_trade = False
         reasons.append(f"Smart learner engelledi: {smart_rec.reason}")
+    elif not smart_rec.should_trade and smart_rec.pattern_samples >= 5:
+        # Soft warning only - reduce confidence but don't block
+        ai_confidence = max(0, ai_confidence - 5)
+        reasons.append(f"Smart learner uyarisi (yetersiz ornek): {smart_rec.reason}")
     elif smart_rec.should_trade:
         reasons.append(f"Smart learner onayladi (guven: {smart_rec.confidence:.0f})")
 
@@ -484,15 +488,23 @@ def ai_evaluate_trade(
                     f"{confluence_result.opposing_factors} karsi)"
                 )
 
-    # Historical win rate gate - block trades in conditions that historically lose
+    # Historical win rate gate - block only with strong statistical evidence
     if historical_reasoning.get("has_data"):
         _hr_dir_wr = historical_reasoning.get("direction_win_rate", 0.5)
         _hr_samples = historical_reasoning.get("sample_count", 0)
-        if _hr_samples >= 3 and _hr_dir_wr < 0.35:
+        if _hr_samples >= 10 and _hr_dir_wr < 0.20:
+            # Only block with 10+ samples AND very poor (<20%) win rate
             should_trade = False
             reasons.append(
                 f"Gecmis veri engeli: Bu kosulda %{_hr_dir_wr*100:.0f} basari "
                 f"({_hr_samples} islem) - cok dusuk"
+            )
+        elif _hr_samples >= 5 and _hr_dir_wr < 0.25:
+            # Soft warning: reduce confidence but don't block
+            ai_confidence = max(0, ai_confidence - 5)
+            reasons.append(
+                f"Gecmis veri uyarisi: Bu kosulda %{_hr_dir_wr*100:.0f} basari "
+                f"({_hr_samples} islem) - dikkat"
             )
 
     # Add historical lessons to reasons for transparency
@@ -1208,18 +1220,21 @@ def _calculate_ai_confidence(
         # Neutral default (55) instead of pessimistic (40)
         components.append(55 * regime_weight)
 
-    # 7. Historical reasoning bonus/penalty (ENHANCED - weight: up to ±20)
-    # This is the CORE mechanism for "learning from past trades"
+    # 7. Historical reasoning bonus/penalty (BALANCED - weight: up to ±15)
+    # Scale penalty by sample count to avoid over-punishing with few trades.
     hr_adjustment = 0.0
-    if hr.get("has_data") and hr.get("sample_count", 0) >= 3:  # Lowered from 5
-        hr_adjustment = hr.get("confidence_adjustment", 0.0) * 1.5  # 50% stronger
+    _hr_samples = hr.get("sample_count", 0)
+    if hr.get("has_data") and _hr_samples >= 5:  # Need 5+ samples for any penalty
+        # Scale factor: small samples → small adjustment, large samples → full adjustment
+        _sample_scale = min(1.0, _hr_samples / 20)  # Reaches full weight at 20 samples
+        hr_adjustment = hr.get("confidence_adjustment", 0.0) * _sample_scale
 
-        # If TP miss rate is high, reduce confidence more aggressively
+        # If TP miss rate is high, reduce confidence
         _tp_miss = hr.get("tp_miss_rate", 0)
         if _tp_miss > 0.20:
-            hr_adjustment -= 6  # Significant miss rate = be more cautious
+            hr_adjustment -= 4 * _sample_scale
         elif _tp_miss > 0.10:
-            hr_adjustment -= 3
+            hr_adjustment -= 2 * _sample_scale
 
         # If condition has high average MFE but low win rate, trades reach TP vicinity
         # but don't close in profit - this is an exit problem, not entry problem
@@ -1228,22 +1243,21 @@ def _calculate_ai_confidence(
         if _avg_mfe > 0.5 and _cond_wr < 0.5:
             hr_adjustment += 5  # Entry is OK, exit needs aggressive management
 
-        # NEW: Direction-specific win rate strongly affects confidence
+        # Direction-specific win rate affects confidence (scaled by sample count)
         _dir_wr = hr.get("direction_win_rate", 0.5)
-        _dir_samples = hr.get("sample_count", 0)
-        if _dir_samples >= 3:
+        if _hr_samples >= 8:
             if _dir_wr >= 0.65:
-                hr_adjustment += min((_dir_wr - 0.5) * 50, 15)  # Up to +15
-            elif _dir_wr < 0.35:
-                hr_adjustment -= min((0.5 - _dir_wr) * 50, 15)  # Up to -15
+                hr_adjustment += min((_dir_wr - 0.5) * 40, 10)  # Up to +10
+            elif _dir_wr < 0.30:
+                hr_adjustment -= min((0.5 - _dir_wr) * 30, 10)  # Up to -10
 
-        # NEW: If aggressive protection is needed, slightly boost confidence
+        # If aggressive protection is needed, slightly boost confidence
         # (the exit strategy will handle it, so entry is fine)
         if hr.get("aggressive_protection_needed"):
             hr_adjustment += 2
 
-        # Cap the adjustment (increased from ±20 to ±30 for stronger historical influence)
-        hr_adjustment = max(-30, min(30, hr_adjustment))
+        # Cap the adjustment at ±15 to prevent single factor from dominating
+        hr_adjustment = max(-15, min(15, hr_adjustment))
 
     # 8. Volatility penalty
     vol_penalty = 0

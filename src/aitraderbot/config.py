@@ -124,7 +124,7 @@ class AIBrainConfig:
     min_trade_quality: int = 35  # Raised: poor quality trades lose money
     # Risk limits (hard caps that AI cannot exceed)
     max_lot_multiplier: float = 2.0  # AI cannot exceed this lot multiplier
-    min_lot_multiplier: float = 0.3  # AI cannot go below this
+    min_lot_multiplier: float = 0.5  # AI cannot go below this
     max_rr_ratio: float = 5.0
     min_rr_ratio: float = 1.5
     # Learning aggressiveness

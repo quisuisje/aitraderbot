@@ -1379,8 +1379,11 @@ def run(config_path: str) -> None:
                         ai_decision.direction,
                         ai_decision.risk_level,
                     )
+                    # Log rejection reasons at INFO level so users can diagnose
+                    # why trades are being blocked
+                    _reason_level = logging.INFO if not ai_decision.should_trade else logging.DEBUG
                     for reason in ai_decision.reasons:
-                        logger.debug("  AI: %s", reason)
+                        logger.log(_reason_level, "  AI: %s", reason)
 
                     # Update market state for Telegram AI chat bot
                     try:

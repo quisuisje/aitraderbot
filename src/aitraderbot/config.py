@@ -116,6 +116,14 @@ class InstrumentConfig:
 
 
 @dataclass(frozen=True)
+class LotConfig:
+    """Centralized lot settings used across bot modules."""
+    base: float = 0.01
+    min: float = 0.01
+    max: float = 1.0
+
+
+@dataclass(frozen=True)
 class BreakoutConfig:
     lookback: int = 50
     volume_multiplier: float = 1.5
@@ -127,18 +135,18 @@ class IndicatorConfig:
     atr_period: int = 14
     stochastic_k_window: int = 14
     stochastic_d_window: int = 3
-    stochastic_oversold_k: float = 25.0
-    stochastic_oversold_d: float = 30.0
-    stochastic_overbought_k: float = 75.0
-    stochastic_overbought_d: float = 70.0
-    stochastic_cross_long_max: float = 35.0
-    stochastic_cross_short_min: float = 65.0
+    stochastic_oversold_k: float = 30.0
+    stochastic_oversold_d: float = 35.0
+    stochastic_overbought_k: float = 70.0
+    stochastic_overbought_d: float = 65.0
+    stochastic_cross_long_max: float = 40.0
+    stochastic_cross_short_min: float = 60.0
     bollinger_window: int = 20
     bollinger_std_dev: float = 2.0
-    bollinger_touch_threshold_pct: float = 0.10
+    bollinger_touch_threshold_pct: float = 0.08
     volume_ma_window: int = 20
-    volume_signal_multiplier: float = 0.9
-    breakout: BreakoutConfig = field(default_factory=BreakoutConfig)
+    volume_signal_multiplier: float = 0.85
+    breakout: BreakoutConfig = field(default_factory=lambda: BreakoutConfig(lookback=40, volume_multiplier=1.3))
 
 
 @dataclass(frozen=True)
@@ -173,8 +181,8 @@ class NanoscalperConfig:
     m1_enabled: bool = True              # Allow M1 scalping
     m5_enabled: bool = True              # Allow M5 scalping
     m15_enabled: bool = True             # Allow M15 scalping
-    lot_size: float = 0.05              # Default lot size (min 0.05)
-    min_lot_size: float = 0.05          # Minimum lot size
+    lot_size: float = 0.01              # Default lot size (inherits global lot.base)
+    min_lot_size: float = 0.01          # Minimum lot size (inherits global lot.min)
     max_lot_size: float = 1.0           # Maximum lot size
     # AI-controlled TP/SL per mode
     m1_tp_atr_mult: float = 0.35        # M1: tighter TP for faster hits
@@ -222,6 +230,7 @@ class BotConfig:
     filters: FiltersConfig
     learning: LearningConfig
     execution: ExecutionConfig
+    lot: LotConfig
     instruments: InstrumentConfig
     indicators: IndicatorConfig
     ai_brain: AIBrainConfig
@@ -249,7 +258,7 @@ def _validate_root_config(data: dict[str, Any]) -> None:
         "config",
     )
     _require_keys(data["account"], ["login", "password", "server"], "account")
-    _require_keys(data["risk"], ["max_positions", "lot_size"], "risk")
+    _require_keys(data["risk"], ["max_positions"], "risk")
     _require_keys(
         data["features"],
         ["use_fvg", "use_stochastic", "use_bollinger", "use_volume", "micro_scalping"],
@@ -262,6 +271,18 @@ def _validate_root_config(data: dict[str, Any]) -> None:
 def load_config(path: str) -> BotConfig:
     data = _read_yaml(Path(path))
     _validate_root_config(data)
+    lot_data = data.get("lot", {}) or {}
+    lot_config = {
+        "base": float(lot_data.get("base", (data.get("risk", {}) or {}).get("lot_size", 0.01))),
+        "min": float(lot_data.get("min", 0.01)),
+        "max": float(lot_data.get("max", 1.0)),
+    }
+    # Keep boundaries sane (single source of truth for lot constraints)
+    if lot_config["base"] < lot_config["min"]:
+        lot_config["base"] = lot_config["min"]
+    if lot_config["base"] > lot_config["max"]:
+        lot_config["base"] = lot_config["max"]
+
     risk_data = {
         "use_atr": True,
         "atr_multiplier": 1.0,
@@ -274,6 +295,7 @@ def load_config(path: str) -> BotConfig:
         "rr_ratio": 2.0,
         "min_tp_pips": 200.0,
         "max_tp_pips": 1500.0,
+        "lot_size": lot_config["base"],
         **(data.get("risk") or {}),
     }
     features_data = {
@@ -336,24 +358,24 @@ def load_config(path: str) -> BotConfig:
     indicators_data = data.get("indicators", {}) or {}
     breakout_data = indicators_data.get("breakout", {}) or {}
     breakout_config = {
-        "lookback": int(breakout_data.get("lookback", 50)),
-        "volume_multiplier": float(breakout_data.get("volume_multiplier", 1.5)),
+        "lookback": int(breakout_data.get("lookback", 40)),
+        "volume_multiplier": float(breakout_data.get("volume_multiplier", 1.3)),
     }
     indicators_config = {
         "atr_period": int(indicators_data.get("atr_period", 14)),
         "stochastic_k_window": int(indicators_data.get("stochastic_k_window", 14)),
         "stochastic_d_window": int(indicators_data.get("stochastic_d_window", 3)),
-        "stochastic_oversold_k": float(indicators_data.get("stochastic_oversold_k", 25.0)),
-        "stochastic_oversold_d": float(indicators_data.get("stochastic_oversold_d", 30.0)),
-        "stochastic_overbought_k": float(indicators_data.get("stochastic_overbought_k", 75.0)),
-        "stochastic_overbought_d": float(indicators_data.get("stochastic_overbought_d", 70.0)),
-        "stochastic_cross_long_max": float(indicators_data.get("stochastic_cross_long_max", 35.0)),
-        "stochastic_cross_short_min": float(indicators_data.get("stochastic_cross_short_min", 65.0)),
+        "stochastic_oversold_k": float(indicators_data.get("stochastic_oversold_k", 30.0)),
+        "stochastic_oversold_d": float(indicators_data.get("stochastic_oversold_d", 35.0)),
+        "stochastic_overbought_k": float(indicators_data.get("stochastic_overbought_k", 70.0)),
+        "stochastic_overbought_d": float(indicators_data.get("stochastic_overbought_d", 65.0)),
+        "stochastic_cross_long_max": float(indicators_data.get("stochastic_cross_long_max", 40.0)),
+        "stochastic_cross_short_min": float(indicators_data.get("stochastic_cross_short_min", 60.0)),
         "bollinger_window": int(indicators_data.get("bollinger_window", 20)),
         "bollinger_std_dev": float(indicators_data.get("bollinger_std_dev", 2.0)),
-        "bollinger_touch_threshold_pct": float(indicators_data.get("bollinger_touch_threshold_pct", 0.10)),
+        "bollinger_touch_threshold_pct": float(indicators_data.get("bollinger_touch_threshold_pct", 0.08)),
         "volume_ma_window": int(indicators_data.get("volume_ma_window", 20)),
-        "volume_signal_multiplier": float(indicators_data.get("volume_signal_multiplier", 0.9)),
+        "volume_signal_multiplier": float(indicators_data.get("volume_signal_multiplier", 0.85)),
         "breakout": BreakoutConfig(**breakout_config),
     }
     ai_brain_data = data.get("ai_brain", {}) or {}
@@ -402,9 +424,9 @@ def load_config(path: str) -> BotConfig:
         "m1_enabled": bool(ns_data.get("m1_enabled", True)),
         "m5_enabled": bool(ns_data.get("m5_enabled", True)),
         "m15_enabled": bool(ns_data.get("m15_enabled", True)),
-        "lot_size": max(0.05, float(ns_data.get("lot_size", 0.05))),
-        "min_lot_size": float(ns_data.get("min_lot_size", 0.05)),
-        "max_lot_size": float(ns_data.get("max_lot_size", 1.0)),
+        "lot_size": float(ns_data.get("lot_size", lot_config["base"])),
+        "min_lot_size": float(ns_data.get("min_lot_size", lot_config["min"])),
+        "max_lot_size": float(ns_data.get("max_lot_size", lot_config["max"])),
         "m1_tp_atr_mult": float(ns_data.get("m1_tp_atr_mult", 0.4)),
         "m1_sl_atr_mult": float(ns_data.get("m1_sl_atr_mult", 0.3)),
         "m1_max_duration": int(ns_data.get("m1_max_duration", 5)),
@@ -438,6 +460,7 @@ def load_config(path: str) -> BotConfig:
         filters=FiltersConfig(**filters_config),
         learning=LearningConfig(**learning_config),
         execution=ExecutionConfig(**execution_config),
+        lot=LotConfig(**lot_config),
         instruments=InstrumentConfig(**instruments_config),
         indicators=IndicatorConfig(**indicators_config),
         ai_brain=AIBrainConfig(**ai_brain_config),
@@ -505,7 +528,7 @@ def pip_value_for_symbol(symbol: str | None, config: BotConfig | None = None) ->
     if not symbol:
         return gold_pip
     upper = symbol.upper()
-    if upper in {"GOLD", "XAUUSD"}:
+    if upper in {"GOLD", "XAUUSD"} or "XAU" in upper or "GOLD" in upper:
         return gold_pip
     if "JPY" in upper:
         return jpy_pip

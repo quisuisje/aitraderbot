@@ -10,6 +10,12 @@ timeframe: "M5"
 
 backtest_mode: false
 
+
+lot:
+  base: 0.01
+  min: 0.01
+  max: 1.0
+
 execution:
   interval_seconds: 10
   enable_auto_trade: true
@@ -20,7 +26,7 @@ execution:
 
 risk:
   max_positions: 1
-  lot_size: 0.01
+  lot_size: 0.01  # lot.base ile senkron tutulur
   use_atr: true
   atr_multiplier: 1.0
   time_limit_minutes: 30
@@ -164,9 +170,7 @@ nanoscalper:
   m1_enabled: true                     # M1 scalping izni
   m5_enabled: true                     # M5 scalping izni
   m15_enabled: true                    # M15 scalping izni
-  lot_size: 0.05                       # Varsayilan lot (min 0.05)
-  min_lot_size: 0.05                   # Minimum lot
-  max_lot_size: 1.0                    # Maksimum lot
+  # lot_size/min_lot_size/max_lot_size verilmezse global lot.* degerleri kullanilir
   # AI-kontrollu TP/SL (her mod icin ATR carpani) - genis TP hedefleri
   m1_tp_atr_mult: 0.6                 # M1: TP (0.6x ATR)
   m1_sl_atr_mult: 0.3                 # M1: siki SL (0.3x ATR)

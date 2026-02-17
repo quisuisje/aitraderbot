@@ -560,6 +560,7 @@ def ai_evaluate_trade(
                 tp_price=_est_tp,
                 sl_price=_est_sl,
                 spread_pips=spread_pips,
+                symbol=symbol,
             )
 
             if entry_result.score < 20:

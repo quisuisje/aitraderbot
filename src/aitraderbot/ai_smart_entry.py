@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .config import pip_value_for_symbol
 from .indicators import calculate_atr
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ def evaluate_entry_quality(
     tp_price: float,
     sl_price: float,
     spread_pips: float | None = None,
+    symbol: str | None = None,
 ) -> EntryQuality:
     """Evaluate whether now is the optimal moment to enter a trade.
 
@@ -117,7 +119,7 @@ def evaluate_entry_quality(
 
     # 6. Spread impact
     if spread_pips is not None:
-        spread_score = _evaluate_spread_impact(spread_pips, tp_price, sl_price, current_price, is_long)
+        spread_score = _evaluate_spread_impact(spread_pips, tp_price, sl_price, current_price, is_long, symbol)
         score += spread_score
         if spread_score < -5:
             reasons.append(f"Spread etkisi yuksek ({spread_pips:.1f} pip)")
@@ -359,6 +361,7 @@ def _evaluate_spread_impact(
     sl_price: float,
     current_price: float,
     is_long: bool,
+    symbol: str | None = None,
 ) -> float:
     """Evaluate how much spread impacts the trade's profitability."""
     if is_long:
@@ -368,8 +371,8 @@ def _evaluate_spread_impact(
         tp_distance = current_price - tp_price
         sl_distance = sl_price - current_price
 
-    # Convert spread to price (assuming pip = 0.01 for GOLD)
-    spread_price = spread_pips * 0.01
+    # Convert spread to price using centralized symbol pip size
+    spread_price = spread_pips * pip_value_for_symbol(symbol)
 
     if tp_distance <= 0 or sl_distance <= 0:
         return -10.0

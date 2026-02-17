@@ -5,6 +5,10 @@ import pandas as pd
 
 from .liquidity import evaluate_breakout
 
+
+def _cfg(cfg: object | None, key: str, default: float | int) -> float | int:
+    return getattr(cfg, key, default) if cfg is not None else default
+
 @dataclass(frozen=True)
 class IndicatorSignals:
     fvg: bool
@@ -397,9 +401,9 @@ def calculate_williams_r(df: pd.DataFrame, period: int = 14) -> float:
     return float(-100 * (high_max - close) / (high_max - low_min))
 
 
-def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
+def evaluate_indicators(df: pd.DataFrame, config: object | None = None) -> IndicatorSignals:
     # ATR hesaplaması: risk yönetimi ve dashboard için kullanılır.
-    atr_series = calculate_atr(df)
+    atr_series = calculate_atr(df, int(_cfg(config, "atr_period", 14)))
     atr_value = atr_series.iloc[-1]
     if pd.isna(atr_value):
         atr_value = 0.0
@@ -415,44 +419,57 @@ def evaluate_indicators(df: pd.DataFrame) -> IndicatorSignals:
     fvg_signal = fvg_bullish or fvg_bearish
 
     # Stochastic - WIDENED zones: 25/75 instead of 20/80 to catch more signals
-    k_percent, d_percent = calculate_stochastic(df)
+    k_percent, d_percent = calculate_stochastic(
+        df,
+        int(_cfg(config, "stochastic_k_window", 14)),
+        int(_cfg(config, "stochastic_d_window", 3)),
+    )
     k_val = float(k_percent.iloc[-1]) if not pd.isna(k_percent.iloc[-1]) else 50.0
     d_val = float(d_percent.iloc[-1]) if not pd.isna(d_percent.iloc[-1]) else 50.0
-    stochastic_signal = k_val < 25 and d_val < 30
-    stochastic_overbought = k_val > 75 and d_val > 70
+    stochastic_signal = k_val < float(_cfg(config, "stochastic_oversold_k", 25.0)) and d_val < float(_cfg(config, "stochastic_oversold_d", 30.0))
+    stochastic_overbought = k_val > float(_cfg(config, "stochastic_overbought_k", 75.0)) and d_val > float(_cfg(config, "stochastic_overbought_d", 70.0))
     # Also detect stochastic cross (K crossing D from below = bullish)
     if len(k_percent) >= 2:
         prev_k = float(k_percent.iloc[-2]) if not pd.isna(k_percent.iloc[-2]) else 50.0
         prev_d = float(d_percent.iloc[-2]) if not pd.isna(d_percent.iloc[-2]) else 50.0
         # Bullish cross in oversold zone
-        if prev_k <= prev_d and k_val > d_val and k_val < 35:
+        if prev_k <= prev_d and k_val > d_val and k_val < float(_cfg(config, "stochastic_cross_long_max", 35.0)):
             stochastic_signal = True
         # Bearish cross in overbought zone
-        if prev_k >= prev_d and k_val < d_val and k_val > 65:
+        if prev_k >= prev_d and k_val < d_val and k_val > float(_cfg(config, "stochastic_cross_short_min", 65.0)):
             stochastic_overbought = True
 
     # Bollinger Bands - WIDENED: also trigger when price touches band (not just beyond)
-    upper, lower = calculate_bollinger(df)
+    upper, lower = calculate_bollinger(
+        df,
+        int(_cfg(config, "bollinger_window", 20)),
+        float(_cfg(config, "bollinger_std_dev", 2.0)),
+    )
     close_val = float(df["close"].iloc[-1])
     upper_val = float(upper.iloc[-1]) if not pd.isna(upper.iloc[-1]) else close_val + 1
     lower_val = float(lower.iloc[-1]) if not pd.isna(lower.iloc[-1]) else close_val - 1
     bb_range = upper_val - lower_val
     # Trigger at band touch (within 10% of band distance)
-    bb_threshold = bb_range * 0.10
+    bb_threshold = bb_range * float(_cfg(config, "bollinger_touch_threshold_pct", 0.10))
     bollinger_signal = close_val <= lower_val + bb_threshold
     bollinger_upper = close_val >= upper_val - bb_threshold
 
     # Volume - slightly lower threshold for volume signal
-    volume_avg = df["tick_volume"].rolling(window=20).mean()
+    volume_avg = df["tick_volume"].rolling(window=int(_cfg(config, "volume_ma_window", 20))).mean()
     volume_value = df["tick_volume"].iloc[-1]
     volume_avg_value = volume_avg.iloc[-1]
-    volume_signal = bool(volume_value > volume_avg_value * 0.9)  # 90% of avg is enough
+    volume_signal = bool(volume_value > volume_avg_value * float(_cfg(config, "volume_signal_multiplier", 0.9)))
     if pd.isna(volume_avg_value) or volume_avg_value == 0:
         volume_strength = 0.0
     else:
         volume_strength = float(volume_value / volume_avg_value)
 
-    breakout_status = evaluate_breakout(df)
+    breakout_cfg = getattr(config, "breakout", None) if config is not None else None
+    breakout_status = evaluate_breakout(
+        df,
+        lookback=int(_cfg(breakout_cfg, "lookback", 50)),
+        volume_multiplier=float(_cfg(breakout_cfg, "volume_multiplier", 1.5)),
+    )
 
     # EMAs
     ema_9_series = calculate_ema(df, span=9)

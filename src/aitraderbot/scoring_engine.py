@@ -156,12 +156,12 @@ def _score_signals(signals: IndicatorSignals) -> float:
 def _score_spread(spread_pips: float | None) -> float:
     if spread_pips is None:
         return 0.0
-    # GOLD/XAUUSD uses pip_value=0.1 so typical spread = 3-5 pips.
-    if spread_pips <= 3.0:
+    # GOLD/XAUUSD uses pip_value=0.01 so typical spread is often 30-50 pips.
+    if spread_pips <= 30.0:
         return 10.0
-    if spread_pips <= 5.0:
+    if spread_pips <= 50.0:
         return 6.0
-    if spread_pips <= 8.0:
+    if spread_pips <= 80.0:
         return 3.0
     return 0.0
 

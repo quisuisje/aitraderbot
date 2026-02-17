@@ -1,5 +1,5 @@
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +108,40 @@ class ExecutionConfig:
 
 
 @dataclass(frozen=True)
+class InstrumentConfig:
+    """Instrument-specific shared settings (single source of truth)."""
+    gold_pip_value: float = 0.01
+    jpy_pip_value: float = 0.01
+    forex_pip_value: float = 0.0001
+
+
+@dataclass(frozen=True)
+class BreakoutConfig:
+    lookback: int = 50
+    volume_multiplier: float = 1.5
+
+
+@dataclass(frozen=True)
+class IndicatorConfig:
+    """All indicator parameters should be controlled from config file."""
+    atr_period: int = 14
+    stochastic_k_window: int = 14
+    stochastic_d_window: int = 3
+    stochastic_oversold_k: float = 25.0
+    stochastic_oversold_d: float = 30.0
+    stochastic_overbought_k: float = 75.0
+    stochastic_overbought_d: float = 70.0
+    stochastic_cross_long_max: float = 35.0
+    stochastic_cross_short_min: float = 65.0
+    bollinger_window: int = 20
+    bollinger_std_dev: float = 2.0
+    bollinger_touch_threshold_pct: float = 0.10
+    volume_ma_window: int = 20
+    volume_signal_multiplier: float = 0.9
+    breakout: BreakoutConfig = field(default_factory=BreakoutConfig)
+
+
+@dataclass(frozen=True)
 class AIBrainConfig:
     """Configuration for the AI brain controller."""
     enabled: bool = True  # Master switch for AI brain
@@ -188,6 +222,8 @@ class BotConfig:
     filters: FiltersConfig
     learning: LearningConfig
     execution: ExecutionConfig
+    instruments: InstrumentConfig
+    indicators: IndicatorConfig
     ai_brain: AIBrainConfig
     strategy_profiles: dict[str, dict[str, Any]]
     backtest: BacktestConfig = BacktestConfig()
@@ -291,6 +327,35 @@ def load_config(path: str) -> BotConfig:
         "max_consecutive_sl": int(execution_data.get("max_consecutive_sl", 5)),
         "notify_errors": bool(execution_data.get("notify_errors", False)),
     }
+    instruments_data = data.get("instruments", {}) or {}
+    instruments_config = {
+        "gold_pip_value": float(instruments_data.get("gold_pip_value", 0.01)),
+        "jpy_pip_value": float(instruments_data.get("jpy_pip_value", 0.01)),
+        "forex_pip_value": float(instruments_data.get("forex_pip_value", 0.0001)),
+    }
+    indicators_data = data.get("indicators", {}) or {}
+    breakout_data = indicators_data.get("breakout", {}) or {}
+    breakout_config = {
+        "lookback": int(breakout_data.get("lookback", 50)),
+        "volume_multiplier": float(breakout_data.get("volume_multiplier", 1.5)),
+    }
+    indicators_config = {
+        "atr_period": int(indicators_data.get("atr_period", 14)),
+        "stochastic_k_window": int(indicators_data.get("stochastic_k_window", 14)),
+        "stochastic_d_window": int(indicators_data.get("stochastic_d_window", 3)),
+        "stochastic_oversold_k": float(indicators_data.get("stochastic_oversold_k", 25.0)),
+        "stochastic_oversold_d": float(indicators_data.get("stochastic_oversold_d", 30.0)),
+        "stochastic_overbought_k": float(indicators_data.get("stochastic_overbought_k", 75.0)),
+        "stochastic_overbought_d": float(indicators_data.get("stochastic_overbought_d", 70.0)),
+        "stochastic_cross_long_max": float(indicators_data.get("stochastic_cross_long_max", 35.0)),
+        "stochastic_cross_short_min": float(indicators_data.get("stochastic_cross_short_min", 65.0)),
+        "bollinger_window": int(indicators_data.get("bollinger_window", 20)),
+        "bollinger_std_dev": float(indicators_data.get("bollinger_std_dev", 2.0)),
+        "bollinger_touch_threshold_pct": float(indicators_data.get("bollinger_touch_threshold_pct", 0.10)),
+        "volume_ma_window": int(indicators_data.get("volume_ma_window", 20)),
+        "volume_signal_multiplier": float(indicators_data.get("volume_signal_multiplier", 0.9)),
+        "breakout": BreakoutConfig(**breakout_config),
+    }
     ai_brain_data = data.get("ai_brain", {}) or {}
     ai_brain_config = {
         "enabled": bool(ai_brain_data.get("enabled", True)),
@@ -373,6 +438,8 @@ def load_config(path: str) -> BotConfig:
         filters=FiltersConfig(**filters_config),
         learning=LearningConfig(**learning_config),
         execution=ExecutionConfig(**execution_config),
+        instruments=InstrumentConfig(**instruments_config),
+        indicators=IndicatorConfig(**indicators_config),
         ai_brain=AIBrainConfig(**ai_brain_config),
         strategy_profiles=data.get("strategy_profiles", {}) or {},
         backtest=BacktestConfig(**backtest_config),
@@ -421,3 +488,25 @@ def _validate_risk_for_symbols(
         risk_data["rr_ratio"] = _RR_RATIO_MINIMUM
 
     return risk_data
+
+
+def pip_value_for_symbol(symbol: str | None, config: BotConfig | None = None) -> float:
+    """Return pip value using centralized instrument settings from config."""
+    if config is not None:
+        instruments = config.instruments
+        gold_pip = instruments.gold_pip_value
+        jpy_pip = instruments.jpy_pip_value
+        forex_pip = instruments.forex_pip_value
+    else:
+        gold_pip = 0.01
+        jpy_pip = 0.01
+        forex_pip = 0.0001
+
+    if not symbol:
+        return gold_pip
+    upper = symbol.upper()
+    if upper in {"GOLD", "XAUUSD"}:
+        return gold_pip
+    if "JPY" in upper:
+        return jpy_pip
+    return forex_pip

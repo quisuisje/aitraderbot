@@ -40,8 +40,9 @@ def evaluate_strategy(
     spread_pips: float | None = None,
     min_confidence_score: int = 10,
     history_df: pd.DataFrame | None = None,
+    indicator_config: object | None = None,
 ) -> StrategyDecision:
-    signals = evaluate_indicators(df)
+    signals = evaluate_indicators(df, indicator_config)
     weights = get_dynamic_weights()
     regime = detect_market_regime(df)
     active_signals = []

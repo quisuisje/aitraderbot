@@ -4,6 +4,7 @@ import csv
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .config import BotConfig, pip_value_for_symbol
 from .mt5_client import TickData
 
 SPREAD_LOG_PATH = Path("spread.csv")
@@ -13,8 +14,8 @@ MAX_SPREAD_PIPS = 5.0
 GOLD_SPREAD_PIPS = 10.0
 
 
-def calculate_spread_pips(symbol: str, tick: TickData) -> float:
-    pip_value = _pip_value(symbol)
+def calculate_spread_pips(symbol: str, tick: TickData, config: BotConfig | None = None) -> float:
+    pip_value = pip_value_for_symbol(symbol, config)
     spread = tick.ask - tick.bid
     return spread / pip_value if pip_value else 0.0
 
@@ -40,11 +41,3 @@ def log_spread(symbol: str, spread_pips: float, timestamp: datetime | None = Non
             }
         )
 
-
-def _pip_value(symbol: str) -> float:
-    upper = symbol.upper()
-    if "JPY" in upper:
-        return 0.01
-    if upper in {"GOLD", "XAUUSD"}:
-        return 0.1
-    return 0.0001

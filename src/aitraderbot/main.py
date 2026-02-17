@@ -431,7 +431,7 @@ def _review_skipped_trades(df: pd.DataFrame, timeframe_minutes: int, review_date
             writer.writerows(reviews)
 
 
-def evaluate_best_timeframe(symbol: str, features, timeframes: dict[str, int]) -> str:
+def evaluate_best_timeframe(symbol: str, features, timeframes: dict[str, int], indicator_config=None) -> str:
     best_timeframe = None
     best_score = float("-inf")
     for name, tf in timeframes.items():
@@ -439,7 +439,7 @@ def evaluate_best_timeframe(symbol: str, features, timeframes: dict[str, int]) -
         df = normalize_rates(rates)
         if df.empty:
             continue
-        decision = evaluate_strategy(df, features)
+        decision = evaluate_strategy(df, features, indicator_config=indicator_config)
         if decision.score > best_score:
             best_score = decision.score
             best_timeframe = name
@@ -667,7 +667,7 @@ def run(config_path: str) -> None:
             for symbol in config.symbols:
                 last_eval = last_timeframe_evaluation.get(symbol)
                 if last_eval is None or (datetime.now(timezone.utc) - last_eval).total_seconds() >= 1800:
-                    active_timeframes[symbol] = evaluate_best_timeframe(symbol, config.features, TIMEFRAMES)
+                    active_timeframes[symbol] = evaluate_best_timeframe(symbol, config.features, TIMEFRAMES, config.indicators)
                     last_timeframe_evaluation[symbol] = datetime.now(timezone.utc)
                     logger.info("Active timeframe selected for %s: %s", symbol, active_timeframes[symbol])
 
@@ -917,6 +917,7 @@ def run(config_path: str) -> None:
                         simulated_decision = evaluate_strategy(
                             subset,
                             profile_features,
+                            indicator_config=config.indicators,
                             timestamp=bar_time,
                             score_threshold=score_threshold,
                             atr_mean=atr_mean_value,
@@ -1048,7 +1049,7 @@ def run(config_path: str) -> None:
                     price = tick.ask if tick else df["close"].iloc[-1]
                     spread = (tick.ask - tick.bid) if tick else 0.0
                     if tick:
-                        spread_pips = calculate_spread_pips(symbol, tick)
+                        spread_pips = calculate_spread_pips(symbol, tick, config)
                         log_spread(symbol, spread_pips)
                     if profile_features.micro_scalping and tick:
                         micro_opportunity = micro_opportunity_detected(df, tick)
@@ -1065,6 +1066,7 @@ def run(config_path: str) -> None:
                 decision = evaluate_strategy(
                     df,
                     profile_features,
+                    indicator_config=config.indicators,
                     timestamp=current_time,
                     score_threshold=score_threshold,
                     atr_mean=atr_mean,

@@ -1182,23 +1182,31 @@ def _calculate_ai_confidence(
         sl_weight = 0.22
     components.append(smart_rec.confidence * sl_weight)
 
-    # 4. Traditional confidence (weight: 12%)
-    components.append(min(confidence_score, 100) * 0.12)
-
-    # 5. Recent performance (weight: 10%)
-    recent_wr = memory.get_recent_win_rate(20)
+    # 4. Traditional confidence (weight: 12%, boosted to 20% during cold start)
+    # When no AI trade history exists, traditional signals are the most
+    # reliable data available - give them more weight.
     perf_summary = memory.get_performance_summary()
-    if perf_summary.get("total_trades", 0) == 0:
-        recent_wr = 0.5
-    components.append(recent_wr * 100 * 0.10)
+    _total_trades = perf_summary.get("total_trades", 0)
+    _cold_start = _total_trades < 3
+    trad_weight = 0.20 if _cold_start else 0.12
+    components.append(min(confidence_score, 100) * trad_weight)
 
-    # 6. Regime familiarity (weight: 10%)
+    # 5. Recent performance (weight: 10%, reduced to 5% during cold start)
+    recent_wr = memory.get_recent_win_rate(20)
+    if _total_trades == 0:
+        recent_wr = 0.65  # Mildly optimistic to allow initial trades for learning
+    perf_weight = 0.05 if _cold_start else 0.10
+    components.append(recent_wr * 100 * perf_weight)
+
+    # 6. Regime familiarity (weight: 10%, reduced to 5% during cold start)
     regime_stats = memory.get_regime_stats(regime_name)
+    regime_weight = 0.05 if _cold_start else 0.10
     if regime_stats and regime_stats.get("total_trades", 0) >= 10:
         regime_wr = regime_stats.get("tp_count", 0) / regime_stats["total_trades"]
-        components.append(regime_wr * 100 * 0.10)
+        components.append(regime_wr * 100 * regime_weight)
     else:
-        components.append(40 * 0.10)
+        # Neutral default (55) instead of pessimistic (40)
+        components.append(55 * regime_weight)
 
     # 7. Historical reasoning bonus/penalty (ENHANCED - weight: up to ±20)
     # This is the CORE mechanism for "learning from past trades"
@@ -1303,7 +1311,23 @@ def _calculate_ai_confidence(
         - vol_penalty - spread_penalty - trap_penalty
         + flow_bonus + pattern_bonus + advanced_bonus
     )
-    return max(0, min(100, total))
+    result = max(0, min(100, total))
+
+    # Log component breakdown for diagnosis when confidence is low
+    if result < 50:
+        logger.info(
+            "AI Confidence breakdown: total=%.0f | "
+            "mkt_q=%.1f dir=%.1f smart=%.1f trad=%.1f perf=%.1f regime=%.1f | "
+            "hr=%.1f vol=-%d spr=-%d trap=-%d flow=+%d pat=+%d adv=+%d%s",
+            result,
+            components[0], components[1], components[2],
+            components[3], components[4], components[5],
+            hr_adjustment, vol_penalty, spread_penalty, trap_penalty,
+            flow_bonus, pattern_bonus, advanced_bonus,
+            " [COLD START]" if _cold_start else "",
+        )
+
+    return result
 
 
 def _calculate_ai_score(

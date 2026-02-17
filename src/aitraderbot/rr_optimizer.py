@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .config import pip_value_for_symbol
+
 logger = logging.getLogger(__name__)
 
 # Track warnings that have already been emitted to avoid log spam
@@ -11,19 +13,8 @@ _warned_rr_too_low: set[str] = set()
 
 
 def _pip_value_for_symbol(symbol: str | None) -> float:
-    """Return the pip value for a given symbol.
-
-    GOLD/XAUUSD uses 0.01 (1 pip = $0.01 price movement).
-    JPY pairs use 0.01, standard forex uses 0.0001.
-    """
-    if not symbol:
-        return 0.01
-    upper = symbol.upper()
-    if upper in {"GOLD", "XAUUSD"}:
-        return 0.01
-    if "JPY" in upper:
-        return 0.01
-    return 0.0001
+    """Backward-compatible wrapper around centralized pip mapping."""
+    return pip_value_for_symbol(symbol)
 
 
 def get_dynamic_tp_sl(price: float, trend_strength: float, atr: float, config: Any, symbol: str | None = None, timestamp: Any | None = None) -> tuple[float, float]:

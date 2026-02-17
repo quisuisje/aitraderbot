@@ -140,6 +140,7 @@ def ai_evaluate_trade(
     5. Dynamic feature/threshold adjustments
     """
     memory = get_memory()
+    base_lot = float(getattr(getattr(config, "risk", None), "lot_size", 0.01))
     if timestamp is None:
         timestamp = datetime.now(timezone.utc)
 
@@ -259,7 +260,7 @@ def ai_evaluate_trade(
     risk_decision = calculate_ai_risk(
         analysis=analysis,
         memory=memory,
-        base_lot=0.01,
+        base_lot=base_lot,
         ai_confidence=ai_confidence,
         streak_type=streak_type,
         streak_count=streak_count,
@@ -593,7 +594,7 @@ def ai_evaluate_trade(
                 risk_decision = calculate_ai_risk(
                     analysis=analysis,
                     memory=memory,
-                    base_lot=0.01,
+                    base_lot=base_lot,
                     ai_confidence=ai_confidence,
                     streak_type=streak_type,
                     streak_count=streak_count,
@@ -804,7 +805,7 @@ def ai_record_trade_outcome(
         entry_price=trade_data.get("open_price", 0.0),
         tp_price=trade_data.get("tp", 0.0),
         sl_price=trade_data.get("sl", 0.0),
-        lot_size=trade_data.get("lot_size", 0.01),
+        lot_size=trade_data.get("lot_size", 0.0),
         result=result,
         profit_pips=profit_pips,
         duration_minutes=duration_minutes,

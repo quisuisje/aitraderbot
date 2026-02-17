@@ -199,10 +199,10 @@ def _calculate_kelly_fraction(memory: AIMemory, min_trades: int = 20) -> float:
     # Clamp to reasonable range
     # Negative Kelly = don't bet (edge is against us)
     if half_kelly <= 0:
-        return 0.3  # Minimum sizing
+        return 0.5  # Minimum sizing
 
-    # Convert Kelly fraction to lot multiplier (0.3 - 2.0 range)
-    return max(0.3, min(2.0, 0.5 + half_kelly * 3.0))
+    # Convert Kelly fraction to lot multiplier (0.5 - 2.0 range)
+    return max(0.5, min(2.0, 0.5 + half_kelly * 3.0))
 
 
 def _calculate_lot_multiplier(
@@ -218,8 +218,8 @@ def _calculate_lot_multiplier(
     base_multipliers = {
         "aggressive": 1.5,
         "normal": 1.0,
-        "cautious": 0.7,
-        "defensive": 0.4,
+        "cautious": 0.8,
+        "defensive": 0.6,  # Was 0.4 - combined with confidence penalty created micro-trades
     }
     risk_mult = base_multipliers.get(risk_level, 1.0)
 
@@ -231,15 +231,15 @@ def _calculate_lot_multiplier(
     else:
         mult = risk_mult
 
-    # Confidence adjustment
+    # Confidence adjustment (softened to avoid micro-positions)
     if ai_confidence >= 80:
-        mult *= 1.2
+        mult *= 1.3
     elif ai_confidence >= 60:
-        mult *= 1.0
+        mult *= 1.1
     elif ai_confidence >= 40:
-        mult *= 0.8
+        mult *= 0.9
     else:
-        mult *= 0.5
+        mult *= 0.7  # Was 0.5 - too aggressive, created $5 trades
 
     # Volatility adjustment
     if analysis.volatility.volatility_regime == "extreme":
@@ -264,7 +264,7 @@ def _calculate_lot_multiplier(
         learned_mult = regime_stats.get("best_lot_multiplier", 1.0)
         mult = mult * 0.7 + learned_mult * 0.3
 
-    return max(0.3, min(2.0, mult))
+    return max(0.5, min(2.0, mult))
 
 
 def _calculate_tp_sl_multipliers(

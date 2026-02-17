@@ -21,10 +21,10 @@ logger = logging.getLogger(__name__)
 
 LEARNER_DB_PATH = Path("smart_learner.json")
 MAX_PATTERNS = 500
-MIN_SAMPLES_FOR_DECISION = 3    # Exact pattern: 3+ sample ile karar vermeye basla (hizli ogrenme)
-MIN_SAMPLES_FOR_BROAD = 3       # Broader patterns: 3+ sample yeterli
-MIN_SAMPLES_FOR_TREND_DIR = 5   # Broadest pattern: 5+ sample ile guvenilir
-MIN_WIN_RATE_FOR_TRADE = 0.45   # Require meaningful edge before taking a trade
+MIN_SAMPLES_FOR_DECISION = 5    # Exact pattern: 5+ sample ile karar vermeye basla
+MIN_SAMPLES_FOR_BROAD = 5       # Broader patterns: 5+ sample yeterli
+MIN_SAMPLES_FOR_TREND_DIR = 12  # Broadest pattern: 12+ sample - genis pattern az ornekle engellemesin
+MIN_WIN_RATE_FOR_TRADE = 0.38   # Allow trades with slight edge (38%+) to collect data
 ADAPTIVE_THRESHOLD_WINDOW = 20
 RECENCY_DECAY_FACTOR = 0.95     # Recent trades weighted more: 0.95^n decay per trade age
 

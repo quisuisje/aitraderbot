@@ -1,0 +1,37 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# GoldBotPython – Python 3.11 dependencies
+# Install with:  pip install -r requirements.txt
+# ─────────────────────────────────────────────────────────────────────────────
+
+# MetaTrader 5 official Python API
+MetaTrader5>=5.0.45
+
+# Qt5 desktop UI
+PyQt5>=5.15.9
+PyQt5-Qt5>=5.15.2
+PyQt5-sip>=12.12.1
+
+# Data / numerics
+numpy>=1.26.0
+pandas>=2.1.0
+
+# Technical analysis (pure Python, no compilation needed)
+pandas-ta>=0.3.14b0
+
+# Charts (optional but recommended – UI falls back gracefully without it)
+matplotlib>=3.8.0
+
+# Packaging to .exe
+pyinstaller>=6.3.0
+
+# Utilities
+pytz>=2024.1
+
+# Web interface (FastAPI + JWT auth)
+fastapi>=0.110.0
+uvicorn>=0.29.0
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+
+# AI – otomasyon analizörü (auto_analyzer.py)
+groq>=0.9.0

@@ -1,0 +1,1089 @@
+"""
+Trade manager for GoldBotPython.
+
+Runs in a QThread and orchestrates the full trading loop:
+1. Connect to MT5
+2. Fetch M1, M5, M15, H1 OHLCV data every 30 seconds
+3. Run multi-timeframe strategy
+4. Apply risk checks
+5. Place / manage orders  (including position pyramiding)
+6. Persist results to DB
+7. Emit Qt signals for UI updates
+
+Bug fixes:
+- None checks throughout
+- MT5 data fetch errors: log and continue, no crash
+- Thread safety: order placement uses mutex lock
+- WebSocket OSError WinError 121: silently handled
+- Config missing keys: use default values
+- Partial TP: tracking set prevents double-application
+- Clean thread shutdown on app close
+"""
+from __future__ import annotations
+
+import time
+import traceback
+import threading
+from datetime import datetime
+from typing import Optional, Dict, Any, Set
+
+import numpy as np
+
+from PyQt5.QtCore import QThread, pyqtSignal, QMutex, QMutexLocker
+
+from .mt5_connector import MT5Connector
+from .strategy import GoldStrategy, SignalResult, _bollinger, _ema, _rsi, _macd, _atr, _stochastic, _cci
+from .risk_manager import RiskManager
+from .database import Database
+from .bot_state import BotState
+from .logger import setup_logger, set_ui_log_callback
+
+log = setup_logger("TradeManager")
+
+
+def _safe_get(d: dict, *keys, default=None):
+    """Safely traverse nested dict with default fallback."""
+    cur = d
+    for k in keys:
+        if not isinstance(cur, dict):
+            return default
+        cur = cur.get(k, default)
+        if cur is None:
+            return default
+    return cur
+
+
+class TradeManager(QThread):
+    """
+    Worker thread that runs the trading loop.
+
+    Qt Signals emitted to the UI:
+    - status_update(dict)    : periodic account / position snapshot
+    - signal_detected(dict)  : strategy signal (may or may not trade)
+    - trade_opened(dict)     : new position opened
+    - trade_closed(dict)     : position closed
+    - error_occurred(str)    : error message
+    - log_message(str, str)  : (level, message) for the log panel
+    - connected(bool)        : MT5 connection state change
+    """
+
+    status_update   = pyqtSignal(dict)
+    signal_detected = pyqtSignal(dict)
+    trade_opened    = pyqtSignal(dict)
+    trade_closed    = pyqtSignal(dict)
+    error_occurred  = pyqtSignal(str)
+    log_message     = pyqtSignal(str, str)
+    connected       = pyqtSignal(bool)
+
+    POLL_SECONDS = 5      # Account/position update interval
+    STRATEGY_SECONDS = 5  # Strategy analysis interval (M1 scalping: 5s yeterli)
+
+    def __init__(self, config: dict, db: Database):
+        super().__init__()
+        self.config = config if config else {}
+        self.db = db
+        self._running = False
+        self._mutex = QMutex()
+        self._order_mutex = QMutex()  # separate lock for order execution
+
+        self.mt5      = MT5Connector(config)
+        self.strategy = GoldStrategy(config)
+        self.risk     = RiskManager(config)
+
+        trading = self.config.get("trading", {})
+
+        self._symbol  = trading.get("symbol", "XAUUSD")
+        self._magic   = int(trading.get("magic_number", 20240101))
+
+        # Pyramid settings
+        risk_cfg = self.config.get("risk", {})
+        self._pyramiding_enabled  = bool(risk_cfg.get("pyramiding_enabled", True))
+        self._pyramid_max_adds    = int(risk_cfg.get("pyramiding_max_additions", 2))
+        self._pyramid_score_min   = float(risk_cfg.get("pyramiding_min_score", 70.0))
+
+        self._last_bar_time: Optional[datetime] = None
+        self._open_trades: Dict[int, Dict[str, Any]] = {}   # ticket → meta
+        self._pyramid_counts: Dict[int, int] = {}            # ticket → times pyramided
+        self._pyramided_tickets: Set[int] = set()            # sub-position tickets opened by pyramiding
+        # Time exit tracking
+        self._open_times: Dict[int, datetime] = {}           # ticket → open datetime
+        self._time_exit_applied: Set[int] = set()            # tickets that have had TP reduced
+        self._time_exit_enabled = bool(risk_cfg.get("time_exit_enabled", True))
+        self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 10))
+        # Emergency close flag — set from main thread, consumed in run loop
+        self._emergency_event = threading.Event()
+        # Strategy timing
+        self._last_strategy_time: float = 0.0
+        # History sync timing (every 5 minutes)
+        self._last_history_sync: float = 0.0
+        self._history_sync_interval = 300.0  # 5 minutes
+        # Cached symbol info (refreshed each tick) — used by _manage_positions
+        self._sym_info: Dict[str, Any] = {}
+
+        # Register this instance's log_message signal as the UI log callback
+        # so that log.warning()/log.error() from any module also appear in the UI
+        set_ui_log_callback(self._ui_log_callback)
+
+    # ------------------------------------------------------------------
+    # Thread lifecycle
+    # ------------------------------------------------------------------
+
+    def run(self):
+        self._running = True
+        self._emit_log("INFO", "Trade manager started.")
+        self._connect()
+
+        # Sync today's MT5 history on startup
+        if self.mt5.is_connected:
+            try:
+                self._sync_mt5_history()
+            except Exception as exc:
+                self._emit_log("WARNING", f"Startup history sync failed: {exc}")
+
+        while self._running:
+            try:
+                # Emergency close requested from UI thread
+                if self._emergency_event.is_set():
+                    self._emergency_event.clear()
+                    try:
+                        closed = self.mt5.close_all_positions()
+                        self._emit_log("WARNING", f"Emergency close: {closed} positions closed.")
+                    except Exception as exc:
+                        self._emit_log("ERROR", f"Emergency close failed: {exc}")
+
+                if not self.mt5.is_connected:
+                    self._emit_log("WARNING", "MT5 disconnected, reconnecting…")
+                    self.connected.emit(False)
+                    time.sleep(5)
+                    self._connect()
+                    continue
+                self._tick()
+            except OSError as exc:
+                # Handle Windows WinError 121 (network/pipe issues) silently
+                if hasattr(exc, 'winerror') and exc.winerror == 121:
+                    log.debug(f"WebSocket WinError 121 (semaphore timeout) – ignored: {exc}")
+                else:
+                    self._emit_log("ERROR", f"OS error in loop: {exc}")
+                time.sleep(2)
+            except Exception as exc:
+                self._emit_log("ERROR", f"Loop error: {exc}")
+                self.error_occurred.emit(str(exc))
+                time.sleep(2)
+
+            time.sleep(self.POLL_SECONDS)
+
+        self.mt5.disconnect()
+        self._emit_log("INFO", "Trade manager stopped.")
+
+    def stop(self):
+        with QMutexLocker(self._mutex):
+            self._running = False
+
+    def reload_config(self, new_config: dict):
+        """Hot-reload configuration into all components (no restart required)."""
+        try:
+            self.config = new_config
+            trading = new_config.get("trading", {})
+            risk_cfg = new_config.get("risk", {})
+
+            self._symbol = trading.get("symbol", self._symbol)
+            self._magic  = int(trading.get("magic_number", self._magic))
+
+            self._pyramiding_enabled = bool(risk_cfg.get("pyramiding_enabled", True))
+            self._pyramid_max_adds   = int(risk_cfg.get("pyramiding_max_additions", 2))
+            self._pyramid_score_min  = float(risk_cfg.get("pyramiding_min_score", 70.0))
+
+            self._time_exit_enabled = bool(risk_cfg.get("time_exit_enabled", True))
+            self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 10))
+
+            self.strategy.reload_config(new_config)
+            self.risk.reload_config(new_config)
+            self._emit_log("INFO", "Config yeniden yüklendi — bot yeniden başlatılmadan güncellendi.")
+        except Exception as exc:
+            self._emit_log("ERROR", f"reload_config hatası: {exc}")
+
+    def emergency_close_all(self):
+        """Request emergency close from any thread; MT5 calls happen in the run loop."""
+        self._emergency_event.set()
+        self._emit_log("WARNING", "Emergency close requested — will execute on next loop.")
+
+    # ------------------------------------------------------------------
+    # Main trading tick
+    # ------------------------------------------------------------------
+
+    def _tick(self):
+        # 1. Account snapshot
+        try:
+            account = self.mt5.get_account_info()
+        except Exception as exc:
+            self._emit_log("ERROR", f"[Tick] MT5 hesap bilgisi alınamadı: {exc}")
+            account = None
+
+        if not account:
+            # Emit minimal status so UI isn't frozen when account fetch temporarily fails
+            try:
+                self.status_update.emit({
+                    "balance": 0.0, "equity": 0.0, "margin": 0.0, "free_margin": 0.0,
+                    "current_price": 0.0, "bid": 0.0, "ask": 0.0, "spread": 0.0,
+                    "open_positions": [], "daily_pnl": 0.0,
+                })
+            except Exception as exc:
+                log.debug(f"[Tick] status_update (empty) emit error: {exc}")
+            return
+
+        balance = float(account.get("balance", 0.0) or 0.0)
+        equity  = float(account.get("equity", 0.0) or 0.0)
+
+        # 2. Risk guards
+        self.risk.update_peak(equity)
+        try:
+            halt, reason = self.risk.check_daily_loss(balance)
+            if halt:
+                self._emit_log("WARNING", reason)
+                self.error_occurred.emit(reason)
+                return
+            halt, reason = self.risk.check_drawdown(equity)
+            if halt:
+                self._emit_log("WARNING", reason)
+                self.error_occurred.emit(reason)
+                return
+        except Exception as exc:
+            self._emit_log("ERROR", f"[Tick] Risk kontrolü hatası: {exc}")
+
+        # 3. Open positions
+        try:
+            positions = self.mt5.get_open_positions() or []
+        except Exception as exc:
+            self._emit_log("ERROR", f"[Tick] Açık pozisyonlar alınamadı: {exc}")
+            positions = []
+
+        try:
+            tick = self.mt5.get_tick()
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] Tick verisi alınamadı: {exc}")
+            tick = None
+
+        tick_dict     = tick if isinstance(tick, dict) else (tick._asdict() if tick else {})
+        bid           = float(tick_dict.get("bid", 0.0) or 0.0)
+        ask           = float(tick_dict.get("ask", 0.0) or 0.0)
+        current_price = bid if bid > 0 else 0.0
+
+        # 4. Manage existing positions (trailing, BE, partial close)
+        if tick and current_price > 0:
+            try:
+                self._manage_positions(positions, current_price)
+            except Exception as exc:
+                self._emit_log("ERROR", f"[Tick] Pozisyon yönetimi hatası: {exc}")
+
+        # Get symbol info + spread for status
+        try:
+            sym_info = self.mt5.get_symbol_info()
+            spread_pts = float(sym_info.get("spread", 0) or 0) if sym_info else 0.0
+        except Exception as exc:
+            log.debug(f"[Tick] get_symbol_info error: {exc}")
+            sym_info = None
+            spread_pts = 0.0
+
+        # Cache sym_info for use in _manage_positions
+        if sym_info:
+            self._sym_info = sym_info
+
+        # 4.5 Periodic MT5 history sync (every 5 minutes)
+        now_ts = time.time()
+        if now_ts - self._last_history_sync >= self._history_sync_interval:
+            try:
+                self._sync_mt5_history()
+            except Exception as exc:
+                log.debug(f"[Tick] history sync error: {exc}")
+
+        # 5. Emit UI status — every tick (5 s)
+        try:
+            self.status_update.emit({
+                "balance":        round(balance, 2),
+                "equity":         round(equity, 2),
+                "margin":         round(float(account.get("margin", 0.0) or 0.0), 2),
+                "free_margin":    round(float(account.get("margin_free", 0.0) or 0.0), 2),
+                "current_price":  round(current_price, 2),
+                "bid":            round(bid, 2),
+                "ask":            round(ask, 2),
+                "spread":         round(spread_pts, 1),
+                "open_positions": positions,
+                "daily_pnl":      self._calc_daily_pnl(positions, balance),
+            })
+        except Exception as exc:
+            log.debug(f"[Tick] status_update emit error: {exc}")
+
+        # 6. Fetch M5 data (always for strategy) + chart TF data
+        try:
+            df_m5 = self.mt5.get_ohlcv("M5", count=300)
+        except Exception as exc:
+            self._emit_log("ERROR", f"[Tick] M5 veri çekme hatası: {exc}")
+            df_m5 = None
+
+        if df_m5 is None or len(df_m5) == 0:
+            self._emit_log("WARNING", "[Tick] M5 verisi yok — bu tick analizi atlanıyor")
+            return
+
+        # Update chart data every tick using the requested chart timeframe
+        try:
+            chart_tf = BotState.get().get_chart_timeframe()
+            if chart_tf == "M5":
+                df_chart = df_m5
+            else:
+                df_chart = self.mt5.get_ohlcv(chart_tf, count=300)
+                if df_chart is None or len(df_chart) == 0:
+                    df_chart = df_m5
+                    chart_tf = "M5"
+            chart = self._compute_chart_data(df_chart)
+            if chart:
+                chart["timeframe"] = chart_tf
+                chart["positions"] = [
+                    {"price_open": p.get("price_open", 0),
+                     "sl": p.get("sl", 0),
+                     "tp": p.get("tp", 0),
+                     "type": p.get("type", 0)}
+                    for p in positions if p
+                ]
+                BotState.get().update_chart_data(chart)
+        except Exception as exc:
+            log.debug(f"[Tick] chart update error: {exc}")
+
+        # 7. Check if strategy should run (every 30 seconds)
+        now = time.time()
+        if now - self._last_strategy_time < self.STRATEGY_SECONDS:
+            try:
+                self._detect_closed_positions(positions)
+            except Exception as exc:
+                log.debug(f"[Tick] detect_closed error: {exc}")
+            return
+
+        self._last_strategy_time = now
+
+        # 8. Fetch all timeframes
+        try:
+            df_h1  = self.mt5.get_ohlcv("H1",  count=200)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] H1 veri çekme hatası: {exc}")
+            df_h1 = None
+        try:
+            df_m15 = self.mt5.get_ohlcv("M15", count=300)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] M15 veri çekme hatası: {exc}")
+            df_m15 = None
+        try:
+            df_m1  = self.mt5.get_ohlcv("M1",  count=200)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] M1 veri çekme hatası: {exc}")
+            df_m1 = None
+
+        if df_h1 is None:
+            log.warning("[Tick] H1 verisi yok")
+        if df_m15 is None:
+            log.warning("[Tick] M15 verisi yok")
+        if df_m1 is None:
+            log.warning("[Tick] M1 verisi yok")
+
+        # 9. Run multi-timeframe strategy (every STRATEGY_SECONDS)
+        _strategy_start = time.time()
+        try:
+            signal: SignalResult = self.strategy.analyze(
+                df_m5=df_m5, df_h1=df_h1, df_m1=df_m1, df_m15=df_m15,
+                spread=spread_pts,
+            )
+        except Exception as exc:
+            tb = traceback.format_exc()
+            self._emit_log("ERROR", f"[Tick] Strategy error: {exc}\n{tb}")
+            self.error_occurred.emit(str(exc))
+            self._detect_closed_positions(positions)
+            return
+        _signal_gen_time = time.time()
+        log.debug(f"[Strategy] Analiz süresi: {(_signal_gen_time - _strategy_start) * 1000:.1f}ms")
+
+        # Always emit signal for UI (even if no trade)
+        sig_dict = {
+            "direction":        signal.direction,
+            "strength":         signal.strength,
+            "total_score":      signal.total_score,
+            "timeframe_scores": signal.timeframe_scores,
+            "active_signals":   signal.active_signals,
+            "entry_price":      signal.entry_price,
+            "sl_price":         signal.sl_price,
+            "tp_price":         signal.tp_price,
+            "tp1_price":        signal.tp1_price,
+            "tp2_price":        signal.tp2_price,
+            "atr":              signal.atr,
+            "session_boost":    signal.session_boost,
+            "scalping_signal":  signal.scalping_signal,
+            "details":          signal.details,
+            "timestamp":        datetime.now().isoformat(),
+        }
+        try:
+            self.signal_detected.emit(sig_dict)
+        except Exception as exc:
+            log.debug(f"[Tick] signal_detected emit error: {exc}")
+
+        # Log signal to DB
+        try:
+            self.db.log_signal({
+                "timestamp":      sig_dict["timestamp"],
+                "symbol":         self._symbol,
+                "direction":      signal.direction or "",
+                "strength":       signal.total_score,
+                "active_signals": ",".join(signal.active_signals),
+                "entry_price":    signal.entry_price,
+                "sl_price":       signal.sl_price,
+                "tp_price":       signal.tp_price,
+                "atr":            signal.atr,
+                "traded":         0,
+            })
+        except Exception as exc:
+            log.debug(f"[Tick] DB log_signal error: {exc}")
+
+        if not signal.direction:
+            self._detect_closed_positions(positions)
+            return
+
+        # 10a. Regular entry — use order mutex to prevent double opens
+        ok, msg = self.risk.can_open_new_position(len(positions))
+        if ok:
+            with QMutexLocker(self._order_mutex):
+                # Signal freshness check: reject signals older than 3 seconds
+                signal_age = time.time() - _signal_gen_time
+                log.info(f"[Trade] Sinyal yaşı (işlem açmadan önce): {signal_age:.3f}s")
+                if signal_age > 3.0:
+                    log.warning(
+                        f"[Trade] Sinyal reddedildi: {signal_age:.1f}s > 3s limit — "
+                        f"yeni sinyal bekleniyor"
+                    )
+                    self._detect_closed_positions(positions)
+                    return
+
+                # Re-check inside lock to prevent race condition
+                try:
+                    current_positions = self.mt5.get_open_positions() or []
+                except Exception as exc:
+                    log.debug(f"[Trade] Kilit içi pozisyon sorgusu başarısız, mevcut liste kullanılıyor: {exc}")
+                    current_positions = positions
+                ok2, msg2 = self.risk.can_open_new_position(len(current_positions))
+                if ok2:
+                    log.info(f"[Trade] Placing {signal.direction} trade: "
+                             f"score={signal.total_score:.1f} "
+                             f"sl={signal.sl_price:.2f} tp1={signal.tp1_price:.2f} "
+                             f"spread={spread_pts:.1f} signal_age={signal_age:.3f}s")
+                    self._place_trade(signal, balance, sym_info)
+                else:
+                    log.info(f"[Trade] BLOCKED (post-lock): {msg2}")
+        # 10b. Pyramiding — add to existing profitable positions (skip sub-positions)
+        elif self._pyramiding_enabled and not self.risk.trading_halted:
+            for pos in positions:
+                if not pos:
+                    continue
+                ticket  = pos.get("ticket")
+                if ticket is None:
+                    continue
+                # Alt-pozisyonları (piramitleme ile açılanlar) döngüden hariç tut
+                if ticket in self._pyramided_tickets:
+                    continue
+                meta    = self._open_trades.get(ticket, {})
+                if meta.get("direction") != signal.direction:
+                    continue
+                adds_so_far = self._pyramid_counts.get(ticket, 0)
+                if adds_so_far >= self._pyramid_max_adds:
+                    continue
+                profit = float(pos.get("profit", 0.0) or 0.0)
+                if profit <= 0:
+                    continue
+                if signal.total_score < self._pyramid_score_min:
+                    continue
+                with QMutexLocker(self._order_mutex):
+                    self._pyramid_add(signal, balance, sym_info, ticket)
+        else:
+            log.info(f"[Trade] BLOCKED: {msg}")
+
+        # 10c. Detect closed positions
+        self._detect_closed_positions(positions)
+
+    # ------------------------------------------------------------------
+    # Trade execution helpers
+    # ------------------------------------------------------------------
+
+    def _place_trade(self, signal: SignalResult,
+                     balance: float, sym_info: Optional[dict]):
+        if sym_info is None:
+            sym_info = {}
+        contract_size = float(sym_info.get("trade_contract_size", 100.0) or 100.0)
+
+        # Dynamic pip_value: tick_value / tick_size * point
+        tick_value = float(sym_info.get("trade_tick_value", 1.0) or 1.0)
+        tick_size  = float(sym_info.get("trade_tick_size",  0.01) or 0.01)
+        point      = float(sym_info.get("point",            0.01) or 0.01)
+        pip_value  = (tick_value / tick_size * point) if tick_size > 0 else 1.0
+        volume_min = float(sym_info.get("volume_min", 0.01) or 0.01)
+        log.info(
+            f"[Trade] Sembol bilgisi: tick_value={tick_value:.4f} tick_size={tick_size:.5f} "
+            f"point={point:.5f} → pip_value={pip_value:.4f} volume_min={volume_min:.2f}"
+        )
+
+        lots = self.risk.calculate_lot_size(
+            balance=balance,
+            sl_distance_price=signal.sl_distance,
+            contract_size=contract_size,
+            pip_value=pip_value,
+        )
+        lots = max(0.01, lots)  # enforce minimum lot
+        # Use TP1 as the MT5 order TP (partial TP management handled in risk manager)
+        use_tp = signal.tp1_price if signal.tp1_price > 0 else signal.tp_price
+
+        try:
+            ok, result_msg, ticket = self.mt5.send_order(
+                order_type=signal.direction,
+                lots=lots,
+                sl=signal.sl_price,
+                tp=use_tp,
+                comment="GoldBot",
+                magic=self._magic,
+            )
+        except Exception as exc:
+            self._emit_log("ERROR", f"Order exception: {exc}")
+            return
+
+        if ok and ticket:
+            _open_dt = datetime.now()
+            self._open_trades[ticket] = {
+                "active_signals":  signal.active_signals,
+                "signal_strength": signal.total_score,
+                "open_time":       _open_dt.isoformat(),
+                "direction":       signal.direction,
+                "tp1_price":       signal.tp1_price,
+                "tp2_price":       signal.tp2_price,
+                "tp3_price":       signal.tp_price,
+                "partial_tp_stage": 0,
+                "original_mt5_tp": use_tp,
+                "open_price":      signal.entry_price,
+                "lots":            lots,
+                "sl":              signal.sl_price,
+                "tp":              use_tp,
+            }
+            self._open_times[ticket] = _open_dt
+            self._pyramid_counts[ticket] = 0
+            self.risk.register_position(ticket, lots)
+
+            # DB'ye açılış kaydı ekle
+            try:
+                self.db.upsert_trade_open({
+                    "ticket":          ticket,
+                    "symbol":          self._symbol,
+                    "direction":       signal.direction,
+                    "open_time":       _open_dt.isoformat(),
+                    "open_price":      signal.entry_price,
+                    "lots":            lots,
+                    "sl":              signal.sl_price,
+                    "tp":              use_tp,
+                    "active_signals":  ",".join(signal.active_signals),
+                    "signal_strength": signal.total_score,
+                    "comment":         "GoldBot",
+                    "source":          "bot",
+                })
+            except Exception as exc:
+                log.debug(f"DB upsert_trade_open error: {exc}")
+
+            try:
+                self.trade_opened.emit({
+                    "ticket":    ticket,
+                    "direction": signal.direction,
+                    "lots":      lots,
+                    "sl":        signal.sl_price,
+                    "tp":        use_tp,
+                    "price":     signal.entry_price,
+                    "signals":   signal.active_signals,
+                    "strength":  signal.total_score,
+                })
+            except Exception as exc:
+                log.debug(f"trade_opened emit error: {exc}")
+            self._emit_log(
+                "INFO",
+                f"TRADE OPENED: {signal.direction} ticket={ticket} "
+                f"lots={lots} sl={signal.sl_price:.2f} tp={use_tp:.2f} "
+                f"score={signal.total_score:.1f}"
+            )
+        else:
+            self._emit_log("ERROR", f"Order failed: {result_msg}")
+
+    def _pyramid_add(self, signal: SignalResult,
+                     balance: float, sym_info: Optional[dict],
+                     parent_ticket: int):
+        """Add a smaller lot to an already-profitable position direction."""
+        if sym_info is None:
+            sym_info = {}
+        contract_size = float(sym_info.get("trade_contract_size", 100.0) or 100.0)
+
+        # Dynamic pip_value
+        tick_value = float(sym_info.get("trade_tick_value", 1.0) or 1.0)
+        tick_size  = float(sym_info.get("trade_tick_size",  0.01) or 0.01)
+        point      = float(sym_info.get("point",            0.01) or 0.01)
+        pip_value  = (tick_value / tick_size * point) if tick_size > 0 else 1.0
+
+        # Use half the normal lot size for pyramiding
+        base_lots = self.risk.calculate_lot_size(
+            balance=balance,
+            sl_distance_price=signal.sl_distance,
+            contract_size=contract_size,
+            pip_value=pip_value,
+        )
+        lots = max(0.01, round(base_lots * 0.5, 2))
+
+        try:
+            ok, result_msg, ticket = self.mt5.send_order(
+                order_type=signal.direction,
+                lots=lots,
+                sl=signal.sl_price,
+                tp=signal.tp1_price if signal.tp1_price > 0 else signal.tp_price,
+                comment=f"GoldBot_Pyr_{parent_ticket}",
+                magic=self._magic,
+            )
+        except Exception as exc:
+            self._emit_log("WARNING", f"Pyramid order exception: {exc}")
+            return
+
+        if ok and ticket:
+            _open_dt = datetime.now()
+            pyramid_tp = signal.tp1_price if signal.tp1_price > 0 else signal.tp_price
+            self._pyramid_counts[parent_ticket] = (
+                self._pyramid_counts.get(parent_ticket, 0) + 1
+            )
+            self._pyramided_tickets.add(ticket)
+            self._open_trades[ticket] = {
+                "active_signals":  signal.active_signals,
+                "signal_strength": signal.total_score,
+                "open_time":       _open_dt.isoformat(),
+                "direction":       signal.direction,
+                "tp1_price":       signal.tp1_price,
+                "tp2_price":       signal.tp2_price,
+                "tp3_price":       signal.tp_price,
+                "partial_tp_stage": 0,
+                "pyramid_parent":  parent_ticket,
+                "original_mt5_tp": pyramid_tp,
+                "open_price":      signal.entry_price,
+                "lots":            lots,
+                "sl":              signal.sl_price,
+                "tp":              pyramid_tp,
+            }
+            self._open_times[ticket] = _open_dt
+            self._pyramid_counts[ticket] = 0
+
+            # DB'ye açılış kaydı ekle (pyramid)
+            try:
+                self.db.upsert_trade_open({
+                    "ticket":          ticket,
+                    "symbol":          self._symbol,
+                    "direction":       signal.direction,
+                    "open_time":       _open_dt.isoformat(),
+                    "open_price":      signal.entry_price,
+                    "lots":            lots,
+                    "sl":              signal.sl_price,
+                    "tp":              pyramid_tp,
+                    "active_signals":  ",".join(signal.active_signals),
+                    "signal_strength": signal.total_score,
+                    "comment":         f"GoldBot_Pyr_{parent_ticket}",
+                    "source":          "bot",
+                })
+            except Exception as exc:
+                log.debug(f"DB upsert_trade_open (pyramid) error: {exc}")
+
+            self._emit_log(
+                "INFO",
+                f"PYRAMID ADD: {signal.direction} ticket={ticket} "
+                f"lots={lots} parent={parent_ticket} score={signal.total_score:.1f}"
+            )
+        else:
+            self._emit_log("WARNING", f"Pyramid order failed: {result_msg}")
+
+    # ------------------------------------------------------------------
+    # Position management (trailing, BE, partial TP)
+    # ------------------------------------------------------------------
+
+    def _manage_positions(self, positions: list, current_price: float):
+        """Apply trailing stop, breakeven, and partial-TP for each position."""
+        atr = float(self.config.get("_last_atr", 0.0) or 0.0)
+        # Get volume_min from cached symbol info
+        volume_min = float(self._sym_info.get("volume_min", 0.01) or 0.01)
+
+        for pos in positions:
+            if not pos:
+                continue
+            ticket = pos.get("ticket")
+            if ticket is None:
+                continue
+            meta   = self._open_trades.get(ticket, {})
+
+            # Trailing stop
+            try:
+                new_sl = self.risk.calculate_trailing_stop(pos, current_price, atr)
+                if new_sl is not None:
+                    ok, _ = self.mt5.modify_position(ticket, sl=new_sl,
+                                                      tp=float(pos.get("tp", 0) or 0))
+                    if ok:
+                        self._emit_log("INFO",
+                                       f"Trailing SL: ticket={ticket} sl={new_sl:.2f}")
+            except Exception as exc:
+                log.debug(f"Trailing stop error ticket={ticket}: {exc}")
+
+            # Breakeven
+            try:
+                be_sl = self.risk.check_breakeven(pos, current_price)
+                if be_sl is not None:
+                    ok, _ = self.mt5.modify_position(ticket, sl=be_sl,
+                                                      tp=float(pos.get("tp", 0) or 0))
+                    if ok:
+                        self._emit_log("INFO",
+                                       f"Breakeven set: ticket={ticket} sl={be_sl:.2f}")
+            except Exception as exc:
+                log.debug(f"Breakeven error ticket={ticket}: {exc}")
+
+            # Partial TP (33 / 33 / 34 stages) — tracked per ticket to prevent double-apply
+            try:
+                stage = meta.get("partial_tp_stage", 0)
+                tp1   = float(meta.get("tp1_price", 0.0) or 0.0)
+                tp2   = float(meta.get("tp2_price", 0.0) or 0.0)
+
+                if stage == 0 and tp1 > 0:
+                    close_vol = self.risk.check_partial_tp(
+                        pos, current_price, tp1, stage=0, volume_min=volume_min)
+                    if close_vol is not None:
+                        ok, _ = self.mt5.close_position(ticket, lots=close_vol,
+                                                         comment="GoldBot TP1")
+                        if ok:
+                            # Tracking yalnızca başarılı close sonrası güncellenir
+                            self.risk.confirm_partial_tp(ticket, stage=0)
+                            meta["partial_tp_stage"] = 1
+                            self._emit_log("INFO",
+                                           f"TP1 33%: ticket={ticket} vol={close_vol}")
+                        else:
+                            self._emit_log("WARNING",
+                                           f"TP1 close başarısız: ticket={ticket} — sonraki tickte tekrar denenecek")
+                elif stage == 1 and tp2 > 0:
+                    close_vol = self.risk.check_partial_tp(
+                        pos, current_price, tp2, stage=1, volume_min=volume_min)
+                    if close_vol is not None:
+                        ok, _ = self.mt5.close_position(ticket, lots=close_vol,
+                                                         comment="GoldBot TP2")
+                        if ok:
+                            # Tracking yalnızca başarılı close sonrası güncellenir
+                            self.risk.confirm_partial_tp(ticket, stage=1)
+                            meta["partial_tp_stage"] = 2
+                            self._emit_log("INFO",
+                                           f"TP2 33%: ticket={ticket} vol={close_vol}")
+                        else:
+                            self._emit_log("WARNING",
+                                           f"TP2 close başarısız: ticket={ticket} — sonraki tickte tekrar denenecek")
+                # Stage 2: trailing (34 %) handled by trailing_stop above
+            except Exception as exc:
+                log.debug(f"Partial TP error ticket={ticket}: {exc}")
+
+            # Time exit: after time_exit_minutes, reduce TP to 50% of original
+            if self._time_exit_enabled and ticket not in self._time_exit_applied:
+                try:
+                    open_time = self._open_times.get(ticket)
+                    if open_time is not None:
+                        elapsed_minutes = (datetime.now() - open_time).total_seconds() / 60.0
+                        if elapsed_minutes >= self._time_exit_minutes:
+                            entry_price = float(pos.get("price_open", 0.0) or 0.0)
+                            original_tp = float(meta.get("original_mt5_tp", 0.0) or 0.0)
+                            if entry_price > 0 and original_tp > 0:
+                                new_tp = entry_price + (original_tp - entry_price) * 0.5
+                                new_tp = round(new_tp, 2)
+                                current_sl = float(pos.get("sl", 0.0) or 0.0)
+                                ok_te, _ = self.mt5.modify_position(ticket, sl=current_sl, tp=new_tp)
+                                if ok_te:
+                                    self._time_exit_applied.add(ticket)
+                                    self._emit_log(
+                                        "INFO",
+                                        f"TIME EXIT: ticket={ticket} 10dk doldu, "
+                                        f"TP %50ye düşürüldü: yeni_tp={new_tp:.2f}"
+                                    )
+                except Exception as exc:
+                    log.debug(f"Time exit error ticket={ticket}: {exc}")
+
+    def _detect_closed_positions(self, current_positions: list):
+        """Compare known open tickets; persist any that have closed."""
+        if not isinstance(current_positions, list):
+            return
+        current_tickets: Set[int] = {p["ticket"] for p in current_positions if p and "ticket" in p}
+        closed_tickets  = [t for t in list(self._open_trades.keys())
+                           if t not in current_tickets]
+
+        DEAL_ENTRY_OUT = 1  # MT5 DEAL_ENTRY_OUT sabit değeri
+
+        for ticket in closed_tickets:
+            meta = self._open_trades.pop(ticket, {})
+            self._pyramid_counts.pop(ticket, None)
+            self._pyramided_tickets.discard(ticket)
+            self._open_times.pop(ticket, None)
+            self._time_exit_applied.discard(ticket)
+            try:
+                self.risk.remove_ticket_tracking(ticket)
+            except Exception as exc:
+                log.debug(f"remove_ticket_tracking error ticket={ticket}: {exc}")
+
+            try:
+                deals = self.mt5.get_deal_history(days=1) or []
+                # Bu pozisyona ait tüm ENTRY_OUT (kapanış) deal'larını bul
+                out_deals = [
+                    d for d in deals
+                    if d and d.get("position_id") == ticket
+                    and d.get("entry") == DEAL_ENTRY_OUT
+                ]
+            except Exception as exc:
+                log.debug(f"get_deal_history error: {exc}")
+                out_deals = []
+
+            # Tüm kapanış deal'larının kârını topla
+            profit     = sum(float(d.get("profit", 0.0) or 0.0)     for d in out_deals)
+            swap       = sum(float(d.get("swap", 0.0) or 0.0)        for d in out_deals)
+            commission = sum(float(d.get("commission", 0.0) or 0.0)  for d in out_deals)
+            last_deal   = out_deals[-1] if out_deals else None
+            close_price = float(last_deal.get("price", 0.0) or 0.0)      if last_deal else 0.0
+            close_time  = last_deal.get("time", datetime.now().timestamp()) if last_deal else 0
+
+            close_time_iso = (datetime.fromtimestamp(close_time).isoformat()
+                              if isinstance(close_time, (int, float)) and close_time > 0
+                              else datetime.now().isoformat())
+            net_profit = profit + swap + commission
+
+            # Determine close_reason from comment or deal type
+            if out_deals:
+                last_comment = str(last_deal.get("comment", "") or "")
+                if "TP" in last_comment.upper():
+                    close_reason = "TP"
+                elif "SL" in last_comment.upper():
+                    close_reason = "SL"
+                elif "TIME" in last_comment.upper():
+                    close_reason = "TIME_EXIT"
+                else:
+                    close_reason = "MANUAL"
+            else:
+                close_reason = "UNKNOWN"
+
+            trade_record = {
+                "ticket":          ticket,
+                "symbol":          self._symbol,
+                "direction":       meta.get("direction", ""),
+                "open_time":       meta.get("open_time", ""),
+                "close_time":      close_time_iso,
+                "open_price":      float(meta.get("open_price", 0.0) or 0.0),
+                "close_price":     close_price,
+                "lots":            float(meta.get("lots", 0.0) or 0.0),
+                "sl":              float(meta.get("sl", 0.0) or 0.0),
+                "tp":              float(meta.get("tp", 0.0) or 0.0),
+                "profit":          profit,
+                "swap":            swap,
+                "commission":      commission,
+                "net_profit":      net_profit,
+                "active_signals":  ",".join(meta.get("active_signals", []) or []),
+                "signal_strength": meta.get("signal_strength", 0.0),
+                "comment":         f"GoldBot|{close_reason}",
+                "source":          "bot",
+            }
+            try:
+                # Try to update the existing open record; fall back to full insert
+                updated = self.db.close_trade(ticket, {
+                    "close_time":  close_time_iso,
+                    "close_price": close_price,
+                    "profit":      profit,
+                    "swap":        swap,
+                    "commission":  commission,
+                    "net_profit":  net_profit,
+                    "comment":     f"GoldBot|{close_reason}",
+                })
+                if not updated:
+                    self.db.insert_trade(trade_record)
+                self.trade_closed.emit(trade_record)
+            except Exception as exc:
+                self._emit_log("ERROR", f"DB close_trade / trade_closed emit hatası ticket={ticket}: {exc}")
+                try:
+                    self.db.insert_trade(trade_record)
+                except Exception as exc2:
+                    self._emit_log("ERROR", f"DB insert_trade fallback hatası ticket={ticket}: {exc2}")
+            lvl = "INFO" if profit >= 0 else "WARNING"
+            self._emit_log(
+                lvl,
+                f"TRADE CLOSED: ticket={ticket} direction={meta.get('direction','')} "
+                f"profit={profit:.2f} net={net_profit:.2f} reason={close_reason}"
+            )
+
+    # ------------------------------------------------------------------
+    # MT5 History Sync
+    # ------------------------------------------------------------------
+
+    def _sync_mt5_history(self):
+        """Fetch today's MT5 deals and sync them into the local database."""
+        if not self.mt5.is_connected:
+            return
+        try:
+            deals = self.mt5.get_today_deals()
+            if deals:
+                synced = self.db.sync_mt5_deals(deals, bot_magic=self._magic)
+                self._emit_log("INFO", f"MT5 geçmiş senkronizasyonu: {synced} işlem güncellendi.")
+            self._last_history_sync = time.time()
+        except Exception as exc:
+            self._emit_log("WARNING", f"MT5 geçmiş senkronizasyonu başarısız: {exc}")
+            self._last_history_sync = time.time()
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _compute_chart_data(self, df: "pd.DataFrame") -> dict:
+        """Compute last-100-bar OHLCV + indicators for the chart."""
+        if df is None or len(df) < 50:
+            return {}
+        try:
+            strat = self.config.get("strategy", {})
+            bb_cfg    = strat.get("bollinger", {})
+            ema_cfg   = strat.get("ema", {})
+            rsi_cfg   = strat.get("rsi", {})
+            macd_cfg  = strat.get("macd", {})
+            stoch_cfg = strat.get("stochastic", {})
+            cci_cfg   = strat.get("cci", {})
+            atr_cfg   = strat.get("atr", {})
+
+            # ── Önce tüm df üzerinden indikatörleri hesapla ──────────────
+            close_full = df["close"]
+
+            bb_upper_f, bb_mid_f, bb_lower_f = _bollinger(
+                close_full,
+                int(bb_cfg.get("period", 20)),
+                float(bb_cfg.get("deviation", 2.0)),
+            )
+            ema9_f   = _ema(close_full, int(ema_cfg.get("fast", 9)))
+            ema21_f  = _ema(close_full, int(ema_cfg.get("medium", 21)))
+            ema50_f  = _ema(close_full, int(ema_cfg.get("slow", 50)))
+            rsi_f    = _rsi(close_full, int(rsi_cfg.get("period", 14)))
+            ml_f, ms_f, mh_f = _macd(
+                close_full,
+                int(macd_cfg.get("fast", 12)),
+                int(macd_cfg.get("slow", 26)),
+                int(macd_cfg.get("signal", 9)),
+            )
+            stoch_k_f, stoch_d_f = _stochastic(
+                df,
+                int(stoch_cfg.get("k_period", 14)),
+                int(stoch_cfg.get("d_period", 3)),
+                int(stoch_cfg.get("slowing", 3)),
+            )
+            cci_f = _cci(df, int(cci_cfg.get("period", 20)))
+            atr_f = _atr(df, int(atr_cfg.get("period", 14)))
+
+            # ── Son adımda son 100 mumu al ────────────────────────────────
+            n = min(100, len(df))
+            df100 = df.iloc[-n:].copy()
+
+            bb_upper  = bb_upper_f.iloc[-n:]
+            bb_mid    = bb_mid_f.iloc[-n:]
+            bb_lower  = bb_lower_f.iloc[-n:]
+            ema9_s    = ema9_f.iloc[-n:]
+            ema21_s   = ema21_f.iloc[-n:]
+            ema50_s   = ema50_f.iloc[-n:]
+            rsi_s     = rsi_f.iloc[-n:]
+            ml        = ml_f.iloc[-n:]
+            ms        = ms_f.iloc[-n:]
+            mh        = mh_f.iloc[-n:]
+            stoch_k_s = stoch_k_f.iloc[-n:]
+            stoch_d_s = stoch_d_f.iloc[-n:]
+            cci_s     = cci_f.iloc[-n:]
+            atr_s     = atr_f.iloc[-n:]
+
+            def to_list(series):
+                return [
+                    round(float(v), 5) if not (isinstance(v, float) and np.isnan(v)) else None
+                    for v in series.values
+                ]
+
+            candles = []
+            for idx, row in df100.iterrows():
+                ts = int(idx.timestamp())
+                candles.append([
+                    ts,
+                    round(float(row["open"]),  5),
+                    round(float(row["high"]),  5),
+                    round(float(row["low"]),   5),
+                    round(float(row["close"]), 5),
+                    int(row.get("tick_volume", 0) or 0),
+                ])
+
+            return {
+                "candles":     candles,
+                "bb_upper":    to_list(bb_upper),
+                "bb_mid":      to_list(bb_mid),
+                "bb_lower":    to_list(bb_lower),
+                "ema9":        to_list(ema9_s),
+                "ema21":       to_list(ema21_s),
+                "ema50":       to_list(ema50_s),
+                "rsi":         to_list(rsi_s),
+                "macd_line":   to_list(ml),
+                "macd_signal": to_list(ms),
+                "macd_hist":   to_list(mh),
+                "stoch_k":     to_list(stoch_k_s),
+                "stoch_d":     to_list(stoch_d_s),
+                "cci":         to_list(cci_s),
+                "atr":         to_list(atr_s),
+            }
+        except Exception as exc:
+            log.debug(f"Chart data error: {exc}")
+            return {}
+
+    def _calc_daily_pnl(self, positions: list, balance: float) -> float:
+        try:
+            today_trades = self.db.get_daily_trades() or []
+            closed_pnl   = sum(float(t.get("net_profit", 0.0) or 0.0) for t in today_trades if t)
+            floating     = sum(float(p.get("profit", 0.0) or 0.0) for p in positions if p)
+            return round(closed_pnl + floating, 2)
+        except Exception as exc:
+            log.debug(f"_calc_daily_pnl error: {exc}")
+            return 0.0
+
+    def _connect(self):
+        try:
+            ok, msg = self.mt5.connect()
+        except Exception as exc:
+            ok, msg = False, str(exc)
+
+        if ok:
+            try:
+                account = self.mt5.get_account_info()
+                if account:
+                    self.risk.reset_daily(float(account.get("balance", 0.0) or 0.0))
+            except Exception as exc:
+                self._emit_log("WARNING", f"Bağlantı sonrası hesap bilgisi alınamadı: {exc}")
+            self.connected.emit(True)
+            self._emit_log("INFO", f"MT5 connected: {msg}")
+        else:
+            self.connected.emit(False)
+            self._emit_log("ERROR", f"MT5 connection failed: {msg}")
+            self.error_occurred.emit(msg)
+
+    def _ui_log_callback(self, level: str, message: str):
+        """Callback registered with logger.py so that log.error()/log.warning()
+        from any module (e.g. strategy.py) also appear in the UI log panel.
+        Avoids duplicating messages that already went through _emit_log().
+        """
+        # _emit_log already calls log.log() which would re-trigger this callback
+        # for messages it emits itself, so skip those by checking the call origin.
+        # We only forward here; _emit_log handles its own UI emit directly.
+        try:
+            self.log_message.emit(level, message)
+        except Exception as exc:
+            # Sinyal bağlantısı kopuksa veya Qt nesnesi silinmişse sessizce geç;
+            # burada log yazmak döngüye girer.
+            log.debug(f"_ui_log_callback emit hatası: {exc}")
+
+    def _emit_log(self, level: str, message: str):
+        log.log(
+            {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}.get(level, 20),
+            message,
+        )
+        try:
+            self.log_message.emit(level, message)
+        except Exception as exc:
+            # Qt sinyal emit hatası — dosyaya debug olarak kaydet, döngü yaratmamak için pass
+            log.debug(f"_emit_log signal emit hatası: {exc}")

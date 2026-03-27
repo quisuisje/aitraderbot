@@ -1,0 +1,121 @@
+{
+  "mt5": {
+    "login": 0,
+    "password": "",
+    "server": "",
+    "timeout": 10000
+  },
+  "trading": {
+    "symbol": "GOLD",
+    "lot_mode": "risk",
+    "fixed_lot": 0.01,
+    "risk_percent": 1.0,
+    "max_open_positions": 3,
+    "max_lot": 5.0,
+    "magic_number": 20240101
+  },
+  "strategy": {
+    "timeframe": "M5",
+    "trend_timeframe": "H1",
+    "min_signals_required": 2,
+    "signal_score_threshold": 35,
+    "scalping_mode": true,
+    "max_sl_pips": 30,
+    "min_rr": 2.0,
+    "strategy_interval_seconds": 5,
+    "bollinger": {
+      "period": 20,
+      "deviation": 2.0
+    },
+    "ema": {
+      "fast": 9,
+      "medium": 21,
+      "slow": 50
+    },
+    "rsi": {
+      "period": 14,
+      "overbought": 65,
+      "oversold": 35,
+      "entry_low": 35,
+      "entry_high": 65
+    },
+    "macd": {
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+    },
+    "stochastic": {
+      "k_period": 14,
+      "d_period": 3,
+      "slowing": 3,
+      "overbought": 80,
+      "oversold": 20
+    },
+    "atr": {
+      "period": 14,
+      "sl_multiplier": 2.2,
+      "tp_multiplier": 4.4
+    },
+    "cci": {
+      "period": 20,
+      "overbought": 100,
+      "oversold": -100
+    },
+    "volatility_filter": {
+      "min_atr": 0.0
+    },
+    "spread_filter": {
+      "max_spread_points": 35
+    },
+    "smart_sl": {
+      "enabled": true,
+      "lookback": 20
+    },
+    "volume_spike_multiplier": 1.5
+  },
+  "risk": {
+    "daily_loss_limit_enabled": true,
+    "daily_loss_limit_percent": 3.0,
+    "drawdown_protection_percent": 5.0,
+    "trailing_stop_enabled": true,
+    "trailing_stop_atr_multiplier": 1.0,
+    "breakeven_enabled": true,
+    "breakeven_trigger_percent": 50.0,
+    "partial_close_enabled": true,
+    "partial_close_percent": 50.0,
+    "partial_close_trigger_percent": 50.0,
+    "partial_tp_levels": [33, 33, 34],
+    "pyramiding_enabled": true,
+    "pyramiding_max_additions": 2,
+    "pyramiding_min_score": 70.0,
+    "time_exit_enabled": true,
+    "time_exit_minutes": 10
+  },
+  "filters": {
+    "london_start": "08:00",
+    "london_end": "09:00",
+    "ny_start": "13:00",
+    "ny_end": "14:00",
+    "asia_start": "00:00",
+    "asia_end": "08:00",
+    "london_ny_session_start": "15:30",
+    "london_ny_session_end": "19:00",
+    "session_boost_enabled": true,
+    "session_boost_multiplier": 1.5,
+    "news_filter_enabled": false,
+    "news_filter_minutes_before": 30,
+    "news_filter_minutes_after": 15,
+    "news_times": []
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "logs/goldbot.log",
+    "max_size_mb": 50
+  },
+  "web": {
+    "enabled": true,
+    "port": 8080,
+    "password": "CHANGE_ME_BEFORE_USE",
+    "jwt_secret": "CHANGE_ME_USE_A_LONG_RANDOM_SECRET_KEY"
+  }
+}

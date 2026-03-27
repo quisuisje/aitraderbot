@@ -1,0 +1,842 @@
+"""
+Trend-Follow + Momentum Strategy for GoldBotPython.
+
+3-Step Entry Logic:
+  Step 1 — H1 Trend (hard filter):
+      EMA50 hesapla; fiyat üzerindeyse BUY, altındaysa SELL.
+      Belirlenen yönün dışında KESİNLİKLE işlem açılmaz.
+
+  Step 2 — M5 Entry Conditions (tümü sağlanmalı):
+      BUY için:
+        • RSI 35 üzerinde (aşırı satım bölgesinde değil)
+        • MACD histogram pozitif VEYA sıfırı yukarı kesiyor
+        • Fiyat BB orta bandının üzerinde
+        • EMA9 > EMA21
+      SELL için:
+        • RSI 65 altında (aşırı alım bölgesinde değil)
+        • MACD histogram negatif VEYA sıfırı aşağı kesiyor
+        • Fiyat BB orta bandının altında
+        • EMA9 < EMA21
+
+  Step 3 — M1 Trigger (dual condition — biri yeterli):
+      BUY için:  close > prev_high  VEYA  (close > prev_close AND RSI > 50 AND MACD hist > 0)
+      SELL için: close < prev_low   VEYA  (close < prev_close AND RSI < 50 AND MACD hist < 0)
+      Log'da hangi koşulun (A/B/A+B) tetiklendiği belirtilir.
+
+SL: Swing tabanlı (ATR destekli).
+TP: SL mesafesinin 2 katı (1:2 RR).
+"""
+from __future__ import annotations
+
+import traceback
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Dict, List, Optional, Any, Tuple
+
+import numpy as np
+import pandas as pd
+
+from .logger import setup_logger
+
+log = setup_logger("Strategy")
+
+
+# ---------------------------------------------------------------------------
+# Data containers
+# ---------------------------------------------------------------------------
+
+@dataclass
+class SignalResult:
+    """Signal produced by the trend-follow strategy engine."""
+    direction: Optional[str] = None        # "BUY", "SELL", or None
+    strength: float = 0.0                  # 0-100 (100 = all conditions met)
+    active_signals: List[str] = field(default_factory=list)
+    atr: float = 0.0
+    sl_distance: float = 0.0
+    tp_distance: float = 0.0
+    entry_price: float = 0.0
+    sl_price: float = 0.0
+    tp_price: float = 0.0
+    details: Dict[str, Any] = field(default_factory=dict)
+
+    # Kept for UI/DB compatibility
+    total_score: float = 0.0
+    timeframe_scores: Dict[str, float] = field(default_factory=dict)
+    session_boost: bool = False
+    scalping_signal: bool = False
+    swing_sl: float = 0.0
+    tp1_price: float = 0.0
+    tp2_price: float = 0.0
+
+    # Per-timeframe scores for dashboard progress bars
+    h1_score: float = 0.0    # 0-40
+    m15_score: float = 0.0   # 0-30
+    m5_score: float = 0.0    # 0-20
+    m1_score: float = 0.0    # 0-10
+
+
+# ---------------------------------------------------------------------------
+# Indicator helpers
+# ---------------------------------------------------------------------------
+
+def _ema(series: pd.Series, period: int) -> pd.Series:
+    return series.ewm(span=period, adjust=False).mean()
+
+
+def _sma(series: pd.Series, period: int) -> pd.Series:
+    return series.rolling(period).mean()
+
+
+def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
+    delta = series.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    return 100 - (100 / (1 + rs))
+
+
+def _macd(series: pd.Series, fast: int = 12, slow: int = 26,
+          signal: int = 9) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    ema_fast = _ema(series, fast)
+    ema_slow = _ema(series, slow)
+    macd_line = ema_fast - ema_slow
+    signal_line = _ema(macd_line, signal)
+    histogram = macd_line - signal_line
+    return macd_line, signal_line, histogram
+
+
+def _atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    high = df["high"]
+    low = df["low"]
+    prev_close = df["close"].shift(1)
+    tr = pd.concat([
+        high - low,
+        (high - prev_close).abs(),
+        (low - prev_close).abs(),
+    ], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / period, adjust=False).mean()
+
+
+def _bollinger(series: pd.Series, period: int = 20,
+               dev: float = 2.0) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    mid = _sma(series, period)
+    std = series.rolling(period).std()
+    return mid + dev * std, mid, mid - dev * std
+
+
+def _stochastic(df: pd.DataFrame, k_period: int = 14,
+                d_period: int = 3,
+                slowing: int = 3) -> Tuple[pd.Series, pd.Series]:
+    """Stochastic oscillator: returns (%K, %D)."""
+    low_min  = df["low"].rolling(k_period).min()
+    high_max = df["high"].rolling(k_period).max()
+    denom = high_max - low_min
+    denom = denom.replace(0, np.nan)
+    raw_k = (df["close"] - low_min) / denom * 100
+    k = raw_k.rolling(slowing).mean()  # smoothed %K
+    d = k.rolling(d_period).mean()     # signal %D
+    return k, d
+
+
+def _cci(df: pd.DataFrame, period: int = 20) -> pd.Series:
+    """Commodity Channel Index."""
+    tp  = (df["high"] + df["low"] + df["close"]) / 3
+    sma = tp.rolling(period).mean()
+    mad = tp.rolling(period).apply(lambda x: np.mean(np.abs(x - x.mean())), raw=True)
+    mad = mad.replace(0, np.nan)
+    return (tp - sma) / (0.015 * mad)
+
+
+def _bb_squeeze(series: pd.Series, period: int = 20,
+                dev: float = 2.0) -> Tuple[bool, bool]:
+    """
+    Bollinger Band squeeze detector.
+
+    Returns:
+        (in_squeeze, expanding_from_squeeze)
+        in_squeeze:              current width is at/near the rolling minimum
+        expanding_from_squeeze:  previous bar was in squeeze, current bar is widening
+    """
+    upper, mid, lower = _bollinger(series, period, dev)
+    width = upper - lower
+
+    min_len = period + 5
+    if len(width) < min_len or float(width.iloc[-1]) == 0:
+        return False, False
+
+    cur_width  = float(width.iloc[-1])
+    prev_width = float(width.iloc[-2])
+    rolling_min = float(width.iloc[-period:].min())
+
+    # Squeeze: current width within 10 % of the rolling minimum
+    in_squeeze = cur_width <= rolling_min * 1.10
+
+    # Expanding: previous bar was squeezed, current bar is widening (≥2 %)
+    prev_in_squeeze = prev_width <= rolling_min * 1.15
+    expanding = prev_in_squeeze and (cur_width > prev_width * 1.02)
+
+    return in_squeeze, expanding
+
+
+def _swing_low(df: pd.DataFrame, lookback: int = 20) -> float:
+    """Highest swing low within the last *lookback* bars."""
+    lows = df["low"].values[-lookback:]
+    swings = [
+        float(lows[i])
+        for i in range(1, len(lows) - 1)
+        if lows[i] < lows[i - 1] and lows[i] < lows[i + 1]
+    ]
+    if swings:
+        return max(swings)
+    return float(lows.min())
+
+
+def _swing_high(df: pd.DataFrame, lookback: int = 20) -> float:
+    """Lowest swing high within the last *lookback* bars."""
+    highs = df["high"].values[-lookback:]
+    swings = [
+        float(highs[i])
+        for i in range(1, len(highs) - 1)
+        if highs[i] > highs[i - 1] and highs[i] > highs[i + 1]
+    ]
+    if swings:
+        return min(swings)
+    return float(highs.max())
+
+
+# ---------------------------------------------------------------------------
+# Main Strategy Engine
+# ---------------------------------------------------------------------------
+
+class GoldStrategy:
+    """
+    Trend-Follow + Momentum strategy for XAUUSD.
+
+    Entry only in H1 EMA50 trend direction.
+    M5 conditions must ALL pass before waiting for M1 trigger candle.
+    """
+
+    MIN_BARS_H1 = 60   # enough for EMA50
+    MIN_BARS_M5 = 35   # enough for EMA21 + BB20 + MACD
+    MIN_BARS_M1 = 5    # need at least 2 closed candles
+
+    def __init__(self, config: dict):
+        self.config = config or {}
+        self._load_params()
+        self._prev_tf_scores: Dict[str, float] = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
+
+    def _load_params(self):
+        """Load/reload all parameters from self.config."""
+        strat = self.config.get("strategy", {})
+        rsi_cfg = strat.get("rsi", {})
+
+        self.ema_trend     = int(strat.get("ema", {}).get("slow", 50))   # H1 trend EMA
+        self.ema_fast      = int(strat.get("ema", {}).get("fast", 9))
+        self.ema_medium    = int(strat.get("ema", {}).get("medium", 21))
+        self.rsi_period    = int(rsi_cfg.get("period", 14))
+        # Entry RSI bounds: BUY için RSI > rsi_low, SELL için RSI < rsi_high
+        self.rsi_low       = int(rsi_cfg.get("entry_low", 35))
+        self.rsi_high      = int(rsi_cfg.get("entry_high", 65))
+        self.macd_fast     = int(strat.get("macd", {}).get("fast", 12))
+        self.macd_slow     = int(strat.get("macd", {}).get("slow", 26))
+        self.macd_signal   = int(strat.get("macd", {}).get("signal", 9))
+        self.bb_period     = int(strat.get("bollinger", {}).get("period", 20))
+        self.bb_dev        = float(strat.get("bollinger", {}).get("deviation", 2.0))
+        self.atr_period    = int(strat.get("atr", {}).get("period", 14))
+        self.atr_sl_mult   = float(strat.get("atr", {}).get("sl_multiplier", 2.2))
+        self.rr_ratio      = float(strat.get("min_rr", 2.0))
+        self.sl_lookback   = int(strat.get("smart_sl", {}).get("lookback", 20))
+
+        sf = strat.get("spread_filter", {})
+        self.max_spread    = float(sf.get("max_spread_points", 150))
+
+    def reload_config(self, config: dict):
+        """Hot-reload all strategy parameters without restarting."""
+        self.config = config or {}
+        self._load_params()
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def analyze(self,
+                df_m5: pd.DataFrame,
+                df_h1: Optional[pd.DataFrame] = None,
+                df_m1: Optional[pd.DataFrame] = None,
+                df_m15: Optional[pd.DataFrame] = None,   # kept for signature compat
+                spread: float = 0.0,
+                mt5_atr: float = 0.0) -> SignalResult:
+        """
+        Run 3-step strategy analysis.
+
+        Returns SignalResult with direction set only when ALL 3 steps pass.
+        Never raises — catches all exceptions, logs them, and returns an empty SignalResult.
+        """
+        try:
+            return self._analyze_inner(
+                df_m5=df_m5, df_h1=df_h1, df_m1=df_m1, df_m15=df_m15,
+                spread=spread, mt5_atr=mt5_atr,
+            )
+        except Exception as exc:
+            tb = traceback.format_exc()
+            log.error(
+                f"[Strategy] Beklenmeyen hata — analiz iptal edildi: {exc}\n{tb}"
+            )
+            result = SignalResult()
+            result.details["error"] = str(exc)
+            result.details["traceback"] = tb
+            return result
+
+    def _analyze_inner(self,
+                       df_m5: pd.DataFrame,
+                       df_h1=None,
+                       df_m1=None,
+                       df_m15=None,
+                       spread: float = 0.0,
+                       mt5_atr: float = 0.0) -> SignalResult:
+        """Internal implementation — called by analyze() which handles all exceptions."""
+        result = SignalResult()
+
+        # --- Basic data guard ---
+        if df_m5 is None or len(df_m5) < self.MIN_BARS_M5:
+            bars = len(df_m5) if df_m5 is not None else 0
+            log.info(f"[Strategy] NO SIGNAL — insufficient M5 bars: {bars} < {self.MIN_BARS_M5}")
+            result.details["filter_reason"] = "Not enough M5 bars"
+            return result
+
+        current_price = float(df_m5["close"].iloc[-1])
+        result.entry_price = round(current_price, 5)
+
+        # --- Spread filter ---
+        if spread > 0 and spread > self.max_spread:
+            log.info(f"[Strategy] SPREAD BLOCKED: {spread:.0f} > {self.max_spread:.0f}")
+            result.details["filter_reason"] = f"Spread too high: {spread:.0f}"
+            return result
+
+        # --- ATR: MT5'ten gelen değer önceliklidir; yoksa lokal hesaplamaya fallback ---
+        atr_series = _atr(df_m5, self.atr_period)
+        local_atr = float(atr_series.iloc[-1])
+
+        if mt5_atr > 0:
+            current_atr = mt5_atr
+            log.debug(f"[Strategy] ATR: MT5 kaynaklı kullanılıyor ({mt5_atr:.5f})")
+        elif not np.isnan(local_atr) and local_atr > 0:
+            current_atr = local_atr
+            log.debug(f"[Strategy] ATR: lokal hesaplama kullanılıyor ({local_atr:.5f})")
+        else:
+            log.warning("[Strategy] ATR unavailable (MT5 ve lokal ikisi de geçersiz)")
+            result.details["filter_reason"] = "ATR unavailable"
+            return result
+
+        result.atr = round(current_atr, 5)
+        if self.config:
+            self.config["_last_atr"] = current_atr
+
+        # ------------------------------------------------------------------
+        # STEP 1 — H1 Trend hard filter (EMA50 position only)
+        # ------------------------------------------------------------------
+        h1_trend, h1_rsi_bonus = self._h1_trend(df_h1)
+        if h1_trend is None:
+            log.info("[Strategy] NO SIGNAL — H1 trend undetermined (veri yetersiz)")
+            result.details["filter_reason"] = "H1 trend undetermined — insufficient data"
+            result.timeframe_scores = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
+            return result
+
+        log.info(f"[Step1] H1 trend = {h1_trend} (EMA50 pozisyonu onaylandı, RSI bonus={h1_rsi_bonus:+.0f})")
+
+        # H1 skoru: EMA50 baz 30 puan + RSI bonus = maks. 40
+        h1_score = 30.0 + h1_rsi_bonus
+        result.h1_score = h1_score
+        self._prev_tf_scores["H1"] = h1_score
+
+        # M15 skoru: 0-30 puan (H1 trend yönüne göre bağımsız hesaplanır)
+        if df_m15 is not None and len(df_m15) > 0:
+            m15_score = self._m15_score(df_m15, h1_trend)
+            self._prev_tf_scores["M15"] = m15_score
+        else:
+            log.warning("[Strategy] M15 verisi boş — önceki skor kullanılıyor")
+            m15_score = self._prev_tf_scores.get("M15", 0.0)
+        result.m15_score = m15_score
+
+        # ------------------------------------------------------------------
+        # STEP 2 — M5 Entry Conditions (all must pass)
+        # ------------------------------------------------------------------
+        m5_ok, m5_signals, m5_details = self._m5_conditions(df_m5, h1_trend)
+        if m5_ok:
+            log.info("[Step2] M5 conditions PASS ✓ → Step3 M1 trigger kontrol ediliyor...")
+        else:
+            fail_reasons = m5_details.get('m5_failed', [])
+            if len(fail_reasons) > 0:
+                log.info(f"[Step2] M5 conditions FAIL ✗ — başarısız: {fail_reasons}")
+            else:
+                log.info("[Step2] M5 conditions FAIL ✗ — nedenler belirlenemedi")
+
+        m5_pass_count = m5_details.get("m5_main_pass_count", 0)
+        m5_score = m5_pass_count * 5.0  # maks. 20 (4 koşul × 5 puan)
+        result.m5_score = m5_score
+        self._prev_tf_scores["M5"] = m5_score
+        result.timeframe_scores = {
+            "H1":  h1_score,
+            "M15": m15_score,
+            "M5":  m5_score,
+            "M1":  0.0,
+        }
+        result.details.update({
+            "h1_trend": h1_trend,
+            "m5_pass":  m5_ok,
+            "m5_signals": m5_signals,
+            **m5_details,
+        })
+
+        if not m5_ok:
+            reason = f"M5 conditions not met for {h1_trend}: {m5_signals}"
+            result.details["filter_reason"] = reason
+            result.total_score = h1_score + m15_score + m5_score
+            result.strength    = result.total_score
+            result.active_signals = [f"H1_{h1_trend}"] + m5_signals
+            return result
+
+        # ------------------------------------------------------------------
+        # STEP 3 — M1 Trigger (breakout of previous candle)
+        # ------------------------------------------------------------------
+        m1_ok, m1_detail = self._m1_trigger(df_m1, h1_trend)
+        log.info(f"[Step3] M1 trigger {'PASS' if m1_ok else 'FAIL'}: {m1_detail}")
+
+        m1_score = 10.0 if m1_ok else 0.0
+        result.timeframe_scores["M1"] = m1_score
+        result.m1_score = m1_score
+        self._prev_tf_scores["M1"] = m1_score
+        result.details["m1_trigger"] = m1_detail
+        result.active_signals = [f"H1_{h1_trend}"] + m5_signals
+
+        if not m1_ok:
+            reason = f"M1 trigger not fired yet ({m1_detail})"
+            result.details["filter_reason"] = reason
+            result.total_score = h1_score + m15_score + m5_score
+            result.strength    = result.total_score
+            return result
+
+        # ------------------------------------------------------------------
+        # ALL STEPS PASSED — build trade levels
+        # ------------------------------------------------------------------
+        result.active_signals.append("M1_Trigger")
+        direction = h1_trend
+
+        # SL: swing-based, ATR-backed minimum
+        if direction == "BUY":
+            swing_sl = _swing_low(df_m5, self.sl_lookback)
+            sl_dist  = current_price - swing_sl
+            min_dist = current_atr * self.atr_sl_mult
+            if sl_dist < min_dist:
+                sl_dist  = min_dist
+                swing_sl = current_price - sl_dist
+            sl_price = swing_sl
+        else:
+            swing_sl = _swing_high(df_m5, self.sl_lookback)
+            sl_dist  = swing_sl - current_price
+            min_dist = current_atr * self.atr_sl_mult
+            if sl_dist < min_dist:
+                sl_dist  = min_dist
+                swing_sl = current_price + sl_dist
+            sl_price = swing_sl
+
+        tp_dist  = sl_dist * self.rr_ratio
+        tp1_dist = sl_dist * 1.0   # 1R partial
+        tp2_dist = sl_dist * 1.5   # 1.5R partial
+
+        if direction == "BUY":
+            tp_price  = current_price + tp_dist
+            tp1_price = current_price + tp1_dist
+            tp2_price = current_price + tp2_dist
+        else:
+            tp_price  = current_price - tp_dist
+            tp1_price = current_price - tp1_dist
+            tp2_price = current_price - tp2_dist
+
+        result.direction    = direction
+        result.total_score  = h1_score + m15_score + m5_score + m1_score  # maks. 100
+        result.strength     = result.total_score
+        result.sl_distance  = round(sl_dist, 5)
+        result.tp_distance  = round(tp_dist, 5)
+        result.sl_price     = round(sl_price, 5)
+        result.tp_price     = round(tp_price, 5)
+        result.tp1_price    = round(tp1_price, 5)
+        result.tp2_price    = round(tp2_price, 5)
+        result.swing_sl     = round(swing_sl, 5)
+        result.details.update({
+            "sl_dist": round(sl_dist, 5),
+            "tp_dist": round(tp_dist, 5),
+            "rr":      round(tp_dist / max(sl_dist, 1e-9), 2),
+        })
+
+        # ------------------------------------------------------------------
+        # H1 RSI bonus: h1_score'a zaten dahil (30 baz + 10 bonus = maks. 40)
+        # ------------------------------------------------------------------
+        if h1_rsi_bonus > 0:
+            result.active_signals.append("H1_RSI_Bonus")
+            log.info(f"[H1] RSI bonus h1_score'a dahil ({h1_rsi_bonus:+.0f} puan) — h1_score={h1_score:.1f}/40")
+
+        # ------------------------------------------------------------------
+        # Session boost: London/NY kesişimi 15:30–19:00 TSİ → +50% sinyal gücü
+        # ------------------------------------------------------------------
+        if self._is_london_ny_session():
+            result.session_boost = True
+            result.strength    = min(150.0, result.strength * 1.5)
+            # total_score TF toplamı ile sabit; session_boost badge olarak gösterilir
+            result.active_signals.append("London_NY_Session_Boost")
+            log.info("[Session] London/NY session boost uygulandı (strength +50%, badge aktif)")
+
+        # ------------------------------------------------------------------
+        # BB squeeze expansion bonus
+        # ------------------------------------------------------------------
+        if result.details.get("bb_expanding"):
+            bonus = 15.0
+            result.strength = min(result.strength + bonus, 150.0)
+            # total_score TF toplamı ile sabit; BB squeeze bonus strength'e eklenir
+            result.active_signals.append("BB_Squeeze_Expansion_Bonus")
+            log.info("[BB] Squeeze genişlemesi bonusu uygulandı (strength +15 puan)")
+
+        log.info(
+            f"[Signal] {direction} | "
+            f"entry={current_price:.2f} SL={sl_price:.2f} "
+            f"TP1={tp1_price:.2f} TP2={tp2_price:.2f} TP={tp_price:.2f} | "
+            f"RR=1:{self.rr_ratio:.1f} | ATR={current_atr:.4f} | "
+            f"strength={result.strength:.1f} session_boost={result.session_boost}"
+        )
+        return result
+
+    # ------------------------------------------------------------------
+    # Step 1 helpers
+    # ------------------------------------------------------------------
+
+    def _h1_trend(self, df_h1: Optional[pd.DataFrame]) -> Tuple[Optional[str], float]:
+        """
+        H1 trend filter — EMA50 position only (RSI is bonus scoring, not a hard filter).
+
+        Returns:
+            (trend, rsi_bonus) where:
+            trend = 'BUY'  : price > EMA50
+            trend = 'SELL' : price < EMA50
+            trend = None   : insufficient data
+            rsi_bonus = +10.0 if RSI confirms trend direction, 0.0 otherwise
+        """
+        if df_h1 is None or len(df_h1) < self.MIN_BARS_H1:
+            return None, 0.0
+        close  = df_h1["close"]
+        ema50  = _ema(close, self.ema_trend)
+        rsi_h1 = _rsi(close, self.rsi_period)
+
+        price   = float(close.iloc[-1])
+        e50     = float(ema50.iloc[-1])
+        h1_rsi  = float(rsi_h1.iloc[-1])
+
+        if np.isnan(e50):
+            return None, 0.0
+
+        # Trend: purely EMA50 position
+        if price > e50:
+            trend = "BUY"
+            rsi_bonus = 10.0 if (not np.isnan(h1_rsi) and h1_rsi > 50.0) else 0.0
+            rsi_label = "güçlü (RSI>50, +10 bonus)" if rsi_bonus else "zayıf (RSI≤50, no bonus)"
+            log.info(
+                f"[H1] BUY: price={price:.2f} > EMA50={e50:.2f}, "
+                f"RSI={h1_rsi:.1f} — {rsi_label}"
+            )
+        else:
+            trend = "SELL"
+            rsi_bonus = 10.0 if (not np.isnan(h1_rsi) and h1_rsi < 50.0) else 0.0
+            rsi_label = "güçlü (RSI<50, +10 bonus)" if rsi_bonus else "zayıf (RSI≥50, no bonus)"
+            log.info(
+                f"[H1] SELL: price={price:.2f} < EMA50={e50:.2f}, "
+                f"RSI={h1_rsi:.1f} — {rsi_label}"
+            )
+
+        return trend, rsi_bonus
+
+    def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> float:
+        """
+        M15 verisi için 0-30 puan hesapla.
+          EMA hizalaması   : 10 puan
+          RSI yön teyidi   : 10 puan
+          MACD histogram   : 10 puan
+        """
+        MIN_BARS = 30
+        if len(df_m15) < MIN_BARS:
+            log.warning(f"[M15] Yetersiz veri: {len(df_m15)} < {MIN_BARS} bar — önceki skor kullanılıyor")
+            return self._prev_tf_scores.get("M15", 0.0)
+
+        score = 0.0
+        close = df_m15["close"]
+        try:
+            ema9  = _ema(close, self.ema_fast)
+            ema21 = _ema(close, self.ema_medium)
+            rsi   = _rsi(close, self.rsi_period)
+            _, _, hist = _macd(close, self.macd_fast, self.macd_slow, self.macd_signal)
+
+            e9  = float(ema9.iloc[-1])
+            e21 = float(ema21.iloc[-1])
+            r   = float(rsi.iloc[-1])
+            h   = float(hist.iloc[-1]) if not np.isnan(hist.iloc[-1]) else 0.0
+
+            # EMA hizalaması: 10 puan
+            if trend == "BUY" and e9 > e21:
+                score += 10.0
+                log.debug(f"[M15] EMA9({e9:.2f})>EMA21({e21:.2f}) BUY → +10")
+            elif trend == "SELL" and e9 < e21:
+                score += 10.0
+                log.debug(f"[M15] EMA9({e9:.2f})<EMA21({e21:.2f}) SELL → +10")
+
+            # RSI yön teyidi: 10 puan
+            if not np.isnan(r):
+                if trend == "BUY" and r > 50:
+                    score += 10.0
+                    log.debug(f"[M15] RSI({r:.1f})>50 BUY → +10")
+                elif trend == "SELL" and r < 50:
+                    score += 10.0
+                    log.debug(f"[M15] RSI({r:.1f})<50 SELL → +10")
+
+            # MACD histogram yönü: 10 puan
+            if trend == "BUY" and h > 0:
+                score += 10.0
+                log.debug(f"[M15] MACD hist({h:.5f})>0 BUY → +10")
+            elif trend == "SELL" and h < 0:
+                score += 10.0
+                log.debug(f"[M15] MACD hist({h:.5f})<0 SELL → +10")
+
+        except Exception as exc:
+            log.warning(f"[M15] Skor hesaplama hatası: {exc}")
+
+        log.info(f"[M15] Skor: {score:.1f}/30 (trend={trend})")
+        return score
+
+    def _is_london_ny_session(self) -> bool:
+        """Return True if local time is within the London/NY session window."""
+        filters   = self.config.get("filters", {})
+        start_str = filters.get("london_ny_session_start", "15:30")
+        end_str   = filters.get("london_ny_session_end",   "19:00")
+        try:
+            sh, sm = map(int, start_str.split(":"))
+            eh, em = map(int, end_str.split(":"))
+            now = datetime.now()
+            cur = now.hour * 60 + now.minute
+            return (sh * 60 + sm) <= cur < (eh * 60 + em)
+        except Exception as exc:
+            log.warning(f"[Session] Seans saati kontrolü başarısız, varsayılan False döndürülüyor: {exc}")
+            return False
+
+    # ------------------------------------------------------------------
+    # Step 2 helpers
+    # ------------------------------------------------------------------
+
+    def _m5_conditions(self, df: pd.DataFrame,
+                       trend: str) -> Tuple[bool, List[str], Dict[str, Any]]:
+        """
+        Check all 4 M5 conditions for the given trend direction.
+        Returns (all_passed, passed_labels, detail_dict).
+        """
+        close = df["close"]
+        passed: List[str] = []
+        failed: List[str] = []
+        details: Dict[str, Any] = {}
+
+        try:
+            rsi_series = _rsi(close, self.rsi_period)
+            _, _, hist  = _macd(close, self.macd_fast, self.macd_slow, self.macd_signal)
+            _, bb_mid, _ = _bollinger(close, self.bb_period, self.bb_dev)
+            ema9  = _ema(close, self.ema_fast)
+            ema21 = _ema(close, self.ema_medium)
+
+            rsi      = float(rsi_series.iloc[-1])
+            hist_cur = float(hist.iloc[-1]) if not np.isnan(hist.iloc[-1]) else 0.0
+            hist_prv = float(hist.iloc[-2]) if len(hist) > 1 and not np.isnan(hist.iloc[-2]) else 0.0
+            mid      = float(bb_mid.iloc[-1]) if not np.isnan(bb_mid.iloc[-1]) else float(close.iloc[-1])
+            e9       = float(ema9.iloc[-1])
+            e21      = float(ema21.iloc[-1])
+            price    = float(close.iloc[-1])
+
+            details.update({
+                "rsi": round(rsi, 2),
+                "macd_hist": round(hist_cur, 5),
+                "macd_hist_prev": round(hist_prv, 5),
+                "bb_mid": round(mid, 5),
+                "ema9": round(e9, 5),
+                "ema21": round(e21, 5),
+                "price": round(price, 5),
+            })
+        except Exception as exc:
+            log.debug(f"[Step2] Indicator error: {exc}")
+            return False, [], {"error": str(exc)}
+
+        # Condition 1: RSI yön filtresi — BUY: RSI > 35, SELL: RSI < 65
+        if trend == "BUY":
+            rsi_ok = rsi > self.rsi_low
+            label = f"RSI({rsi:.1f}>{self.rsi_low})"
+            (passed if rsi_ok else failed).append(label)
+            log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
+        else:
+            rsi_ok = rsi < self.rsi_high
+            label = f"RSI({rsi:.1f}<{self.rsi_high})"
+            (passed if rsi_ok else failed).append(label)
+            log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
+
+        # Condition 2: MACD histogram positive or crossing zero upward (BUY)
+        #              MACD histogram negative or crossing zero downward (SELL)
+        if trend == "BUY":
+            macd_ok = hist_cur > 0 or (hist_prv < 0 and hist_cur >= 0)
+            label = f"MACD_hist({hist_cur:.5f}>0 or↑cross)"
+            (passed if macd_ok else failed).append(label)
+            log.info(f"[Step2] MACD koşulu: {label} → {'PASS ✓' if macd_ok else 'FAIL ✗'}")
+        else:
+            macd_ok = hist_cur < 0 or (hist_prv > 0 and hist_cur <= 0)
+            label = f"MACD_hist({hist_cur:.5f}<0 or↓cross)"
+            (passed if macd_ok else failed).append(label)
+            log.info(f"[Step2] MACD koşulu: {label} → {'PASS ✓' if macd_ok else 'FAIL ✗'}")
+
+        # Condition 3: Price vs BB mid band
+        if trend == "BUY":
+            bb_ok = price > mid
+            label = f"BB_mid: price({price:.2f})>mid({mid:.2f})"
+            (passed if bb_ok else failed).append(f"price({price:.2f})>BB_mid({mid:.2f})")
+            log.info(f"[Step2] BB orta bant koşulu: {label} → {'PASS ✓' if bb_ok else 'FAIL ✗'}")
+        else:
+            bb_ok = price < mid
+            label = f"BB_mid: price({price:.2f})<mid({mid:.2f})"
+            (passed if bb_ok else failed).append(f"price({price:.2f})<BB_mid({mid:.2f})")
+            log.info(f"[Step2] BB orta bant koşulu: {label} → {'PASS ✓' if bb_ok else 'FAIL ✗'}")
+
+        # Condition 4: EMA9 vs EMA21
+        if trend == "BUY":
+            ema_ok = e9 > e21
+            label = f"EMA9({e9:.2f})>EMA21({e21:.2f})"
+            (passed if ema_ok else failed).append(label)
+            log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
+        else:
+            ema_ok = e9 < e21
+            label = f"EMA9({e9:.2f})<EMA21({e21:.2f})"
+            (passed if ema_ok else failed).append(label)
+            log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
+
+        details["m5_failed"] = failed
+        details["m5_main_pass_count"] = 4 - len(failed)  # 4 ana koşuldan kaç tanesi geçti
+
+        # BB squeeze detection — bonus signal, not a hard requirement
+        try:
+            squeeze, expanding = _bb_squeeze(close, self.bb_period, self.bb_dev)
+            details["bb_squeeze"]   = squeeze
+            details["bb_expanding"] = expanding
+            if expanding:
+                squeeze_dir_ok = (
+                    (trend == "BUY"  and price > mid) or
+                    (trend == "SELL" and price < mid)
+                )
+                if squeeze_dir_ok:
+                    passed.append(f"BB_Squeeze_Expand_{trend}")
+                    log.debug(f"[Step2] BB squeeze genişlemesi {trend} yönünde tespit edildi")
+        except Exception as exc:
+            log.debug(f"[Step2] BB squeeze hatası: {exc}")
+            details["bb_squeeze"]   = False
+            details["bb_expanding"] = False
+
+        # FAIL listesi boşsa PASS — explicitly check len to avoid any boolean edge case
+        all_ok = len(failed) == 0
+        if all_ok:
+            log.info(f"[Step2] Tüm M5 koşulları PASS ✓ — Step3'e geçiliyor | passed={passed}")
+        else:
+            log.info(f"[Step2] M5 koşulları FAIL ✗ — başarısız koşullar: {failed}")
+        return all_ok, passed, details
+
+    # ------------------------------------------------------------------
+    # Step 3 helpers
+    # ------------------------------------------------------------------
+
+    def _m1_trigger(self, df_m1: Optional[pd.DataFrame],
+                    trend: str) -> Tuple[bool, str]:
+        """
+        M1 trigger — dual condition logic.
+
+        BUY:  (close > prev_high)
+              OR (close > prev_close AND RSI > 50 AND MACD hist positive)
+
+        SELL: (close < prev_low)
+              OR (close < prev_close AND RSI < 50 AND MACD hist negative)
+
+        Either condition is sufficient to trigger entry.
+        """
+        if df_m1 is None or len(df_m1) < self.MIN_BARS_M1:
+            bars = len(df_m1) if df_m1 is not None else 0
+            return False, f"insufficient M1 bars ({bars})"
+
+        last_close  = float(df_m1["close"].iloc[-1])
+        prev_close  = float(df_m1["close"].iloc[-2])
+        prev_high   = float(df_m1["high"].iloc[-2])
+        prev_low    = float(df_m1["low"].iloc[-2])
+
+        if np.isnan(last_close) or np.isnan(prev_high) or np.isnan(prev_low) or np.isnan(prev_close):
+            return False, "M1 veri NaN — trigger kontrolü yapılamıyor"
+
+        # RSI and MACD for momentum confirmation (use available bars, may be short)
+        try:
+            rsi_series = _rsi(df_m1["close"], self.rsi_period)
+            _, _, hist_series = _macd(
+                df_m1["close"], self.macd_fast, self.macd_slow, self.macd_signal
+            )
+            m1_rsi  = float(rsi_series.iloc[-1])
+            m1_hist = float(hist_series.iloc[-1]) if not np.isnan(hist_series.iloc[-1]) else 0.0
+        except Exception:
+            m1_rsi  = float("nan")
+            m1_hist = 0.0
+
+        rsi_valid = not np.isnan(m1_rsi)
+
+        if trend == "BUY":
+            # Condition A: classic breakout
+            cond_a = last_close > prev_high
+            # Condition B: momentum confirmation
+            cond_b = (
+                last_close > prev_close
+                and rsi_valid and m1_rsi > 50
+                and m1_hist > 0
+            )
+            ok = cond_a or cond_b
+            if ok:
+                if cond_a and cond_b:
+                    trigger_label = f"A+B: close({last_close:.2f})>prev_high({prev_high:.2f}) & momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                elif cond_a:
+                    trigger_label = f"A: close({last_close:.2f})>prev_high({prev_high:.2f})"
+                else:
+                    trigger_label = f"B: momentum — close({last_close:.2f})>prev_close({prev_close:.2f}), RSI={m1_rsi:.1f}>50, MACD_hist={m1_hist:.5f}>0"
+            else:
+                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+                trigger_label = (
+                    f"MISS — close({last_close:.2f}) prev_high({prev_high:.2f}) "
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} "
+                    f"MACD_hist={m1_hist:.5f}"
+                )
+        else:
+            # Condition A: classic breakdown
+            cond_a = last_close < prev_low
+            # Condition B: momentum confirmation
+            cond_b = (
+                last_close < prev_close
+                and rsi_valid and m1_rsi < 50
+                and m1_hist < 0
+            )
+            ok = cond_a or cond_b
+            if ok:
+                if cond_a and cond_b:
+                    trigger_label = f"A+B: close({last_close:.2f})<prev_low({prev_low:.2f}) & momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                elif cond_a:
+                    trigger_label = f"A: close({last_close:.2f})<prev_low({prev_low:.2f})"
+                else:
+                    trigger_label = f"B: momentum — close({last_close:.2f})<prev_close({prev_close:.2f}), RSI={m1_rsi:.1f}<50, MACD_hist={m1_hist:.5f}<0"
+            else:
+                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+                trigger_label = (
+                    f"MISS — close({last_close:.2f}) prev_low({prev_low:.2f}) "
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} "
+                    f"MACD_hist={m1_hist:.5f}"
+                )
+
+        return ok, trigger_label

@@ -553,6 +553,9 @@ class SettingsWidget(QWidget):
         self.inp_news_session_time = QLineEdit(); self.inp_news_session_time.setPlaceholderText("15:30")
         self.inp_session_filter_minutes = QSpinBox()
         self.inp_session_filter_minutes.setRange(1, 60); self.inp_session_filter_minutes.setSuffix(" dk")
+        self.chk_night_filter = QCheckBox("Gece Filtresi Aktif")
+        self.inp_night_filter_start = QLineEdit(); self.inp_night_filter_start.setPlaceholderText("23:00")
+        self.inp_night_filter_end = QLineEdit(); self.inp_night_filter_end.setPlaceholderText("01:00")
         form.addRow("",
                     self._with_info(self.chk_session_filter,
                                     "Seans açılışlarından ±N dakika önce/sonra yeni işlem açmaz. "
@@ -573,6 +576,12 @@ class SettingsWidget(QWidget):
                                     "NFP, CPI gibi ekonomik haberler için sabit saat (varsayılan 15:30). "
                                     "Bu saatten ±N dakika içinde işlem açılmaz."))
         form.addRow("Yasak Bölge Genişliği (±):", self.inp_session_filter_minutes)
+        form.addRow("",
+                    self._with_info(self.chk_night_filter,
+                                    "Gece likiditesi düşük saatlerde yeni işlem açmaz. "
+                                    "Varsayılan aralık: 23:00-01:00 (UTC+3)."))
+        form.addRow("Gece Başlangıç (UTC+3):", self.inp_night_filter_start)
+        form.addRow("Gece Bitiş (UTC+3):", self.inp_night_filter_end)
         lay.addWidget(sec)
 
         # ── Haber Filtresi ─────────────────────────────────────────
@@ -709,6 +718,9 @@ class SettingsWidget(QWidget):
         self.chk_news_session_filter.setChecked(bool(filt.get("news_session_filter_enabled", True)))
         self.inp_news_session_time.setText(filt.get("news_session_time", "15:30"))
         self.inp_session_filter_minutes.setValue(int(filt.get("session_filter_minutes", 15)))
+        self.chk_night_filter.setChecked(bool(filt.get("night_filter_enabled", True)))
+        self.inp_night_filter_start.setText(str(filt.get("night_filter_start", "23:00")))
+        self.inp_night_filter_end.setText(str(filt.get("night_filter_end", "01:00")))
 
         # Filters
         self.chk_session_boost.setChecked(bool(filt.get("session_boost_enabled", True)))
@@ -833,6 +845,9 @@ class SettingsWidget(QWidget):
         c["filters"]["news_session_filter_enabled"]  = self.chk_news_session_filter.isChecked()
         c["filters"]["news_session_time"]            = self.inp_news_session_time.text().strip() or "15:30"
         c["filters"]["session_filter_minutes"]       = self.inp_session_filter_minutes.value()
+        c["filters"]["night_filter_enabled"]         = self.chk_night_filter.isChecked()
+        c["filters"]["night_filter_start"]           = self.inp_night_filter_start.text().strip() or "23:00"
+        c["filters"]["night_filter_end"]             = self.inp_night_filter_end.text().strip() or "01:00"
 
         c["filters"]["session_boost_enabled"]    = self.chk_session_boost.isChecked()
         c["filters"]["session_boost_multiplier"] = self.inp_boost_mult.value()

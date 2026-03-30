@@ -131,6 +131,8 @@ class RiskManager:
         if self._peak_equity <= 0:
             return False, ""
         dd_pct = (self._peak_equity - equity) / self._peak_equity * 100
+        if math.isnan(dd_pct) or math.isinf(dd_pct):
+            return False, ""
         if dd_pct >= self.drawdown_pct:
             msg = (f"Drawdown protection: {dd_pct:.2f}% >= {self.drawdown_pct}%")
             log.warning(msg)

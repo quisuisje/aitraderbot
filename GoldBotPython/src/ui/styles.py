@@ -120,7 +120,7 @@ QPushButton#btn_start {
     background-color: #1a5c34;
     border-color: #27ae60;
     color: #ffffff;
-    font-size: 14px;
+    font-size: 11px;
     font-weight: bold;
     min-height: 40px;
 }
@@ -131,7 +131,7 @@ QPushButton#btn_stop {
     background-color: #6b3010;
     border-color: #e67e22;
     color: #ffffff;
-    font-size: 14px;
+    font-size: 11px;
     font-weight: bold;
     min-height: 40px;
 }
@@ -141,7 +141,7 @@ QPushButton#btn_emergency {
     background-color: #6b0f0f;
     border-color: #e74c3c;
     color: #ffffff;
-    font-size: 13px;
+    font-size: 11px;
     font-weight: bold;
     min-height: 40px;
 }

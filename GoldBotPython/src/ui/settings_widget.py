@@ -542,6 +542,39 @@ class SettingsWidget(QWidget):
         form.addRow("Min. ATR:", self.inp_min_atr)
         lay.addWidget(sec)
 
+        # ── Seans Açılış Filtresi ──────────────────────────────────
+        sec, form = self._make_section("Seans Açılış Filtresi  (UTC+3 Türkiye Saati)")
+        self.chk_session_filter = QCheckBox("Seans Açılış Filtresi Aktif")
+        self.chk_london_filter  = QCheckBox("Londra Filtresi Aktif")
+        self.chk_newyork_filter = QCheckBox("New York Filtresi Aktif")
+        self.chk_news_session_filter = QCheckBox("Haber Saati Filtresi Aktif")
+        self.inp_london_opening = QLineEdit(); self.inp_london_opening.setPlaceholderText("10:00")
+        self.inp_newyork_opening = QLineEdit(); self.inp_newyork_opening.setPlaceholderText("16:30")
+        self.inp_news_session_time = QLineEdit(); self.inp_news_session_time.setPlaceholderText("15:30")
+        self.inp_session_filter_minutes = QSpinBox()
+        self.inp_session_filter_minutes.setRange(1, 60); self.inp_session_filter_minutes.setSuffix(" dk")
+        form.addRow("",
+                    self._with_info(self.chk_session_filter,
+                                    "Seans açılışlarından ±N dakika önce/sonra yeni işlem açmaz. "
+                                    "Mevcut açık pozisyonlara dokunmaz."))
+        form.addRow("", self.chk_london_filter)
+        form.addRow("Londra Açılış Saati (UTC+3):",
+                    self._with_info(self.inp_london_opening,
+                                    "Londra borsası açılışı UTC+3 ile 10:00'dır. "
+                                    "Bu saatten ±N dakika içinde işlem açılmaz."))
+        form.addRow("", self.chk_newyork_filter)
+        form.addRow("New York Açılış Saati (UTC+3):",
+                    self._with_info(self.inp_newyork_opening,
+                                    "New York / Londra-NY overlap başlangıcı UTC+3 ile 16:30'dur. "
+                                    "Bu saatten ±N dakika içinde işlem açılmaz."))
+        form.addRow("", self.chk_news_session_filter)
+        form.addRow("Haber Saati (UTC+3):",
+                    self._with_info(self.inp_news_session_time,
+                                    "NFP, CPI gibi ekonomik haberler için sabit saat (varsayılan 15:30). "
+                                    "Bu saatten ±N dakika içinde işlem açılmaz."))
+        form.addRow("Yasak Bölge Genişliği (±):", self.inp_session_filter_minutes)
+        lay.addWidget(sec)
+
         # ── Haber Filtresi ─────────────────────────────────────────
         sec, form = self._make_section("Haber Filtresi")
         self.chk_news_filter = QCheckBox("Haber Filtresi Aktif")
@@ -667,6 +700,16 @@ class SettingsWidget(QWidget):
         self.chk_smart_sl.setChecked(bool(ssl.get("enabled", True)))
         self.inp_smart_sl_lookback.setValue(int(ssl.get("lookback", 20)))
 
+        # Filters — Seans Açılış Filtresi
+        self.chk_session_filter.setChecked(bool(filt.get("session_filter_enabled", True)))
+        self.chk_london_filter.setChecked(bool(filt.get("london_filter_enabled", True)))
+        self.inp_london_opening.setText(filt.get("london_opening_time", "10:00"))
+        self.chk_newyork_filter.setChecked(bool(filt.get("newyork_filter_enabled", True)))
+        self.inp_newyork_opening.setText(filt.get("newyork_opening_time", "16:30"))
+        self.chk_news_session_filter.setChecked(bool(filt.get("news_session_filter_enabled", True)))
+        self.inp_news_session_time.setText(filt.get("news_session_time", "15:30"))
+        self.inp_session_filter_minutes.setValue(int(filt.get("session_filter_minutes", 15)))
+
         # Filters
         self.chk_session_boost.setChecked(bool(filt.get("session_boost_enabled", True)))
         self.inp_boost_mult.setValue(float(filt.get("session_boost_multiplier", 1.5)))
@@ -781,6 +824,15 @@ class SettingsWidget(QWidget):
         c["risk"]["pyramiding_min_score"]        = self.inp_pyramid_score.value()
         c["risk"]["time_exit_enabled"]           = self.chk_time_exit.isChecked()
         c["risk"]["time_exit_minutes"]           = self.inp_time_exit_minutes.value()
+
+        c["filters"]["session_filter_enabled"]       = self.chk_session_filter.isChecked()
+        c["filters"]["london_filter_enabled"]        = self.chk_london_filter.isChecked()
+        c["filters"]["london_opening_time"]          = self.inp_london_opening.text().strip() or "10:00"
+        c["filters"]["newyork_filter_enabled"]       = self.chk_newyork_filter.isChecked()
+        c["filters"]["newyork_opening_time"]         = self.inp_newyork_opening.text().strip() or "16:30"
+        c["filters"]["news_session_filter_enabled"]  = self.chk_news_session_filter.isChecked()
+        c["filters"]["news_session_time"]            = self.inp_news_session_time.text().strip() or "15:30"
+        c["filters"]["session_filter_minutes"]       = self.inp_session_filter_minutes.value()
 
         c["filters"]["session_boost_enabled"]    = self.chk_session_boost.isChecked()
         c["filters"]["session_boost_multiplier"] = self.inp_boost_mult.value()

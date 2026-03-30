@@ -105,7 +105,15 @@
     "news_filter_enabled": false,
     "news_filter_minutes_before": 30,
     "news_filter_minutes_after": 15,
-    "news_times": []
+    "news_times": [],
+    "session_filter_enabled": true,
+    "london_filter_enabled": true,
+    "london_opening_time": "10:00",
+    "newyork_filter_enabled": true,
+    "newyork_opening_time": "16:30",
+    "news_session_filter_enabled": true,
+    "news_session_time": "15:30",
+    "session_filter_minutes": 15
   },
   "logging": {
     "level": "INFO",

@@ -369,6 +369,26 @@
   }
   #save-msg.ok  { color: var(--green); }
   #save-msg.err { color: var(--red); }
+  .settings-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--blue);
+    margin: 18px 0 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-section-title:first-child { margin-top: 0; }
+  .field-hint {
+    display: block;
+    font-size: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--muted);
+    margin-top: 2px;
+    font-weight: 400;
+  }
 
   /* ── MODAL ── */
   #modal-overlay {
@@ -644,44 +664,88 @@
 
   <!-- ─ SETTINGS ─ -->
   <div id="tab-settings" class="tab-pane">
+
+    <div class="settings-section-title">Trading Ayarları</div>
     <div class="settings-grid">
       <div class="field">
-        <label>Lot Modu</label>
-        <select id="cfg-lot_mode">
-          <option value="fixed">Sabit</option>
-          <option value="risk">Risk %</option>
-        </select>
+        <label>Sembol<span class="field-hint">İşlem yapılacak finansal sembol</span></label>
+        <input type="text" id="cfg-symbol">
       </div>
       <div class="field">
-        <label>Sabit Lot</label>
-        <input type="number" id="cfg-fixed_lot" step="0.01" min="0.01">
+        <label>Magic Number<span class="field-hint">EA'yı tanımlayan benzersiz kimlik numarası</span></label>
+        <input type="number" id="cfg-magic_number" step="1" min="0">
+      </div>
+    </div>
+
+    <div class="settings-section-title">Strateji Ayarları</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>ATR SL Çarpanı<span class="field-hint">Stop-loss mesafesi için ATR çarpanı</span></label>
+        <input type="number" id="cfg-atr_sl_multiplier" step="0.1" min="0.1">
       </div>
       <div class="field">
-        <label>Risk %</label>
-        <input type="number" id="cfg-risk_percent" step="0.1" min="0.1">
+        <label>ATR TP Çarpanı<span class="field-hint">Take-profit mesafesi için ATR çarpanı</span></label>
+        <input type="number" id="cfg-atr_tp_multiplier" step="0.1" min="0.1">
       </div>
       <div class="field">
-        <label>Max Açık Pozisyon</label>
+        <label>Min SL Pip<span class="field-hint">Minimum stop-loss mesafesi (pip)</span></label>
+        <input type="number" id="cfg-min_sl_pips" step="1" min="0">
+      </div>
+      <div class="field">
+        <label>Max SL Pip<span class="field-hint">Maksimum stop-loss mesafesi (pip)</span></label>
+        <input type="number" id="cfg-max_sl_pips" step="1" min="0">
+      </div>
+      <div class="field">
+        <label>RR Oranı<span class="field-hint">Risk/ödül oranı (min_rr)</span></label>
+        <input type="number" id="cfg-rr_ratio" step="0.1" min="0.1">
+      </div>
+      <div class="field">
+        <label>BOS Lookback<span class="field-hint">Break of Structure için geriye bakış periyodu (mum)</span></label>
+        <input type="number" id="cfg-bos_lookback" step="1" min="1">
+      </div>
+      <div class="field">
+        <label>FVG Lookback<span class="field-hint">Fair Value Gap tespiti için geriye bakış periyodu (mum)</span></label>
+        <input type="number" id="cfg-fvg_lookback" step="1" min="1">
+      </div>
+      <div class="field">
+        <label>FVG Min Gövde Çarpanı<span class="field-hint">Geçerli FVG için minimum mum gövdesi çarpanı</span></label>
+        <input type="number" id="cfg-fvg_min_body_multiplier" step="0.1" min="0">
+      </div>
+    </div>
+
+    <div class="settings-section-title">Risk Ayarları</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Risk Yüzdesi<span class="field-hint">Her işlem için hesap bakiyesinin risk yüzdesi (%)</span></label>
+        <input type="number" id="cfg-risk_pct" step="0.1" min="0.01">
+      </div>
+      <div class="field">
+        <label>Max Lot<span class="field-hint">İzin verilen maksimum lot büyüklüğü</span></label>
+        <input type="number" id="cfg-max_lot" step="0.01" min="0.01">
+      </div>
+      <div class="field">
+        <label>Max Pozisyon<span class="field-hint">Aynı anda açık tutulabilecek maksimum pozisyon sayısı</span></label>
         <input type="number" id="cfg-max_positions" step="1" min="1">
       </div>
       <div class="field">
-        <label>Günlük Zarar Limiti %</label>
-        <input type="number" id="cfg-daily_loss_limit" step="0.1">
-      </div>
-      <div class="field">
-        <label>Max Spread (pts)</label>
-        <input type="number" id="cfg-max_spread_points" step="1">
-      </div>
-      <div class="field">
-        <label>ATR SL Çarpanı</label>
-        <input type="number" id="cfg-atr_sl_multiplier" step="0.1">
-      </div>
-      <div class="field">
-        <label>Risk / Ödül Oranı</label>
-        <input type="number" id="cfg-min_rr" step="0.1">
+        <label>Günlük Zarar Limiti<span class="field-hint">Günlük maksimum kayıp limiti (hesap bakiyesinin %'si)</span></label>
+        <input type="number" id="cfg-daily_loss_limit" step="0.1" min="0">
       </div>
     </div>
-    <div style="display:flex;align-items:center;">
+
+    <div class="settings-section-title">Web Ayarları</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Port<span class="field-hint">Web arayüzünün dinleyeceği port numarası</span></label>
+        <input type="number" id="cfg-port" step="1" min="1" max="65535">
+      </div>
+      <div class="field">
+        <label>Şifre<span class="field-hint">Web arayüzüne erişim şifresi</span></label>
+        <input type="password" id="cfg-web_password">
+      </div>
+    </div>
+
+    <div style="display:flex;align-items:center;margin-top:8px;">
       <button class="btn btn-blue" onclick="saveConfig()">&#128190; Kaydet</button>
       <span id="save-msg"></span>
     </div>
@@ -1439,14 +1503,26 @@ updateHistory();
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 var CFG_MAP = {
-  'cfg-lot_mode':          ['trading',  'lot_mode'],
-  'cfg-fixed_lot':         ['trading',  'fixed_lot'],
-  'cfg-risk_percent':      ['trading',  'risk_percent'],
-  'cfg-max_positions':     ['trading',  'max_open_positions'],
-  'cfg-daily_loss_limit':  ['risk',     'daily_loss_limit_percent'],
-  'cfg-max_spread_points': ['strategy', 'spread_filter', 'max_spread_points'],
-  'cfg-atr_sl_multiplier': ['strategy', 'atr', 'sl_multiplier'],
-  'cfg-min_rr':            ['strategy', 'min_rr'],
+  // Trading
+  'cfg-symbol':                 ['trading',  'symbol'],
+  'cfg-magic_number':           ['trading',  'magic_number'],
+  // Strategy
+  'cfg-atr_sl_multiplier':      ['strategy', 'atr', 'sl_multiplier'],
+  'cfg-atr_tp_multiplier':      ['strategy', 'atr', 'tp_multiplier'],
+  'cfg-min_sl_pips':            ['strategy', 'min_sl_pips'],
+  'cfg-max_sl_pips':            ['strategy', 'max_sl_pips'],
+  'cfg-rr_ratio':               ['strategy', 'min_rr'],
+  'cfg-bos_lookback':           ['strategy', 'bos_lookback'],
+  'cfg-fvg_lookback':           ['strategy', 'fvg_lookback'],
+  'cfg-fvg_min_body_multiplier':['strategy', 'fvg_min_body_multiplier'],
+  // Risk
+  'cfg-risk_pct':               ['trading',  'risk_percent'],
+  'cfg-max_lot':                ['trading',  'max_lot'],
+  'cfg-max_positions':          ['trading',  'max_open_positions'],
+  'cfg-daily_loss_limit':       ['risk',     'daily_loss_limit_percent'],
+  // Web
+  'cfg-port':                   ['web',      'port'],
+  'cfg-web_password':           ['web',      'password'],
 };
 
 function deepGet(obj, keys) {

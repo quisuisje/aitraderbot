@@ -182,6 +182,16 @@ class DashboardWidget(QWidget):
         self.lbl_price.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         top.addWidget(self.lbl_price, stretch=1)
 
+        self.lbl_trade_bias = QLabel("YÖN: NÖTR")
+        self.lbl_trade_bias.setAlignment(Qt.AlignCenter)
+        self.lbl_trade_bias.setFixedHeight(40)
+        self.lbl_trade_bias.setMinimumWidth(140)
+        self.lbl_trade_bias.setStyleSheet(
+            "background-color:#111827; color:#9ca3af; border:1px solid #374151; "
+            "border-radius:6px; padding:4px 10px; font-size:13px; font-weight:bold;"
+        )
+        top.addWidget(self.lbl_trade_bias)
+
         # Session / scalping boost indicators
         badge_row = QHBoxLayout()
         badge_row.setSpacing(6)
@@ -452,13 +462,21 @@ class DashboardWidget(QWidget):
         self.lbl_signal_dir.setText(direction or "--")
 
         color = COLOR_NEUTRAL
+        bias_text = "YÖN: NÖTR"
         if direction == "BUY":
             color = COLOR_PROFIT
+            bias_text = "YÖN: BUY ▲"
         elif direction == "SELL":
             color = COLOR_LOSS
+            bias_text = "YÖN: SELL ▼"
         self.lbl_signal_dir.setStyleSheet(
             f"border:1px solid {color}; border-radius:4px; padding:2px 4px; "
             f"font-weight:bold; font-size:11px; color:{color};"
+        )
+        self.lbl_trade_bias.setText(bias_text)
+        self.lbl_trade_bias.setStyleSheet(
+            f"background-color:#111827; color:{color}; border:1px solid {color}; "
+            "border-radius:6px; padding:4px 10px; font-size:13px; font-weight:bold;"
         )
 
         # Per-TF bars — clamp scores to valid range

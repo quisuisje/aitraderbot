@@ -140,6 +140,7 @@ class MainWindow(QMainWindow):
     def _on_settings_saved(self, new_config: dict):
         self.config = new_config
         BotState.get().update_config(new_config)
+        self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
         if self._trade_manager and self._trade_manager.isRunning():
             self._trade_manager.reload_config(new_config)
             self.lbl_status.setText("Ayarlar kaydedildi ve bota uygulandı  ✓")
@@ -166,6 +167,7 @@ class MainWindow(QMainWindow):
         self._trade_manager.start()
 
         self.dashboard.set_bot_running(True)
+        self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
         self.lbl_status.setText("Bot çalışıyor  |  MT5'e bağlanılıyor…")
         BotState.get().set_running(True)
         log.info("Bot başlatıldı.")
@@ -182,6 +184,7 @@ class MainWindow(QMainWindow):
 
         self.dashboard.set_bot_running(False)
         self.dashboard.update_connection(False)
+        self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
         self.lbl_status.setText("Bot durduruldu  |  MT5: Bağlantı Yok")
         BotState.get().set_running(False)
         BotState.get().update_connection(False)
@@ -258,6 +261,7 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(bool)
     def _on_connected(self, connected: bool):
+        self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
         if connected:
             self.lbl_status.setText("Bot çalışıyor  |  MT5: Bağlı  ✓")
         else:
@@ -265,7 +269,18 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(str)
     def _on_error(self, message: str):
+        if isinstance(message, str) and message.startswith("Drawdown protection:"):
+            # Drawdown protection is a warning state, not an application error.
+            try:
+                pct_text = message.split(":", 1)[1].split("%", 1)[0].strip()
+                pct_val = float(pct_text)
+                self.lbl_status.setText(f"Drawdown koruması aktif: %{pct_val:.2f}")
+            except (ValueError, IndexError):
+                self.lbl_status.setText("Drawdown koruması aktif")
+            self.lbl_status.setStyleSheet("color:#f1c40f; padding:2px 10px;")
+            return
         self.lbl_status.setText(f"Hata: {message[:90]}")
+        self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
 
     # ------------------------------------------------------------------
     # Clean shutdown

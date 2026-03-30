@@ -103,8 +103,8 @@ class TFScoreBar(QWidget):
         layout.addWidget(self._bar, stretch=1)
 
         self._score_lbl = QLabel(f"0/{max_pts}")
-        self._score_lbl.setFixedWidth(50)
-        self._score_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self._score_lbl.setFixedWidth(64)
+        self._score_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._score_lbl.setStyleSheet("color:#8090a8; font-size:11px;")
         layout.addWidget(self._score_lbl)
 
@@ -342,12 +342,14 @@ class DashboardWidget(QWidget):
         badge_grid = QGridLayout()
         badge_grid.setSpacing(4)
         self._badges: Dict[str, SignalBadge] = {}
-        cols_per_row = 6
+        cols_per_row = 3
         for idx, name in enumerate(self.ALL_SIGNALS):
             row, col = divmod(idx, cols_per_row)
             badge = SignalBadge(name)
             self._badges[name] = badge
             badge_grid.addWidget(badge, row, col)
+        for col in range(cols_per_row):
+            badge_grid.setColumnStretch(col, 1)
 
         # Fill remaining cells so grid stays stable
         total_badges = len(self.ALL_SIGNALS)
@@ -518,7 +520,7 @@ class DashboardWidget(QWidget):
             profit = pos.get("profit", 0.0)
             items = [
                 str(pos.get("ticket", "")),
-                "AL" if pos.get("type") == 0 else "SAT",
+                "BUY" if pos.get("type") == 0 else "SELL",
                 f"{pos.get('volume', 0):.2f}",
                 f"{pos.get('price_open', 0):.2f}",
                 f"{pos.get('sl', 0):.2f}",
@@ -535,6 +537,14 @@ class DashboardWidget(QWidget):
                 self.tbl_positions.setItem(row, col, item)
 
         # Restore scroll position
+        if not positions:
+            self.tbl_positions.setRowCount(1)
+            self.tbl_positions.setSpan(0, 0, 1, self.tbl_positions.columnCount())
+            no_pos_item = QTableWidgetItem("Açık pozisyon yok")
+            no_pos_item.setTextAlignment(Qt.AlignCenter)
+            no_pos_item.setForeground(QColor("#8090a8"))
+            self.tbl_positions.setItem(0, 0, no_pos_item)
+
         if vbar:
             vbar.setValue(scroll_val)
 

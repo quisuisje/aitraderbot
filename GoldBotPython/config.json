@@ -113,7 +113,10 @@
     "newyork_opening_time": "16:30",
     "news_session_filter_enabled": true,
     "news_session_time": "15:30",
-    "session_filter_minutes": 15
+    "session_filter_minutes": 15,
+    "night_filter_enabled": true,
+    "night_filter_start": "23:00",
+    "night_filter_end": "01:00"
   },
   "logging": {
     "level": "INFO",

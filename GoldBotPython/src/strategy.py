@@ -652,6 +652,16 @@ class GoldStrategy:
         """
         filters = self.config.get("filters", {})
 
+        # Gece filtresi (UTC+3): varsayılan 23:00 → 01:00 arası yeni işlem açma
+        if filters.get("night_filter_enabled", True):
+            night_start = str(filters.get("night_filter_start", "23:00"))
+            night_end = str(filters.get("night_filter_end", "01:00"))
+            try:
+                if self._is_time_in_range(now=datetime.now(), start_str=night_start, end_str=night_end):
+                    return True, f"gece filtresi {night_start}-{night_end}"
+            except Exception as exc:
+                log.warning(f"[SessionFilter] Gece filtresi saat ayrıştırma hatası: {exc}")
+
         # Ana toggle — false ise filtre tamamen devre dışı
         if not filters.get("session_filter_enabled", True):
             return False, ""
@@ -694,6 +704,23 @@ class GoldStrategy:
                 log.warning(f"[SessionFilter] Haber filtresi saat ayrıştırma hatası: {exc}")
 
         return False, ""
+
+    def _is_time_in_range(self, now: datetime, start_str: str, end_str: str) -> bool:
+        """
+        Check whether *now* is in [start, end) minute range.
+        Handles ranges that cross midnight (e.g. 23:00 -> 01:00).
+        """
+        sh, sm = map(int, start_str.split(":"))
+        eh, em = map(int, end_str.split(":"))
+        cur_min = now.hour * 60 + now.minute
+        start_min = sh * 60 + sm
+        end_min = eh * 60 + em
+
+        if start_min == end_min:
+            return False
+        if start_min < end_min:
+            return start_min <= cur_min < end_min
+        return cur_min >= start_min or cur_min < end_min
 
     # ------------------------------------------------------------------
     # Step 2 helpers

@@ -823,6 +823,21 @@
         <label>Yasak Bölge Genişliği (±dk)<span class="field-hint">Açılış saatinden kaç dakika önce ve sonra işlem yasak</span></label>
         <input type="number" id="cfg-session_filter_minutes" step="1" min="1" max="60">
       </div>
+      <div class="field">
+        <label>Gece Filtresi<span class="field-hint">Türkiye saati ile 23:00-01:00 arası yeni işlem açmaz.</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-night_filter_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>Gece Başlangıç Saati (UTC+3)<span class="field-hint">Gece filtresi başlangıç saati (gece yarısını aşabilir)</span></label>
+        <input type="text" id="cfg-night_filter_start" placeholder="23:00">
+      </div>
+      <div class="field">
+        <label>Gece Bitiş Saati (UTC+3)<span class="field-hint">Gece filtresi bitiş saati (varsayılan 01:00)</span></label>
+        <input type="text" id="cfg-night_filter_end" placeholder="01:00">
+      </div>
     </div>
 
     <div class="settings-section-title">Web Ayarları</div>
@@ -1642,6 +1657,9 @@ var CFG_MAP = {
   'cfg-news_session_filter_enabled': ['filters', 'news_session_filter_enabled'],
   'cfg-news_session_time':           ['filters', 'news_session_time'],
   'cfg-session_filter_minutes':      ['filters', 'session_filter_minutes'],
+  'cfg-night_filter_enabled':        ['filters', 'night_filter_enabled'],
+  'cfg-night_filter_start':          ['filters', 'night_filter_start'],
+  'cfg-night_filter_end':            ['filters', 'night_filter_end'],
   // Web
   'cfg-port':                   ['web',      'port'],
   'cfg-web_password':           ['web',      'password'],

@@ -37,7 +37,7 @@ class SignalBadge(QLabel):
     """Coloured indicator badge for a single signal name."""
 
     _STYLE_INACTIVE = (
-        "background-color:#1a2040; color:#4a5070; "
+        "background-color:#1c2545; color:#8ea0c8; "
         "border:1px solid #2a3050; border-radius:4px; "
         "padding:2px 5px; font-size:11px;"
     )
@@ -243,7 +243,7 @@ class DashboardWidget(QWidget):
         for i, (tr_name, key) in enumerate(acc_fields):
             row, col = divmod(i, 3)
             name_lbl = QLabel(f"{tr_name}:")
-            name_lbl.setStyleSheet("color:#5a6888; font-size:11px;")
+            name_lbl.setStyleSheet("color:#8ea0c8; font-size:11px;")
             name_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             val_lbl = QLabel("---")
             val_lbl.setStyleSheet("font-weight:bold; font-size:14px; color:#d8dde8;")

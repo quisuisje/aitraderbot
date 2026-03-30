@@ -733,6 +733,54 @@
       </div>
     </div>
 
+    <div class="settings-section-title">Seans Açılış Filtresi  (UTC+3 Türkiye Saati)</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Seans Filtresi<span class="field-hint">Seans açılışlarından ±N dk önce/sonra yeni işlem açmaz. Mevcut pozisyonlara dokunmaz.</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-session_filter_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>Londra Filtresi<span class="field-hint">Londra açılışı (10:00 UTC+3) etrafında yasak bölge uygular.</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-london_filter_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>Londra Açılış Saati (UTC+3)<span class="field-hint">Londra borsası açılışının yerel saati (UTC+3)</span></label>
+        <input type="text" id="cfg-london_opening_time" placeholder="10:00">
+      </div>
+      <div class="field">
+        <label>New York Filtresi<span class="field-hint">New York açılışı (16:30 UTC+3) etrafında yasak bölge uygular.</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-newyork_filter_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>New York Açılış Saati (UTC+3)<span class="field-hint">New York / Londra-NY overlap başlangıcının yerel saati (UTC+3)</span></label>
+        <input type="text" id="cfg-newyork_opening_time" placeholder="16:30">
+      </div>
+      <div class="field">
+        <label>Haber Saati Filtresi<span class="field-hint">NFP, CPI gibi ekonomik haber saati (15:30 UTC+3) etrafında yasak bölge uygular.</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-news_session_filter_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>Haber Saati (UTC+3)<span class="field-hint">Ekonomik haber için sabit saat (UTC+3)</span></label>
+        <input type="text" id="cfg-news_session_time" placeholder="15:30">
+      </div>
+      <div class="field">
+        <label>Yasak Bölge Genişliği (±dk)<span class="field-hint">Açılış saatinden kaç dakika önce ve sonra işlem yasak</span></label>
+        <input type="number" id="cfg-session_filter_minutes" step="1" min="1" max="60">
+      </div>
+    </div>
+
     <div class="settings-section-title">Web Ayarları</div>
     <div class="settings-grid">
       <div class="field">
@@ -1520,6 +1568,15 @@ var CFG_MAP = {
   'cfg-max_lot':                ['trading',  'max_lot'],
   'cfg-max_positions':          ['trading',  'max_open_positions'],
   'cfg-daily_loss_limit':       ['risk',     'daily_loss_limit_percent'],
+  // Session Opening Filter
+  'cfg-session_filter_enabled':      ['filters', 'session_filter_enabled'],
+  'cfg-london_filter_enabled':       ['filters', 'london_filter_enabled'],
+  'cfg-london_opening_time':         ['filters', 'london_opening_time'],
+  'cfg-newyork_filter_enabled':      ['filters', 'newyork_filter_enabled'],
+  'cfg-newyork_opening_time':        ['filters', 'newyork_opening_time'],
+  'cfg-news_session_filter_enabled': ['filters', 'news_session_filter_enabled'],
+  'cfg-news_session_time':           ['filters', 'news_session_time'],
+  'cfg-session_filter_minutes':      ['filters', 'session_filter_minutes'],
   // Web
   'cfg-port':                   ['web',      'port'],
   'cfg-web_password':           ['web',      'password'],
@@ -1552,7 +1609,12 @@ function loadConfig() {
         _loadedCfg = cfg;
         Object.keys(CFG_MAP).forEach(function(id) {
           var el = document.getElementById(id);
-          if (el) el.value = deepGet(cfg, CFG_MAP[id]);
+          if (!el) return;
+          if (el.type === 'checkbox') {
+            el.checked = !!deepGet(cfg, CFG_MAP[id]);
+          } else {
+            el.value = deepGet(cfg, CFG_MAP[id]);
+          }
         });
       } catch(e) {}
     }).catch(function() {});
@@ -1566,9 +1628,13 @@ function saveConfig() {
       Object.keys(CFG_MAP).forEach(function(id) {
         var el = document.getElementById(id);
         if (!el) return;
-        var raw = el.value;
-        var num = parseFloat(raw);
-        deepSet(cfg, CFG_MAP[id], (!isNaN(num) && el.type === 'number') ? num : raw);
+        if (el.type === 'checkbox') {
+          deepSet(cfg, CFG_MAP[id], el.checked);
+        } else {
+          var raw = el.value;
+          var num = parseFloat(raw);
+          deepSet(cfg, CFG_MAP[id], (!isNaN(num) && el.type === 'number') ? num : raw);
+        }
       });
       cfg.password = pwd;
       var r = await fetch('/config', {

@@ -275,6 +275,19 @@ class GoldStrategy:
         Never raises — catches all exceptions, logs them, and returns an empty SignalResult.
         """
         try:
+            # --- Session opening filter (UTC+3 Türkiye saati) ---
+            blocked, block_reason = self._is_session_opening_blocked()
+            if blocked:
+                log.info(
+                    f"[SessionFilter] Seans açılış filtresi aktif, işlem açılmıyor "
+                    f"({block_reason} yakın)"
+                )
+                result = SignalResult()
+                result.details["filter_reason"] = (
+                    f"Seans açılış filtresi aktif ({block_reason} yakın)"
+                )
+                return result
+
             return self._analyze_inner(
                 df_m5=df_m5, df_h1=df_h1, df_m1=df_m1, df_m15=df_m15,
                 spread=spread, mt5_atr=mt5_atr,
@@ -625,6 +638,62 @@ class GoldStrategy:
         except Exception as exc:
             log.warning(f"[Session] Seans saati kontrolü başarısız, varsayılan False döndürülüyor: {exc}")
             return False
+
+    def _is_session_opening_blocked(self) -> Tuple[bool, str]:
+        """
+        Seans açılış yasak bölgesi kontrolü (UTC+3 Türkiye saati).
+
+        Londra açılışı 10:00, New York açılışı 16:30, ekonomik haber 15:30
+        etrafında ±session_filter_minutes dakikalık pencerede yeni işlem yasak.
+        Mevcut açık pozisyonlara dokunmaz; sadece yeni işlem açmayı engeller.
+
+        Returns:
+            (is_blocked, reason_label)
+        """
+        filters = self.config.get("filters", {})
+
+        # Ana toggle — false ise filtre tamamen devre dışı
+        if not filters.get("session_filter_enabled", True):
+            return False, ""
+
+        minutes = int(filters.get("session_filter_minutes", 15))
+        now = datetime.now()
+        cur = now.hour * 60 + now.minute
+
+        # Londra açılış filtresi (varsayılan 10:00 UTC+3)
+        if filters.get("london_filter_enabled", True):
+            opening_str = filters.get("london_opening_time", "10:00")
+            try:
+                oh, om = map(int, opening_str.split(":"))
+                opening_min = oh * 60 + om
+                if (opening_min - minutes) <= cur < (opening_min + minutes):
+                    return True, f"Londra açılışı {opening_str}"
+            except Exception as exc:
+                log.warning(f"[SessionFilter] Londra filtresi saat ayrıştırma hatası: {exc}")
+
+        # New York açılış filtresi (varsayılan 16:30 UTC+3)
+        if filters.get("newyork_filter_enabled", True):
+            opening_str = filters.get("newyork_opening_time", "16:30")
+            try:
+                oh, om = map(int, opening_str.split(":"))
+                opening_min = oh * 60 + om
+                if (opening_min - minutes) <= cur < (opening_min + minutes):
+                    return True, f"New York açılışı {opening_str}"
+            except Exception as exc:
+                log.warning(f"[SessionFilter] New York filtresi saat ayrıştırma hatası: {exc}")
+
+        # Ekonomik haber saati filtresi (varsayılan 15:30 UTC+3 — NFP, CPI vb.)
+        if filters.get("news_session_filter_enabled", True):
+            news_str = filters.get("news_session_time", "15:30")
+            try:
+                nh, nm = map(int, news_str.split(":"))
+                news_min = nh * 60 + nm
+                if (news_min - minutes) <= cur < (news_min + minutes):
+                    return True, f"ekonomik haber saati {news_str}"
+            except Exception as exc:
+                log.warning(f"[SessionFilter] Haber filtresi saat ayrıştırma hatası: {exc}")
+
+        return False, ""
 
     # ------------------------------------------------------------------
     # Step 2 helpers

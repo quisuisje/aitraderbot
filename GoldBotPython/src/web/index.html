@@ -181,6 +181,45 @@
     margin-bottom: 12px;
     margin-top: 8px;
   }
+  .direction-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .direction-card .dir-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .8px;
+  }
+  .direction-chip {
+    min-width: 160px;
+    text-align: center;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--muted);
+    background: rgba(139,148,158,.08);
+  }
+  .direction-chip.buy {
+    color: var(--green);
+    border-color: var(--green);
+    background: rgba(0,255,136,.08);
+  }
+  .direction-chip.sell {
+    color: var(--red);
+    border-color: var(--red);
+    background: rgba(255,68,68,.09);
+  }
 
   /* ── SIGNAL BARS ── */
   .signal-grid {
@@ -586,6 +625,11 @@
       <button class="btn btn-red"    onclick="closeAll()">&#9940; Acil Kapat</button>
     </div>
 
+    <div class="direction-card">
+      <div class="dir-label">Yön Göstergesi</div>
+      <div class="direction-chip" id="direction-chip">NÖTR ↔</div>
+    </div>
+
     <div class="section-title">Sinyal Skorları</div>
     <div class="signal-grid">
       <div class="signal-card">
@@ -967,6 +1011,9 @@ function updateStatus() {
 
         var scores = s.signal_scores || s.timeframe_scores || {};
         renderSignalBars(scores);
+        var signal = s.last_signal || {};
+        var direction = signal.direction || s.direction || '';
+        renderDirection(direction);
 
         var running = !!(s.running || s.is_running || s.bot_running);
         var btnStart = document.getElementById('btn-start');
@@ -1025,6 +1072,24 @@ function renderSignalBars(scores) {
     }
     if (txt) txt.textContent = val.toFixed(0) + ' / ' + max;
   });
+}
+
+function renderDirection(direction) {
+  var chip = document.getElementById('direction-chip');
+  if (!chip) return;
+  var dir = String(direction || '').toUpperCase();
+  chip.classList.remove('buy', 'sell');
+  if (dir === 'BUY') {
+    chip.textContent = 'BUY ▲';
+    chip.classList.add('buy');
+    return;
+  }
+  if (dir === 'SELL') {
+    chip.textContent = 'SELL ▼';
+    chip.classList.add('sell');
+    return;
+  }
+  chip.textContent = 'NÖTR ↔';
 }
 
 // ══ CHART ENGINE ════════════════════════════════════════════════════════════

@@ -277,7 +277,7 @@ QComboBox QAbstractItemView {
 QGroupBox {
     border: 1px solid #2a3050;
     border-radius: 8px;
-    margin-top: 18px;
+    margin-top: 14px;
     padding: 12px 12px 12px 12px;
     font-weight: bold;
     font-size: 11px;
@@ -290,8 +290,8 @@ QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
     left: 12px;
-    top: -9px;
-    padding: 2px 8px;
+    top: 0px;
+    padding: 0px 8px;
     color: #e94560;
     font-size: 14px;
     font-weight: bold;

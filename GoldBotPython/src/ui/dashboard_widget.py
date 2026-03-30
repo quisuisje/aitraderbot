@@ -12,7 +12,7 @@ Displays:
 """
 from __future__ import annotations
 
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Set
 
 from PyQt5.QtCore import Qt, pyqtSlot, QTimer
 from PyQt5.QtGui import QColor
@@ -138,6 +138,7 @@ class DashboardWidget(QWidget):
         "Engulfing_Bull", "Engulfing_Bear", "Trend_Break_Bull",
         "Trend_Break_Bear", "Scalping",
     ]
+    _TF_PREFIXES = ("H1", "M15", "M5", "M1")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -470,16 +471,13 @@ class DashboardWidget(QWidget):
         self.lbl_session_boost.setVisible(session_boost)
         self.lbl_scalping.setVisible(scalping_signal)
 
-        # Signal badges — strip TF prefix
-        active_names = set()
-        for sig in active:
-            # e.g. "H1_BB_Breakout" → "BB_Breakout",  "M1_Scalping" → "Scalping"
-            parts = sig.split("_", 1)
-            name  = parts[1] if len(parts) == 2 and parts[0] in ("H1", "M15", "M5", "M1") else sig
-            active_names.add(name)
-
+        # Signal badges — normalize strategy labels to canonical dashboard names.
+        # Strategy emits both canonical names (e.g. "M1_Scalping") and descriptive
+        # labels (e.g. "EMA9(4520.1)>EMA21(4518.7)"), so we map both formats.
+        active_names = self._normalize_active_signal_names(active)
+        badge_dir = self._infer_badge_direction(direction)
         for name, badge in self._badges.items():
-            badge.set_active(direction if name in active_names else "")
+            badge.set_active(badge_dir if name in active_names else "")
 
     @pyqtSlot(bool)
     def update_connection(self, connected: bool):
@@ -507,6 +505,51 @@ class DashboardWidget(QWidget):
         lbl = self._acc_values.get(key)
         if lbl:
             lbl.setText(value)
+
+    def _normalize_active_signal_names(self, active_signals: Any) -> Set[str]:
+        """Map strategy output labels to known dashboard badge names."""
+        if not isinstance(active_signals, (list, tuple)):
+            return set()
+
+        normalized: Set[str] = set()
+        for raw_sig in active_signals:
+            if isinstance(raw_sig, dict):
+                sig = str(raw_sig.get("name", "")).strip()
+            else:
+                sig = str(raw_sig).strip()
+            if not sig:
+                continue
+
+            # Strip TF prefix if present: "H1_Foo" -> "Foo"
+            parts = sig.split("_", 1)
+            base = parts[1] if len(parts) == 2 and parts[0] in self._TF_PREFIXES else sig
+
+            # Direct match
+            if base in self._badges:
+                normalized.add(base)
+                continue
+
+            # Strategy descriptive labels -> dashboard badge mapping
+            if "RSI(" in sig and ">" in sig:
+                normalized.add("RSI_Oversold")
+            if "RSI(" in sig and "<" in sig:
+                normalized.add("RSI_Overbought")
+            if "MACD_hist" in sig:
+                normalized.add("MACD_Cross")
+            if "EMA9(" in sig and "EMA21(" in sig:
+                normalized.add("EMA_Cross")
+            if "BB_mid" in sig or "BB_Squeeze" in sig:
+                normalized.add("BB_Breakout")
+            if "M1_Trigger" in sig:
+                normalized.add("Scalping")
+
+        return normalized
+
+    @staticmethod
+    def _infer_badge_direction(direction: str) -> str:
+        if direction in ("BUY", "SELL"):
+            return direction
+        return "BUY"
 
     def _update_positions_table(self, positions: List[Dict[str, Any]]):
         # Preserve scroll position during update

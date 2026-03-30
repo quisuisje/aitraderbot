@@ -121,10 +121,11 @@
   /* ── CARDS ── */
   .cards {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 16px;
     margin-bottom: 24px;
   }
+  @media (max-width: 1200px) { .cards { grid-template-columns: repeat(3, 1fr); } }
   @media (max-width: 900px) { .cards { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 768px) { .cards { grid-template-columns: 1fr; } }
   .card {
@@ -549,6 +550,14 @@
         <div class="label">↔️ Spread (pts)</div>
         <div class="value" id="spread">--</div>
       </div>
+      <div class="card">
+        <div class="label">📉 Margin</div>
+        <div class="value" id="margin">--</div>
+      </div>
+      <div class="card">
+        <div class="label">🆓 Serbest Margin</div>
+        <div class="value" id="free-margin">--</div>
+      </div>
     </div>
 
     <div class="btn-row">
@@ -827,6 +836,12 @@ function updateStatus() {
 
         document.getElementById('spread').textContent =
           s.spread != null ? (+s.spread).toFixed(1) : '--';
+
+        document.getElementById('margin').textContent =
+          s.margin != null ? '$' + (+s.margin).toFixed(2) : '--';
+
+        document.getElementById('free-margin').textContent =
+          s.free_margin != null ? '$' + (+s.free_margin).toFixed(2) : '--';
 
         var conn = !!(s.mt5_connected || s.is_connected);
         document.getElementById('mt5dot').style.color =

@@ -206,6 +206,22 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             else:
                 positions = bot_state.get_positions()
 
+            # Fetch margin / free_margin from MT5 account info
+            margin = float(st.get("margin", 0) or 0)
+            free_margin = float(st.get("free_margin", 0) or 0)
+            if mt5_connector is not None and mt5_connector.is_connected:
+                try:
+                    import MetaTrader5 as _mt5_acc
+                    loop = asyncio.get_running_loop()
+                    def _get_account_info():
+                        info = _mt5_acc.account_info()
+                        if info:
+                            return float(info.margin or 0), float(info.margin_free or 0)
+                        return 0.0, 0.0
+                    margin, free_margin = await loop.run_in_executor(None, _get_account_info)
+                except Exception as _acc_exc:
+                    log.warning(f"MT5 account_info fetch error: {_acc_exc}")
+
             # Normalise signal scores – strategy may use different key names
             raw_scores = (
                 signal.get("signal_scores")
@@ -219,23 +235,26 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                                              if k in _DEFAULT_SCORES}}
 
             return sanitize({
-                "price":          st.get("current_price", 0),
-                "current_price":  st.get("current_price", 0),
-                "balance":        st.get("balance", 0),
-                "equity":         st.get("equity", 0),
-                "daily_pnl":      st.get("daily_pnl", 0),
-                "spread":         st.get("spread", 0),
-                "bot_running":    st.get("is_running", False),
-                "mt5_connected":  st.get("is_connected", False),
+                "price":               st.get("current_price", 0),
+                "current_price":       st.get("current_price", 0),
+                "balance":             st.get("balance", 0),
+                "equity":              st.get("equity", 0),
+                "daily_pnl":           st.get("daily_pnl", 0),
+                "spread":              st.get("spread", 0),
+                "bot_running":         st.get("is_running", False),
+                "mt5_connected":       st.get("is_connected", False),
                 # backward-compat aliases
-                "is_running":     st.get("is_running", False),
-                "is_connected":   st.get("is_connected", False),
-                "running":        st.get("is_running", False),
-                "positions":      positions,
-                "open_positions": positions,
-                "signal_scores":  scores,
-                "timeframe_scores": scores,
-                "last_signal":    signal,
+                "is_running":          st.get("is_running", False),
+                "is_connected":        st.get("is_connected", False),
+                "running":             st.get("is_running", False),
+                "positions":           positions,
+                "open_positions":      positions,
+                "open_positions_count": len(positions),
+                "margin":              margin,
+                "free_margin":         free_margin,
+                "signal_scores":       scores,
+                "timeframe_scores":    scores,
+                "last_signal":         signal,
             })
         except Exception as exc:
             log.error(f"GET /status error: {exc}")
@@ -244,9 +263,46 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 "daily_pnl": 0, "spread": 0, "bot_running": False,
                 "mt5_connected": False, "is_running": False, "is_connected": False,
                 "running": False, "positions": [], "open_positions": [],
+                "open_positions_count": 0, "margin": 0, "free_margin": 0,
                 "signal_scores": dict(_DEFAULT_SCORES),
                 "timeframe_scores": dict(_DEFAULT_SCORES), "last_signal": {},
             }
+
+    # ── GET /positions ────────────────────────────────────────────────────────
+
+    @app.get("/positions")
+    async def get_positions():
+        try:
+            if mt5_connector is not None and mt5_connector.is_connected:
+                try:
+                    import MetaTrader5 as _mt5_pos
+                    loop = asyncio.get_running_loop()
+                    def _fetch_positions():
+                        pos_list = _mt5_pos.positions_get(symbol='GOLD')
+                        if pos_list is None:
+                            return []
+                        result = []
+                        for p in pos_list:
+                            result.append({
+                                "ticket":     p.ticket,
+                                "type":       p.type,
+                                "volume":     p.volume,
+                                "price_open": p.price_open,
+                                "sl":         p.sl,
+                                "tp":         p.tp,
+                                "profit":     p.profit,
+                                "symbol":     p.symbol,
+                                "comment":    p.comment,
+                            })
+                        return result
+                    positions = await loop.run_in_executor(None, _fetch_positions)
+                    return sanitize(positions)
+                except Exception as _pos_exc:
+                    log.warning(f"MT5 positions_get error: {_pos_exc}")
+            return sanitize(bot_state.get_positions())
+        except Exception as exc:
+            log.error(f"GET /positions error: {exc}")
+            return []
 
     # ── GET /trades ───────────────────────────────────────────────────────────
 

@@ -102,7 +102,8 @@ class TradeManager(QThread):
         self._pyramid_score_min   = float(risk_cfg.get("pyramiding_min_score", 70.0))
 
         self._last_bar_time: Optional[datetime] = None
-        self._open_trades: Dict[int, Dict[str, Any]] = {}   # ticket → meta
+        self._open_trades: Dict[int, Dict[str, Any]] = {}   # ticket → meta (bot açtığı işlemler)
+        self._open_positions: Dict[int, Dict[str, Any]] = {}  # ticket → MT5 pozisyon (gerçek durum)
         self._pyramid_counts: Dict[int, int] = {}            # ticket → times pyramided
         self._pyramided_tickets: Set[int] = set()            # sub-position tickets opened by pyramiding
         # Time exit tracking
@@ -132,6 +133,22 @@ class TradeManager(QThread):
         self._running = True
         self._emit_log("INFO", "Trade manager started.")
         self._connect()
+
+        # Uygulama başlarken MT5'ten tüm açık pozisyonları yükle
+        if self.mt5.is_connected:
+            try:
+                existing = self.mt5.get_open_positions() or []
+                self._open_positions = {
+                    p["ticket"]: p for p in existing if p and "ticket" in p
+                }
+                if self._open_positions:
+                    self._emit_log(
+                        "INFO",
+                        f"Başlangıç: {len(self._open_positions)} açık pozisyon yüklendi "
+                        f"— ticketlar: {list(self._open_positions.keys())}"
+                    )
+            except Exception as exc:
+                self._emit_log("WARNING", f"Başlangıç pozisyon yükleme hatası: {exc}")
 
         # Sync today's MT5 history on startup
         if self.mt5.is_connected:
@@ -444,7 +461,8 @@ class TradeManager(QThread):
             return
 
         # 10a. Regular entry — use order mutex to prevent double opens
-        ok, msg = self.risk.can_open_new_position(len(positions))
+        # mt5.positions_total() ile gerçek MT5 sayısını kullan, _open_positions sayısına bakma
+        ok, msg = self.risk.can_open_new_position(self.mt5.positions_total())
         if ok:
             with QMutexLocker(self._order_mutex):
                 # Signal freshness check: reject signals older than 3 seconds
@@ -458,13 +476,8 @@ class TradeManager(QThread):
                     self._detect_closed_positions(positions)
                     return
 
-                # Re-check inside lock to prevent race condition
-                try:
-                    current_positions = self.mt5.get_open_positions() or []
-                except Exception as exc:
-                    log.debug(f"[Trade] Kilit içi pozisyon sorgusu başarısız, mevcut liste kullanılıyor: {exc}")
-                    current_positions = positions
-                ok2, msg2 = self.risk.can_open_new_position(len(current_positions))
+                # Re-check inside lock to prevent race condition (mt5.positions_total ile)
+                ok2, msg2 = self.risk.can_open_new_position(self.mt5.positions_total())
                 if ok2:
                     log.info(f"[Trade] Placing {signal.direction} trade: "
                              f"score={signal.total_score:.1f} "
@@ -805,17 +818,29 @@ class TradeManager(QThread):
                     log.debug(f"Time exit error ticket={ticket}: {exc}")
 
     def _detect_closed_positions(self, current_positions: list):
-        """Compare known open tickets; persist any that have closed."""
+        """
+        Önceki tick'teki _open_positions ile MT5'ten gelen güncel pozisyonları karşılaştırır.
+        Önceki tick'te olan ama şimdi MT5'te olmayan ticket = kapanmış demektir.
+        """
         if not isinstance(current_positions, list):
             return
-        current_tickets: Set[int] = {p["ticket"] for p in current_positions if p and "ticket" in p}
-        closed_tickets  = [t for t in list(self._open_trades.keys())
-                           if t not in current_tickets]
+
+        # Mevcut gerçek MT5 pozisyonlarını ticket → pos dict olarak oluştur
+        current_dict: Dict[int, Dict[str, Any]] = {
+            p["ticket"]: p for p in current_positions if p and "ticket" in p
+        }
+
+        # Önceki tick'te olan ama şimdi MT5'te olmayan ticketlar = kapanmış
+        closed_tickets = [t for t in list(self._open_positions.keys())
+                          if t not in current_dict]
 
         DEAL_ENTRY_OUT = 1  # MT5 DEAL_ENTRY_OUT sabit değeri
 
         for ticket in closed_tickets:
-            meta = self._open_trades.pop(ticket, {})
+            # Bot'un kendi meta bilgisini al (yoksa boş dict — startup'ta yüklenen pozisyon)
+            meta     = self._open_trades.pop(ticket, {})
+            prev_pos = self._open_positions.get(ticket, {})
+
             self._pyramid_counts.pop(ticket, None)
             self._pyramided_tickets.discard(ticket)
             self._open_times.pop(ticket, None)
@@ -825,9 +850,9 @@ class TradeManager(QThread):
             except Exception as exc:
                 log.debug(f"remove_ticket_tracking error ticket={ticket}: {exc}")
 
+            # mt5.history_deals_get ile kapanma fiyatı ve kar/zarar bilgisini çek
             try:
                 deals = self.mt5.get_deal_history(days=1) or []
-                # Bu pozisyona ait tüm ENTRY_OUT (kapanış) deal'larını bul
                 out_deals = [
                     d for d in deals
                     if d and d.get("position_id") == ticket
@@ -837,12 +862,11 @@ class TradeManager(QThread):
                 log.debug(f"get_deal_history error: {exc}")
                 out_deals = []
 
-            # Tüm kapanış deal'larının kârını topla
-            profit     = sum(float(d.get("profit", 0.0) or 0.0)     for d in out_deals)
-            swap       = sum(float(d.get("swap", 0.0) or 0.0)        for d in out_deals)
-            commission = sum(float(d.get("commission", 0.0) or 0.0)  for d in out_deals)
-            last_deal   = out_deals[-1] if out_deals else None
-            close_price = float(last_deal.get("price", 0.0) or 0.0)      if last_deal else 0.0
+            profit     = sum(float(d.get("profit", 0.0) or 0.0)    for d in out_deals)
+            swap       = sum(float(d.get("swap", 0.0) or 0.0)       for d in out_deals)
+            commission = sum(float(d.get("commission", 0.0) or 0.0) for d in out_deals)
+            last_deal  = out_deals[-1] if out_deals else None
+            close_price = float(last_deal.get("price", 0.0) or 0.0) if last_deal else 0.0
             close_time  = last_deal.get("time", datetime.now().timestamp()) if last_deal else 0
 
             close_time_iso = (datetime.fromtimestamp(close_time).isoformat()
@@ -850,7 +874,7 @@ class TradeManager(QThread):
                               else datetime.now().isoformat())
             net_profit = profit + swap + commission
 
-            # Determine close_reason from comment or deal type
+            # Kapanma nedenini deal yorumundan belirle
             if out_deals:
                 last_comment = str(last_deal.get("comment", "") or "")
                 if "TP" in last_comment.upper():
@@ -864,17 +888,35 @@ class TradeManager(QThread):
             else:
                 close_reason = "UNKNOWN"
 
+            # Yön bilgisi: bot meta'sından al, yoksa MT5 type'ından çıkar (0=BUY, 1=SELL)
+            direction = meta.get("direction", "")
+            if not direction:
+                direction = "BUY" if prev_pos.get("type", 1) == 0 else "SELL"
+
+            # Açılış zamanı: bot meta'sından al, yoksa MT5 pozisyon time'ından çıkar
+            open_time_val = meta.get("open_time", "")
+            if not open_time_val:
+                raw_t = prev_pos.get("time", 0)
+                try:
+                    open_time_val = datetime.fromtimestamp(raw_t).isoformat() if raw_t else ""
+                except Exception:
+                    open_time_val = ""
+
             trade_record = {
                 "ticket":          ticket,
                 "symbol":          self._symbol,
-                "direction":       meta.get("direction", ""),
-                "open_time":       meta.get("open_time", ""),
+                "direction":       direction,
+                "open_time":       open_time_val,
                 "close_time":      close_time_iso,
-                "open_price":      float(meta.get("open_price", 0.0) or 0.0),
+                "open_price":      float(meta.get("open_price", 0.0) or 0.0)
+                                   or float(prev_pos.get("price_open", 0.0) or 0.0),
                 "close_price":     close_price,
-                "lots":            float(meta.get("lots", 0.0) or 0.0),
-                "sl":              float(meta.get("sl", 0.0) or 0.0),
-                "tp":              float(meta.get("tp", 0.0) or 0.0),
+                "lots":            float(meta.get("lots", 0.0) or 0.0)
+                                   or float(prev_pos.get("volume", 0.0) or 0.0),
+                "sl":              float(meta.get("sl", 0.0) or 0.0)
+                                   or float(prev_pos.get("sl", 0.0) or 0.0),
+                "tp":              float(meta.get("tp", 0.0) or 0.0)
+                                   or float(prev_pos.get("tp", 0.0) or 0.0),
                 "profit":          profit,
                 "swap":            swap,
                 "commission":      commission,
@@ -884,8 +926,9 @@ class TradeManager(QThread):
                 "comment":         f"GoldBot|{close_reason}",
                 "source":          "bot",
             }
+
+            # Database'i güncelle: close_price, close_time, profit, close_reason
             try:
-                # Try to update the existing open record; fall back to full insert
                 updated = self.db.close_trade(ticket, {
                     "close_time":  close_time_iso,
                     "close_price": close_price,
@@ -897,19 +940,39 @@ class TradeManager(QThread):
                 })
                 if not updated:
                     self.db.insert_trade(trade_record)
-                self.trade_closed.emit(trade_record)
             except Exception as exc:
-                self._emit_log("ERROR", f"DB close_trade / trade_closed emit hatası ticket={ticket}: {exc}")
+                self._emit_log("ERROR", f"DB close_trade hatası ticket={ticket}: {exc}")
                 try:
                     self.db.insert_trade(trade_record)
                 except Exception as exc2:
                     self._emit_log("ERROR", f"DB insert_trade fallback hatası ticket={ticket}: {exc2}")
-            lvl = "INFO" if profit >= 0 else "WARNING"
+
+            # BotState'i güncelle: kapanan pozisyonu listeden çıkar
+            try:
+                state = BotState.get()
+                with state._lock:
+                    state.open_positions = [
+                        p for p in state.open_positions
+                        if p.get("ticket") != ticket
+                    ]
+            except Exception as exc:
+                log.debug(f"BotState pozisyon güncelleme hatası ticket={ticket}: {exc}")
+
+            # UI'ı güncelle: trade_closed sinyali pozisyonu tablodan kaldırır
+            try:
+                self.trade_closed.emit(trade_record)
+            except Exception as exc:
+                log.debug(f"trade_closed emit hatası ticket={ticket}: {exc}")
+
+            lvl = "INFO" if net_profit >= 0 else "WARNING"
             self._emit_log(
                 lvl,
-                f"TRADE CLOSED: ticket={ticket} direction={meta.get('direction','')} "
-                f"profit={profit:.2f} net={net_profit:.2f} reason={close_reason}"
+                f"KAPANDI ticket={ticket} kar/zarar={net_profit:.2f} "
+                f"direction={direction} reason={close_reason}"
             )
+
+        # _open_positions'ı bu tick'in gerçek MT5 pozisyonlarıyla güncelle
+        self._open_positions = current_dict
 
     # ------------------------------------------------------------------
     # MT5 History Sync

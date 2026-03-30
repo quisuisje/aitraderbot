@@ -244,6 +244,18 @@ class MT5Connector:
             log.warning(f"get_open_positions error: {exc}")
             return []
 
+    def positions_total(self, symbol: Optional[str] = None) -> int:
+        """Return the total number of open positions for *symbol* via MT5."""
+        if not self.is_connected:
+            return 0
+        sym = symbol or self.symbol
+        try:
+            positions = mt5.positions_get(symbol=sym)
+            return len(positions) if positions else 0
+        except Exception as exc:
+            log.warning(f"positions_total error: {exc}")
+            return 0
+
     def get_position_by_ticket(self, ticket: int) -> Optional[Dict[str, Any]]:
         """Return a single position by ticket number."""
         if not self.is_connected:

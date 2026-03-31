@@ -70,12 +70,17 @@ class BotState:
         self.chart_timeframe: str = "M5"
 
         # ------------------------------------------------------------------
+        # Config hot-reload flag (set by web server, consumed by trade loop)
+        self.config_updated: bool = False
+
+        # ------------------------------------------------------------------
         # Control callbacks – set by MainWindow
         # ------------------------------------------------------------------
-        self.start_bot_fn = None    # callable()
-        self.stop_bot_fn = None     # callable()
-        self.close_all_fn = None    # callable()
-        self.save_config_fn = None  # callable(new_config: dict)
+        self.start_bot_fn = None          # callable()
+        self.stop_bot_fn = None           # callable()
+        self.close_all_fn = None          # callable()
+        self.save_config_fn = None        # callable(new_config: dict)
+        self.reload_config_fn = None      # callable(new_config: dict)
 
     # ------------------------------------------------------------------
     # Singleton accessor
@@ -135,6 +140,19 @@ class BotState:
     def update_config(self, cfg: Dict[str, Any]):
         with self._lock:
             self.config = cfg
+
+    def set_config_updated(self):
+        """Signal that config was updated — trade loop will reload on next tick."""
+        with self._lock:
+            self.config_updated = True
+
+    def check_and_clear_config_updated(self) -> bool:
+        """Return True (and clear the flag) if config was updated since last check."""
+        with self._lock:
+            if self.config_updated:
+                self.config_updated = False
+                return True
+            return False
 
     def set_chart_timeframe(self, tf: str):
         valid = {"M1", "M5", "M15", "H1"}
@@ -205,8 +223,12 @@ class BotState:
         with self._lock:
             return self.save_config_fn
 
+    def get_reload_config_fn(self):
+        with self._lock:
+            return self.reload_config_fn
+
     def set_callbacks(self, start_fn=None, stop_fn=None,
-                      close_all_fn=None, save_config_fn=None):
+                      close_all_fn=None, save_config_fn=None, reload_config_fn=None):
         """Callback'leri thread-safe şekilde kaydet."""
         with self._lock:
             if start_fn is not None:
@@ -217,3 +239,5 @@ class BotState:
                 self.close_all_fn = close_all_fn
             if save_config_fn is not None:
                 self.save_config_fn = save_config_fn
+            if reload_config_fn is not None:
+                self.reload_config_fn = reload_config_fn

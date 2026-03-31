@@ -74,6 +74,7 @@
     "volume_spike_multiplier": 1.5
   },
   "risk": {
+    "max_positions": 3,
     "daily_loss_limit_enabled": true,
     "daily_loss_limit_percent": 3.0,
     "drawdown_protection_percent": 5.0,

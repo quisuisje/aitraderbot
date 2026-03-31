@@ -46,7 +46,9 @@ class RiskManager:
         self.lot_mode:      str   = trading.get("lot_mode", "risk")
         self.fixed_lot:     float = float(trading.get("fixed_lot", 0.01))
         self.risk_pct:      float = float(trading.get("risk_percent", 1.0))
-        self.max_positions: int   = int(trading.get("max_open_positions", 3))
+        self.max_positions: int   = int(
+            risk.get("max_positions", trading.get("max_open_positions", 3))
+        )
         self.max_lot:       float = float(trading.get("max_lot", 5.0))
 
         self.daily_loss_limit_enabled: bool  = bool(risk.get("daily_loss_limit_enabled", True))
@@ -77,7 +79,11 @@ class RiskManager:
         """Hot-reload all risk parameters without resetting daily counters."""
         self.config = config
         self._load_params()
-        log.info("RiskManager config reloaded.")
+        trading = config.get("trading", {})
+        risk = config.get("risk", {})
+        max_positions = int(risk.get("max_positions", trading.get("max_open_positions", 3)))
+        risk_pct = float(trading.get("risk_percent", 1.0))
+        log.info(f"Config yeniden yüklendi: max_positions={max_positions} risk_pct={risk_pct}")
 
     # ------------------------------------------------------------------
     # Session initialisation
@@ -108,7 +114,10 @@ class RiskManager:
         return self._daily_loss_hit
 
     def check_daily_loss(self, balance: float) -> Tuple[bool, str]:
-        if not self.daily_loss_limit_enabled:
+        risk = self.config.get("risk", {})
+        daily_loss_limit_enabled = bool(risk.get("daily_loss_limit_enabled", True))
+        daily_loss_limit_pct = float(risk.get("daily_loss_limit_percent", 3.0))
+        if not daily_loss_limit_enabled:
             return False, ""
         if self._day_start_balance <= 0:
             return False, ""
@@ -119,31 +128,37 @@ class RiskManager:
                 f"start={self._day_start_balance:.2f} balance={balance:.2f} — hesaplama atlandı"
             )
             return False, ""
-        if loss_pct >= self.daily_loss_limit_pct:
+        if loss_pct >= daily_loss_limit_pct:
             self._daily_loss_hit = True
-            msg = (f"Daily loss limit hit: {loss_pct:.2f}% >= "
-                   f"{self.daily_loss_limit_pct}%")
+            msg = (f"Daily loss limit hit: {loss_pct:.2f}% >= {daily_loss_limit_pct}%")
             log.warning(msg)
             return True, msg
         return False, ""
 
     def check_drawdown(self, equity: float) -> Tuple[bool, str]:
+        risk = self.config.get("risk", {})
+        drawdown_pct = float(risk.get("drawdown_protection_percent", 5.0))
         if self._peak_equity <= 0:
             return False, ""
         dd_pct = (self._peak_equity - equity) / self._peak_equity * 100
         if math.isnan(dd_pct) or math.isinf(dd_pct):
             return False, ""
-        if dd_pct >= self.drawdown_pct:
-            msg = (f"Drawdown protection: {dd_pct:.2f}% >= {self.drawdown_pct}%")
+        if dd_pct >= drawdown_pct:
+            msg = (f"Drawdown protection: {dd_pct:.2f}% >= {drawdown_pct}%")
             log.warning(msg)
             return True, msg
         return False, ""
 
     def can_open_new_position(self, open_count: int) -> Tuple[bool, str]:
+        trading = self.config.get("trading", {})
+        risk = self.config.get("risk", {})
+        max_positions = int(
+            risk.get("max_positions", trading.get("max_open_positions", 3))
+        )
         if self._daily_loss_hit:
             return False, "Daily loss limit reached."
-        if open_count >= self.max_positions:
-            return False, f"Max positions ({self.max_positions}) reached."
+        if open_count >= max_positions:
+            return False, f"Max pozisyon limitine ulaşıldı: {open_count} pozisyon açık"
         return True, ""
 
     # ------------------------------------------------------------------
@@ -169,12 +184,18 @@ class RiskManager:
 
         Lot limits: min=0.01, max=5.0, rounded to nearest 0.01.
         """
-        if self.lot_mode == "fixed":
-            log.info(f"Lot calc (fixed): lot={self.fixed_lot:.2f}")
-            return self.fixed_lot
+        trading = self.config.get("trading", {})
+        lot_mode  = trading.get("lot_mode", "risk")
+        fixed_lot = float(trading.get("fixed_lot", 0.01))
+        risk_pct  = float(trading.get("risk_percent", 1.0))
+        max_lot   = float(trading.get("max_lot", 5.0))
+
+        if lot_mode == "fixed":
+            log.info(f"Lot calc (fixed): lot={fixed_lot:.2f}")
+            return fixed_lot
         if sl_distance_price <= 0:
             log.warning("SL distance is zero; using fixed lot.")
-            return self.fixed_lot
+            return fixed_lot
 
         # XAUUSD: 1 pip = $0.01 price move
         # pip_value is provided dynamically (tick_value / tick_size * point from MT5)
@@ -183,23 +204,23 @@ class RiskManager:
         xau_pip_value = pip_value if pip_value > 0 else 1.0   # dynamic from MT5 symbol info
         sl_pips       = sl_distance_price / xau_pip_size
 
-        risk_amount   = balance * (self.risk_pct / 100.0)
+        risk_amount   = balance * (risk_pct / 100.0)
         raw_lots      = risk_amount / (sl_pips * xau_pip_value)
 
         # NaN veya infinity kontrolü — hatalı hesaplamayı sabit lot ile güvenceye al
         if math.isnan(raw_lots) or math.isinf(raw_lots) or raw_lots <= 0:
             log.warning(
-                f"Lot hesabı geçersiz (raw_lots={raw_lots}) — sabit lot kullanılıyor: {self.fixed_lot}"
+                f"Lot hesabı geçersiz (raw_lots={raw_lots}) — sabit lot kullanılıyor: {fixed_lot}"
             )
-            return self.fixed_lot
+            return fixed_lot
 
         # Round down to nearest 0.01 then clamp
         lots = int(raw_lots / 0.01) * 0.01
         lots = round(lots, 2)
-        lots = max(0.01, min(lots, self.max_lot))
+        lots = max(0.01, min(lots, max_lot))
 
         log.info(
-            f"Lot calc: balance={balance:.2f} risk_pct={self.risk_pct:.2f}% "
+            f"Lot calc: balance={balance:.2f} risk_pct={risk_pct:.2f}% "
             f"risk_amount={risk_amount:.2f} sl_price_dist={sl_distance_price:.5f} "
             f"sl_pips={sl_pips:.2f} pip_value={xau_pip_value:.4f} (dinamik={pip_value != 1.0}) "
             f"raw_lots={raw_lots:.4f} final_lots={lots:.2f}"

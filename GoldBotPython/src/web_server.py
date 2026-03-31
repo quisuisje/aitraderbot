@@ -493,6 +493,7 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             if save_fn:
                 save_fn(new_cfg)
                 bot_state.update_config(new_cfg)
+                bot_state.set_config_updated()
                 return {"status": "ok", "message": "Ayarlar kaydedildi"}
             return JSONResponse({"detail": "Ayar kaydı kullanılamıyor"}, status_code=503)
         except Exception as exc:

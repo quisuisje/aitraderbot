@@ -4,7 +4,6 @@ Risk management module for GoldBotPython.
 Handles:
 - Position sizing (fixed lot / risk-based)
 - Daily loss limit check
-- Max drawdown protection
 - Trailing stop updates  (ATR-based)
 - Breakeven logic
 - Partial close logic  (original 50 % single level)
@@ -53,7 +52,6 @@ class RiskManager:
 
         self.daily_loss_limit_enabled: bool  = bool(risk.get("daily_loss_limit_enabled", True))
         self.daily_loss_limit_pct:     float = float(risk.get("daily_loss_limit_percent", 3.0))
-        self.drawdown_pct:             float = float(risk.get("drawdown_protection_percent", 5.0))
 
         self.trailing_enabled:      bool  = bool(risk.get("trailing_stop_enabled", True))
         self.trailing_atr_mult:     float = float(risk.get("trailing_stop_atr_multiplier", 1.0))
@@ -131,20 +129,6 @@ class RiskManager:
         if loss_pct >= daily_loss_limit_pct:
             self._daily_loss_hit = True
             msg = (f"Daily loss limit hit: {loss_pct:.2f}% >= {daily_loss_limit_pct}%")
-            log.warning(msg)
-            return True, msg
-        return False, ""
-
-    def check_drawdown(self, equity: float) -> Tuple[bool, str]:
-        risk = self.config.get("risk", {})
-        drawdown_pct = float(risk.get("drawdown_protection_percent", 5.0))
-        if self._peak_equity <= 0:
-            return False, ""
-        dd_pct = (self._peak_equity - equity) / self._peak_equity * 100
-        if math.isnan(dd_pct) or math.isinf(dd_pct):
-            return False, ""
-        if dd_pct >= drawdown_pct:
-            msg = (f"Drawdown protection: {dd_pct:.2f}% >= {drawdown_pct}%")
             log.warning(msg)
             return True, msg
         return False, ""

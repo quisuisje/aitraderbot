@@ -271,16 +271,6 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(str)
     def _on_error(self, message: str):
-        if isinstance(message, str) and message.startswith("Drawdown protection:"):
-            # Drawdown protection is a warning state, not an application error.
-            try:
-                pct_text = message.split(":", 1)[1].split("%", 1)[0].strip()
-                pct_val = float(pct_text)
-                self.lbl_status.setText(f"Drawdown koruması aktif: %{pct_val:.2f}")
-            except (ValueError, IndexError):
-                self.lbl_status.setText("Drawdown koruması aktif")
-            self.lbl_status.setStyleSheet("color:#f1c40f; padding:2px 10px;")
-            return
         self.lbl_status.setText(f"Hata: {message[:90]}")
         self.lbl_status.setStyleSheet("color:#6a7898; padding:2px 10px;")
 

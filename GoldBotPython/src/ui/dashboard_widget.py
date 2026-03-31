@@ -15,6 +15,13 @@ from __future__ import annotations
 from typing import List, Dict, Any, Set
 
 from PyQt5.QtCore import Qt, pyqtSlot, QTimer
+
+try:
+    import MetaTrader5 as _mt5_lib
+    _MT5_LIB_AVAILABLE = True
+except ImportError:
+    _mt5_lib = None
+    _MT5_LIB_AVAILABLE = False
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -147,6 +154,11 @@ class DashboardWidget(QWidget):
         self._blink_timer.timeout.connect(self._blink_price)
         self._blink_state = True
         self._last_price: float = 0.0
+
+        # Her 2 saniyede bir MT5'ten pozisyonları çek ve tabloyu güncelle
+        self._mt5_positions_timer = QTimer(self)
+        self._mt5_positions_timer.timeout.connect(self._refresh_positions_from_mt5)
+        self._mt5_positions_timer.start(2000)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -608,6 +620,108 @@ class DashboardWidget(QWidget):
 
         if vbar:
             vbar.setValue(scroll_val)
+
+    def _refresh_positions_from_mt5(self):
+        """Her 2 saniyede bir MT5'ten gerçek açık pozisyonları çek ve tabloyu güncelle."""
+        if not (_MT5_LIB_AVAILABLE and _mt5_lib is not None):
+            return
+        try:
+            raw = _mt5_lib.positions_get(symbol='GOLD')
+            if raw is None:
+                positions = []
+            else:
+                positions = [p._asdict() for p in raw]
+            # Tablo satır sayısını ve içeriğini MT5 verisine göre güncelle
+            self._sync_positions_table(positions)
+            # Açık pozisyon sayısını da güncelle
+            self._set_acc("Open Positions", str(len(positions)))
+        except Exception:
+            pass
+
+    def _sync_positions_table(self, positions: List[Dict[str, Any]]):
+        """
+        Tablodaki satırları MT5'ten gelen listeyle senkronize et:
+        - Tabloda olmayan ticket'ları tablodan sil
+        - Tabloya yeni gelen ticket'ları ekle
+        """
+        # Mevcut tablodaki ticketları topla
+        current_tickets: Dict[int, int] = {}  # ticket → row
+        for row in range(self.tbl_positions.rowCount()):
+            item = self.tbl_positions.item(row, 0)
+            if item is None:
+                continue
+            try:
+                ticket = int(item.text())
+                current_tickets[ticket] = row
+            except (ValueError, TypeError):
+                pass
+
+        mt5_tickets = {int(p["ticket"]): p for p in positions if p and "ticket" in p}
+
+        # Tabloda olup MT5'te olmayan satırları kaldır (sondan başa doğru sil)
+        rows_to_remove = sorted(
+            [row for ticket, row in current_tickets.items() if ticket not in mt5_tickets],
+            reverse=True
+        )
+        for row in rows_to_remove:
+            self.tbl_positions.removeRow(row)
+
+        # Tablodaki satırları güncelle ve yeni ticket'ları ekle
+        # Tablo boşsa ve pozisyon yoksa "Açık pozisyon yok" mesajı göster
+        if not mt5_tickets:
+            self.tbl_positions.setRowCount(0)
+            self.tbl_positions.setRowCount(1)
+            self.tbl_positions.setSpan(0, 0, 1, self.tbl_positions.columnCount())
+            no_pos_item = QTableWidgetItem("Açık pozisyon yok")
+            no_pos_item.setTextAlignment(Qt.AlignCenter)
+            no_pos_item.setForeground(QColor("#8090a8"))
+            self.tbl_positions.setItem(0, 0, no_pos_item)
+            return
+
+        # Span temizle (önceden span varsa)
+        self.tbl_positions.clearSpans()
+
+        # Tablodaki satır sayısı değiştiyse yeniden oluştur
+        # Önce mevcut ticket'ları güncelle, sonra yeni olanları ekle
+        # Güncel tablo ticketlarını yeniden topla (remove sonrası değişti)
+        current_tickets_now: Dict[int, int] = {}
+        for row in range(self.tbl_positions.rowCount()):
+            item = self.tbl_positions.item(row, 0)
+            if item is None:
+                continue
+            try:
+                ticket = int(item.text())
+                current_tickets_now[ticket] = row
+            except (ValueError, TypeError):
+                pass
+
+        from PyQt5.QtGui import QColor as _QColor
+        from .styles import COLOR_PROFIT as _CP, COLOR_LOSS as _CL
+
+        for ticket, pos in mt5_tickets.items():
+            profit = float(pos.get("profit", 0.0) or 0.0)
+            items_text = [
+                str(ticket),
+                "BUY" if pos.get("type") == 0 else "SELL",
+                f"{pos.get('volume', 0):.2f}",
+                f"{pos.get('price_open', 0):.2f}",
+                f"{pos.get('sl', 0):.2f}",
+                f"{pos.get('tp', 0):.2f}",
+                f"{profit:+.2f}",
+                "",
+            ]
+            if ticket in current_tickets_now:
+                row = current_tickets_now[ticket]
+            else:
+                row = self.tbl_positions.rowCount()
+                self.tbl_positions.insertRow(row)
+
+            for col, text in enumerate(items_text):
+                cell = QTableWidgetItem(text)
+                cell.setTextAlignment(Qt.AlignCenter)
+                if col == 6:
+                    cell.setForeground(QColor(_CP if profit >= 0 else _CL))
+                self.tbl_positions.setItem(row, col, cell)
 
     def _make_divider(self) -> QFrame:
         line = QFrame()

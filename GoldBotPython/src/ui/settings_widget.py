@@ -657,7 +657,7 @@ class SettingsWidget(QWidget):
         self.inp_fixed_lot.setValue(float(trd.get("fixed_lot", 0.01)))
         self.inp_max_lot.setValue(float(trd.get("max_lot", 5.0)))
         self.inp_risk_pct.setValue(float(trd.get("risk_percent", 1.0)))
-        self.inp_max_pos.setValue(int(trd.get("max_open_positions", 3)))
+        self.inp_max_pos.setValue(int(risk.get("max_positions", trd.get("max_open_positions", 3))))
         self.inp_magic.setValue(int(trd.get("magic_number", 20240101)))
 
         # Strategy
@@ -787,6 +787,7 @@ class SettingsWidget(QWidget):
         c["trading"]["max_lot"]            = self.inp_max_lot.value()
         c["trading"]["risk_percent"]       = self.inp_risk_pct.value()
         c["trading"]["max_open_positions"] = self.inp_max_pos.value()
+        c["risk"]["max_positions"]         = self.inp_max_pos.value()
         c["trading"]["magic_number"]       = self.inp_magic.value()
 
         c["strategy"]["bollinger"]["period"]    = self.inp_bb_period.value()

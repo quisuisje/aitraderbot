@@ -9,6 +9,13 @@ import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+try:
+    import MetaTrader5 as _mt5_lib
+    _MT5_LIB_AVAILABLE = True
+except ImportError:
+    _mt5_lib = None
+    _MT5_LIB_AVAILABLE = False
+
 
 def sanitize(obj):
     """Recursively replace NaN/Infinity float values with 0.0 for JSON safety."""
@@ -188,8 +195,37 @@ class BotState:
             return sanitize(dict(self.chart_data))
 
     def get_positions(self) -> List[Dict[str, Any]]:
+        """Her seferinde MT5'ten taze pozisyon verisi döndür."""
+        if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+            try:
+                with self._lock:
+                    connected = self.is_connected
+                if not connected:
+                    return []
+                positions = _mt5_lib.positions_get(symbol='GOLD')
+                if positions is None:
+                    return []
+                result = [p._asdict() for p in positions]
+                return sanitize(result)
+            except Exception:
+                pass
         with self._lock:
             return sanitize(list(self.open_positions))
+
+    def get_positions_total(self) -> int:
+        """MT5'ten gerçek açık pozisyon sayısını döndür."""
+        if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+            try:
+                with self._lock:
+                    connected = self.is_connected
+                if not connected:
+                    return 0
+                positions = _mt5_lib.positions_get(symbol='GOLD')
+                return len(positions) if positions else 0
+            except Exception:
+                pass
+        with self._lock:
+            return len(self.open_positions)
 
     def get_signal(self) -> Dict[str, Any]:
         with self._lock:

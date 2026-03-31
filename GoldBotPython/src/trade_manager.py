@@ -31,6 +31,13 @@ import numpy as np
 
 from PyQt5.QtCore import QThread, pyqtSignal, QMutex, QMutexLocker
 
+try:
+    import MetaTrader5 as _mt5_lib
+    _MT5_LIB_AVAILABLE = True
+except ImportError:
+    _mt5_lib = None
+    _MT5_LIB_AVAILABLE = False
+
 from .mt5_connector import MT5Connector
 from .strategy import GoldStrategy, SignalResult, _bollinger, _ema, _rsi, _macd, _atr, _stochastic, _cci
 from .risk_manager import RiskManager
@@ -284,9 +291,15 @@ class TradeManager(QThread):
         except Exception as exc:
             self._emit_log("ERROR", f"[Tick] Risk kontrolü hatası: {exc}")
 
-        # 3. Open positions
+        # 3. Open positions — MT5'ten taze veri çek (symbol='GOLD' ile)
         try:
-            positions = self.mt5.get_open_positions() or []
+            if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+                _raw = _mt5_lib.positions_get(symbol='GOLD')
+                if _raw is None:
+                    _raw = []
+                positions = [p._asdict() for p in _raw]
+            else:
+                positions = self.mt5.get_open_positions() or []
         except Exception as exc:
             self._emit_log("ERROR", f"[Tick] Açık pozisyonlar alınamadı: {exc}")
             positions = []
@@ -848,20 +861,41 @@ class TradeManager(QThread):
 
     def _detect_closed_positions(self, current_positions: list):
         """
-        Önceki tick'teki _open_positions ile MT5'ten gelen güncel pozisyonları karşılaştırır.
-        Önceki tick'te olan ama şimdi MT5'te olmayan ticket = kapanmış demektir.
+        Her tick'te MT5'ten gerçek açık pozisyonları çeker.
+        _open_positions dict'indeki ama MT5'te olmayan ticket = kapanmış demektir.
         """
-        if not isinstance(current_positions, list):
-            return
+        # MT5'ten taze veri çek (symbol='GOLD')
+        try:
+            if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+                _raw = _mt5_lib.positions_get(symbol='GOLD')
+                if _raw is None:
+                    _raw = []
+                real_tickets = {p.ticket for p in _raw}
+                current_positions = [p._asdict() for p in _raw]
+            else:
+                if not isinstance(current_positions, list):
+                    return
+                real_tickets = {p["ticket"] for p in current_positions if p and "ticket" in p}
+        except Exception as exc:
+            log.debug(f"[DetectClosed] MT5 pozisyon çekme hatası: {exc}")
+            if not isinstance(current_positions, list):
+                return
+            real_tickets = {p["ticket"] for p in current_positions if p and "ticket" in p}
 
         # Mevcut gerçek MT5 pozisyonlarını ticket → pos dict olarak oluştur
         current_dict: Dict[int, Dict[str, Any]] = {
             p["ticket"]: p for p in current_positions if p and "ticket" in p
         }
 
-        # Önceki tick'te olan ama şimdi MT5'te olmayan ticketlar = kapanmış
+        # BotState'deki pozisyon listesini her tick MT5'ten gelen gerçek listeyle güncelle
+        try:
+            BotState.get().update_status({"open_positions": current_positions})
+        except Exception as exc:
+            log.debug(f"[DetectClosed] BotState güncelleme hatası: {exc}")
+
+        # _open_positions'daki ama real_tickets'ta olmayan ticketlar = kapanmış
         closed_tickets = [t for t in list(self._open_positions.keys())
-                          if t not in current_dict]
+                          if t not in real_tickets]
 
         DEAL_ENTRY_OUT = 1  # MT5 DEAL_ENTRY_OUT sabit değeri
 
@@ -879,9 +913,16 @@ class TradeManager(QThread):
             except Exception as exc:
                 log.debug(f"remove_ticket_tracking error ticket={ticket}: {exc}")
 
-            # mt5.history_deals_get ile kapanma fiyatı ve kar/zarar bilgisini çek
+            # mt5.history_deals_get ile son 1 saatteki işlemleri çek, kapanma fiyatı ve karı bul
             try:
-                deals = self.mt5.get_deal_history(days=1) or []
+                if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+                    import datetime as _dt_mod
+                    _now_ts = _dt_mod.datetime.now().timestamp()
+                    _from_ts = _now_ts - 3600  # son 1 saat
+                    _raw_deals = _mt5_lib.history_deals_get(_from_ts, _now_ts)
+                    deals = [d._asdict() for d in _raw_deals] if _raw_deals else []
+                else:
+                    deals = self.mt5.get_deal_history(days=1) or []
                 out_deals = [
                     d for d in deals
                     if d and d.get("position_id") == ticket

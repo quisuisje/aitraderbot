@@ -193,18 +193,19 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             st = bot_state.get_status()
             signal = bot_state.get_signal()
 
-            # Positions: prefer live MT5 data, fall back to bot_state cache
-            if mt5_connector is not None and mt5_connector.is_connected:
-                try:
-                    loop = asyncio.get_running_loop()
-                    positions = await loop.run_in_executor(
-                        None, mt5_connector.get_open_positions
-                    )
-                except Exception as _pos_exc:
-                    log.warning(f"MT5 positions fetch error: {_pos_exc}")
-                    positions = bot_state.get_positions()
-            else:
-                positions = bot_state.get_positions()
+            # Positions: her istek geldiğinde MT5'ten taze veri çek
+            try:
+                import MetaTrader5 as _mt5_status
+                loop = asyncio.get_running_loop()
+                def _fetch_positions_status():
+                    pos_list = _mt5_status.positions_get(symbol='GOLD')
+                    if pos_list is None:
+                        return []
+                    return [p._asdict() for p in pos_list]
+                positions = await loop.run_in_executor(None, _fetch_positions_status)
+            except Exception as _pos_exc:
+                log.warning(f"MT5 positions fetch error: {_pos_exc}")
+                positions = []
 
             # Fetch margin / free_margin from MT5 account info
             margin = float(st.get("margin", 0) or 0)
@@ -273,33 +274,32 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
     @app.get("/positions")
     async def get_positions():
         try:
-            if mt5_connector is not None and mt5_connector.is_connected:
+            # Her istek geldiğinde MT5'ten taze veri çek
+            import MetaTrader5 as _mt5_pos
+            loop = asyncio.get_running_loop()
+            def _fetch_positions():
                 try:
-                    import MetaTrader5 as _mt5_pos
-                    loop = asyncio.get_running_loop()
-                    def _fetch_positions():
-                        pos_list = _mt5_pos.positions_get(symbol='GOLD')
-                        if pos_list is None:
-                            return []
-                        result = []
-                        for p in pos_list:
-                            result.append({
-                                "ticket":     p.ticket,
-                                "type":       p.type,
-                                "volume":     p.volume,
-                                "price_open": p.price_open,
-                                "sl":         p.sl,
-                                "tp":         p.tp,
-                                "profit":     p.profit,
-                                "symbol":     p.symbol,
-                                "comment":    p.comment,
-                            })
-                        return result
-                    positions = await loop.run_in_executor(None, _fetch_positions)
-                    return sanitize(positions)
-                except Exception as _pos_exc:
-                    log.warning(f"MT5 positions_get error: {_pos_exc}")
-            return sanitize(bot_state.get_positions())
+                    pos_list = _mt5_pos.positions_get(symbol='GOLD')
+                    if pos_list is None:
+                        return []
+                    result = []
+                    for p in pos_list:
+                        result.append({
+                            "ticket":     p.ticket,
+                            "type":       p.type,
+                            "volume":     p.volume,
+                            "price_open": p.price_open,
+                            "sl":         p.sl,
+                            "tp":         p.tp,
+                            "profit":     p.profit,
+                            "symbol":     p.symbol,
+                            "comment":    p.comment,
+                        })
+                    return result
+                except Exception:
+                    return []
+            positions = await loop.run_in_executor(None, _fetch_positions)
+            return sanitize(positions)
         except Exception as exc:
             log.error(f"GET /positions error: {exc}")
             return []

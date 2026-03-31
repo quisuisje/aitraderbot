@@ -239,6 +239,8 @@ class MainWindow(QMainWindow):
         tm.signal_detected.connect(_bs.update_signal)
         tm.connected.connect(_bs.update_connection)
         tm.log_message.connect(_bs.add_log)
+        # Register reload_config callback so web server can trigger hot-reload
+        _bs.set_callbacks(reload_config_fn=tm.reload_config)
 
     # ------------------------------------------------------------------
     # Web server helpers (thread-safe, no Qt dialog)

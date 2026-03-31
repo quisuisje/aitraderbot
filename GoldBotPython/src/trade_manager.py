@@ -159,6 +159,15 @@ class TradeManager(QThread):
 
         while self._running:
             try:
+                # Config updated from web — reload immediately
+                if BotState.get().check_and_clear_config_updated():
+                    try:
+                        new_cfg = BotState.get().get_config()
+                        if new_cfg:
+                            self.reload_config(new_cfg)
+                    except Exception as _exc:
+                        self._emit_log("ERROR", f"Config auto-reload hatası: {_exc}")
+
                 # Emergency close requested from UI thread
                 if self._emergency_event.is_set():
                     self._emergency_event.clear()
@@ -215,7 +224,15 @@ class TradeManager(QThread):
 
             self.strategy.reload_config(new_config)
             self.risk.reload_config(new_config)
-            self._emit_log("INFO", "Config yeniden yüklendi — bot yeniden başlatılmadan güncellendi.")
+
+            max_positions = int(
+                risk_cfg.get("max_positions", trading.get("max_open_positions", 3))
+            )
+            risk_pct = float(trading.get("risk_percent", 1.0))
+            self._emit_log(
+                "INFO",
+                f"Config yeniden yüklendi: max_positions={max_positions} risk_pct={risk_pct}"
+            )
         except Exception as exc:
             self._emit_log("ERROR", f"reload_config hatası: {exc}")
 
@@ -461,8 +478,21 @@ class TradeManager(QThread):
             return
 
         # 10a. Regular entry — use order mutex to prevent double opens
-        # mt5.positions_total() ile gerçek MT5 sayısını kullan, _open_positions sayısına bakma
-        ok, msg = self.risk.can_open_new_position(self.mt5.positions_total())
+        # mt5.positions_total() ile gerçek MT5 pozisyon sayısını kontrol et
+        _real_pos_count = self.mt5.positions_total()
+        _trading_cfg = self.config.get("trading", {})
+        _risk_cfg = self.config.get("risk", {})
+        _max_positions = int(
+            _risk_cfg.get("max_positions", _trading_cfg.get("max_open_positions", 3))
+        )
+        if _real_pos_count >= _max_positions:
+            self._emit_log(
+                "INFO",
+                f"Max pozisyon limitine ulaşıldı: {_real_pos_count} pozisyon açık"
+            )
+            self._detect_closed_positions(positions)
+            return
+        ok, msg = self.risk.can_open_new_position(_real_pos_count)
         if ok:
             with QMutexLocker(self._order_mutex):
                 # Signal freshness check: reject signals older than 3 seconds

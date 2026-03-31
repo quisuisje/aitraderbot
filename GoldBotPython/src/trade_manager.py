@@ -485,13 +485,6 @@ class TradeManager(QThread):
         _max_positions = int(
             _risk_cfg.get("max_positions", _trading_cfg.get("max_open_positions", 3))
         )
-        if _real_pos_count >= _max_positions:
-            self._emit_log(
-                "INFO",
-                f"Max pozisyon limitine ulaşıldı: {_real_pos_count} pozisyon açık"
-            )
-            self._detect_closed_positions(positions)
-            return
         ok, msg = self.risk.can_open_new_position(_real_pos_count)
         if ok:
             with QMutexLocker(self._order_mutex):
@@ -541,7 +534,13 @@ class TradeManager(QThread):
                 with QMutexLocker(self._order_mutex):
                     self._pyramid_add(signal, balance, sym_info, ticket)
         else:
-            log.info(f"[Trade] BLOCKED: {msg}")
+            if _real_pos_count >= _max_positions:
+                self._emit_log(
+                    "INFO",
+                    f"Max pozisyon limitine ulaşıldı: {_real_pos_count} pozisyon açık"
+                )
+            else:
+                log.info(f"[Trade] BLOCKED: {msg}")
 
         # 10c. Detect closed positions
         self._detect_closed_positions(positions)

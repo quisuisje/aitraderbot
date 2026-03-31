@@ -283,11 +283,6 @@ class TradeManager(QThread):
                 self._emit_log("WARNING", reason)
                 self.error_occurred.emit(reason)
                 return
-            halt, reason = self.risk.check_drawdown(equity)
-            if halt:
-                self._emit_log("WARNING", reason)
-                self.error_occurred.emit(reason)
-                return
         except Exception as exc:
             self._emit_log("ERROR", f"[Tick] Risk kontrolü hatası: {exc}")
 

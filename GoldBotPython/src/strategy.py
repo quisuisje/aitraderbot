@@ -31,7 +31,7 @@ from __future__ import annotations
 import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -226,6 +226,10 @@ class GoldStrategy:
         self.config = config or {}
         self._load_params()
         self._prev_tf_scores: Dict[str, float] = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
+        # Cache for analyze_slow() results used by analyze_fast()
+        self._h1m5_cache: Optional[Dict[str, Any]] = None
+        # Last signal time for 30-second cooldown in analyze_fast()
+        self._last_signal_time: Optional[datetime] = None
 
     def _load_params(self):
         """Load/reload all parameters from self.config."""
@@ -301,6 +305,341 @@ class GoldStrategy:
             result.details["error"] = str(exc)
             result.details["traceback"] = tb
             return result
+
+    def analyze_slow(self,
+                     df_m5: pd.DataFrame,
+                     df_h1: Optional[pd.DataFrame] = None,
+                     df_m15: Optional[pd.DataFrame] = None,
+                     spread: float = 0.0,
+                     mt5_atr: float = 0.0) -> Optional[Dict[str, Any]]:
+        """
+        H1 + M5 yavaş analiz (her M5 kapanışında bir kez çağrılır).
+
+        Sonucu self._h1m5_cache dict'ine kaydeder:
+          {trend, m5_ok, score, sl, tp, direction, timestamp}
+
+        Cache geçerliyse dict döner, analiz başarısızsa None döner.
+        """
+        try:
+            # --- Session filter ---
+            blocked, block_reason = self._is_session_opening_blocked()
+            if blocked:
+                log.info(
+                    f"[analyze_slow] Seans filtresi aktif, cache güncellenmedi "
+                    f"({block_reason} yakın)"
+                )
+                self._h1m5_cache = None
+                return None
+
+            # --- Veri yeterliliği ---
+            if df_m5 is None or len(df_m5) < self.MIN_BARS_M5:
+                bars = len(df_m5) if df_m5 is not None else 0
+                log.info(f"[analyze_slow] Yetersiz M5 verisi: {bars} < {self.MIN_BARS_M5}")
+                self._h1m5_cache = None
+                return None
+
+            # --- Spread filter ---
+            if spread > 0 and spread > self.max_spread:
+                log.info(f"[analyze_slow] SPREAD BLOCKED: {spread:.0f} > {self.max_spread:.0f}")
+                self._h1m5_cache = None
+                return None
+
+            # --- ATR ---
+            atr_series = _atr(df_m5, self.atr_period)
+            local_atr = float(atr_series.iloc[-1])
+            if mt5_atr > 0:
+                current_atr = mt5_atr
+            elif not np.isnan(local_atr) and local_atr > 0:
+                current_atr = local_atr
+            else:
+                log.warning("[analyze_slow] ATR hesaplanamadı — cache güncellenmedi")
+                self._h1m5_cache = None
+                return None
+
+            if self.config:
+                self.config["_last_atr"] = current_atr
+
+            # --- Step 1: H1 trend ---
+            h1_trend, h1_rsi_bonus = self._h1_trend(df_h1)
+            if h1_trend is None:
+                log.info("[analyze_slow] H1 trend belirlenemedi — cache güncellenmedi")
+                self._h1m5_cache = None
+                return None
+
+            log.info(f"[analyze_slow/Step1] H1 trend = {h1_trend}, RSI bonus={h1_rsi_bonus:+.0f}")
+
+            h1_score = 30.0 + h1_rsi_bonus
+            self._prev_tf_scores["H1"] = h1_score
+
+            m15_score = 0.0
+            if df_m15 is not None and len(df_m15) > 0:
+                m15_score = self._m15_score(df_m15, h1_trend)
+                self._prev_tf_scores["M15"] = m15_score
+            else:
+                m15_score = self._prev_tf_scores.get("M15", 0.0)
+
+            # --- Step 2: M5 conditions ---
+            m5_ok, _, m5_details = self._m5_conditions(df_m5, h1_trend)
+            m5_pass_count = m5_details.get("m5_main_pass_count", 0)
+            m5_score = m5_pass_count * 5.0
+
+            self._prev_tf_scores["M5"] = m5_score
+
+            log.info(
+                f"[analyze_slow/Step2] M5 {'PASS' if m5_ok else 'FAIL'} "
+                f"score={m5_score:.1f}/20"
+            )
+
+            # --- SL/TP (sadece m5_ok ise anlamlı) ---
+            current_price = float(df_m5["close"].iloc[-1])
+            sl_price = 0.0
+            tp_price = 0.0
+            sl_dist = 0.0
+            tp_dist = 0.0
+
+            if m5_ok:
+                if h1_trend == "BUY":
+                    swing_sl = _swing_low(df_m5, self.sl_lookback)
+                    sl_dist = current_price - swing_sl
+                    min_dist = current_atr * self.atr_sl_mult
+                    if sl_dist < min_dist:
+                        sl_dist = min_dist
+                        swing_sl = current_price - sl_dist
+                    sl_price = swing_sl
+                else:
+                    swing_sl = _swing_high(df_m5, self.sl_lookback)
+                    sl_dist = swing_sl - current_price
+                    min_dist = current_atr * self.atr_sl_mult
+                    if sl_dist < min_dist:
+                        sl_dist = min_dist
+                        swing_sl = current_price + sl_dist
+                    sl_price = swing_sl
+
+                tp_dist = sl_dist * self.rr_ratio
+                if h1_trend == "BUY":
+                    tp_price = current_price + tp_dist
+                else:
+                    tp_price = current_price - tp_dist
+
+            total_score = h1_score + m15_score + m5_score
+
+            self._h1m5_cache = {
+                "trend":     h1_trend,
+                "direction": h1_trend,
+                "m5_ok":     m5_ok,
+                "score":     round(total_score, 2),
+                "sl":        round(sl_price, 5),
+                "tp":        round(tp_price, 5),
+                "sl_dist":   round(sl_dist, 5),
+                "tp_dist":   round(tp_dist, 5),
+                "atr":       round(current_atr, 5),
+                "entry_price": round(current_price, 5),
+                "h1_score":  h1_score,
+                "m15_score": m15_score,
+                "m5_score":  m5_score,
+                "m5_details": m5_details,
+                "timestamp": datetime.now(),
+            }
+            log.info(
+                f"[analyze_slow] Cache güncellendi: trend={h1_trend}, "
+                f"m5_ok={m5_ok}, score={total_score:.1f}"
+            )
+            return self._h1m5_cache
+
+        except Exception as exc:
+            tb = traceback.format_exc()
+            log.error(f"[analyze_slow] Hata: {exc}\n{tb}")
+            self._h1m5_cache = None
+            return None
+
+    def analyze_fast(self,
+                     df_m1: Optional[pd.DataFrame]) -> SignalResult:
+        """
+        M1 hızlı tetik kontrolü (her M1 kapanışında veya tick'te çağrılır).
+
+        self._h1m5_cache kullanır; cache geçersizse veya m5_ok=False ise
+        boş SignalResult döner.
+
+        Tetik koşulları:
+          BUY  A: price > prev_m1_high
+          BUY  B: price > prev_m1_close VE RSI>50 VE MACD_hist>0
+          SELL A: price < prev_m1_low
+          SELL B: price < prev_m1_close VE RSI<50 VE MACD_hist<0
+
+        30 saniyelik cooldown uygulanır.
+        """
+        result = SignalResult()
+
+        # --- Cache kontrolü ---
+        if self._h1m5_cache is None:
+            result.details["filter_reason"] = "analyze_slow cache boş — önce analyze_slow() çağırın"
+            return result
+
+        cache = self._h1m5_cache
+
+        if not cache.get("m5_ok", False):
+            result.details["filter_reason"] = "M5 koşulları sağlanmadı (analyze_slow cache)"
+            result.total_score = cache.get("score", 0.0)
+            result.strength = result.total_score
+            return result
+
+        # --- M1 veri kontrolü ---
+        if df_m1 is None or len(df_m1) < self.MIN_BARS_M1:
+            bars = len(df_m1) if df_m1 is not None else 0
+            result.details["filter_reason"] = f"Yetersiz M1 verisi: {bars} < {self.MIN_BARS_M1}"
+            return result
+
+        trend = cache["trend"]
+
+        # --- M1 indikatörler ---
+        try:
+            last_close = float(df_m1["close"].iloc[-1])
+            prev_close = float(df_m1["close"].iloc[-2])
+            prev_high  = float(df_m1["high"].iloc[-2])
+            prev_low   = float(df_m1["low"].iloc[-2])
+        except Exception as exc:
+            result.details["filter_reason"] = f"M1 veri hatası: {exc}"
+            return result
+
+        if any(np.isnan(v) for v in [last_close, prev_close, prev_high, prev_low]):
+            result.details["filter_reason"] = "M1 veri NaN"
+            return result
+
+        try:
+            rsi_series = _rsi(df_m1["close"], self.rsi_period)
+            _, _, hist_series = _macd(
+                df_m1["close"], self.macd_fast, self.macd_slow, self.macd_signal
+            )
+            m1_rsi  = float(rsi_series.iloc[-1])
+            m1_hist = float(hist_series.iloc[-1]) if not np.isnan(hist_series.iloc[-1]) else 0.0
+        except Exception:
+            m1_rsi  = float("nan")
+            m1_hist = 0.0
+
+        rsi_valid = not np.isnan(m1_rsi)
+
+        # --- Tetik koşulları ---
+        if trend == "BUY":
+            cond_a = last_close > prev_high
+            cond_b = (
+                last_close > prev_close
+                and rsi_valid and m1_rsi > 50
+                and m1_hist > 0
+            )
+            triggered = cond_a or cond_b
+            if triggered:
+                if cond_a and cond_b:
+                    trigger_label = (
+                        f"A+B: close({last_close:.2f})>prev_high({prev_high:.2f}) "
+                        f"& momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                    )
+                elif cond_a:
+                    trigger_label = f"A: close({last_close:.2f})>prev_high({prev_high:.2f})"
+                else:
+                    trigger_label = (
+                        f"B: close({last_close:.2f})>prev_close({prev_close:.2f}), "
+                        f"RSI={m1_rsi:.1f}>50, MACD_hist={m1_hist:.5f}>0"
+                    )
+            else:
+                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+                trigger_label = (
+                    f"MISS — close({last_close:.2f}) prev_high({prev_high:.2f}) "
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
+                )
+        else:  # SELL
+            cond_a = last_close < prev_low
+            cond_b = (
+                last_close < prev_close
+                and rsi_valid and m1_rsi < 50
+                and m1_hist < 0
+            )
+            triggered = cond_a or cond_b
+            if triggered:
+                if cond_a and cond_b:
+                    trigger_label = (
+                        f"A+B: close({last_close:.2f})<prev_low({prev_low:.2f}) "
+                        f"& momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                    )
+                elif cond_a:
+                    trigger_label = f"A: close({last_close:.2f})<prev_low({prev_low:.2f})"
+                else:
+                    trigger_label = (
+                        f"B: close({last_close:.2f})<prev_close({prev_close:.2f}), "
+                        f"RSI={m1_rsi:.1f}<50, MACD_hist={m1_hist:.5f}<0"
+                    )
+            else:
+                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+                trigger_label = (
+                    f"MISS — close({last_close:.2f}) prev_low({prev_low:.2f}) "
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
+                )
+
+        log.info(f"[analyze_fast/M1] trend={trend} trigger={'PASS' if triggered else 'FAIL'}: {trigger_label}")
+
+        if not triggered:
+            result.details["filter_reason"] = f"M1 tetik ateşlenmedi ({trigger_label})"
+            result.total_score = cache.get("score", 0.0)
+            result.strength = result.total_score
+            return result
+
+        # --- 30 saniyelik cooldown ---
+        now = datetime.now()
+        if self._last_signal_time is not None:
+            elapsed = (now - self._last_signal_time).total_seconds()
+            if elapsed < 30:
+                remaining = 30 - elapsed
+                log.info(
+                    f"[analyze_fast] Cooldown aktif — son sinyalden {elapsed:.1f}s geçti, "
+                    f"{remaining:.1f}s daha bekleniyor"
+                )
+                result.details["filter_reason"] = (
+                    f"Cooldown: {remaining:.1f}s kaldı (30s limit)"
+                )
+                result.total_score = cache.get("score", 0.0)
+                result.strength = result.total_score
+                return result
+
+        # --- Sinyal üret ---
+        self._last_signal_time = now
+
+        m1_score = 10.0
+        self._prev_tf_scores["M1"] = m1_score
+
+        total_score = cache.get("score", 0.0) + m1_score
+
+        result.direction   = trend
+        result.entry_price = cache.get("entry_price", round(last_close, 5))
+        result.atr         = cache.get("atr", 0.0)
+        result.sl_price    = cache.get("sl", 0.0)
+        result.tp_price    = cache.get("tp", 0.0)
+        result.sl_distance = cache.get("sl_dist", 0.0)
+        result.tp_distance = cache.get("tp_dist", 0.0)
+        result.swing_sl    = cache.get("sl", 0.0)
+        result.total_score = round(total_score, 2)
+        result.strength    = result.total_score
+        result.h1_score    = cache.get("h1_score", 0.0)
+        result.m15_score   = cache.get("m15_score", 0.0)
+        result.m5_score    = cache.get("m5_score", 0.0)
+        result.m1_score    = m1_score
+        result.timeframe_scores = {
+            "H1":  cache.get("h1_score", 0.0),
+            "M15": cache.get("m15_score", 0.0),
+            "M5":  cache.get("m5_score", 0.0),
+            "M1":  m1_score,
+        }
+        result.active_signals = [f"H1_{trend}", "M1_Trigger"]
+        result.details.update({
+            "h1_trend":     trend,
+            "m1_trigger":   trigger_label,
+            "cache_ts":     str(cache.get("timestamp", "")),
+        })
+
+        log.info(
+            f"[analyze_fast] SİNYAL: {trend} | "
+            f"entry={result.entry_price:.2f} SL={result.sl_price:.2f} "
+            f"TP={result.tp_price:.2f} | score={total_score:.1f}"
+        )
+        return result
 
     def _analyze_inner(self,
                        df_m5: pd.DataFrame,

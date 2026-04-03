@@ -304,6 +304,13 @@ class TradeManager(QThread):
             self._emit_log("ERROR", f"[Tick] Açık pozisyonlar alınamadı: {exc}")
             positions = []
 
+        # 3a. Pozisyon senkronizasyonu: _open_positions'ı MT5 gerçek listesiyle güncelle,
+        #     kapanan ticketları tespit edip DB'yi güncelle — her tick'in başında yapılır.
+        try:
+            self._detect_closed_positions(positions)
+        except Exception as exc:
+            self._emit_log("ERROR", f"[Tick] Pozisyon senkronizasyonu hatası: {exc}")
+
         try:
             tick = self.mt5.get_tick()
         except Exception as exc:
@@ -445,7 +452,6 @@ class TradeManager(QThread):
             tb = traceback.format_exc()
             self._emit_log("ERROR", f"[Tick] analyze_fast hatası: {exc}\n{tb}")
             self.error_occurred.emit(str(exc))
-            self._detect_closed_positions(positions)
             return
         _signal_gen_time = time.time()
         log.debug(f"[Strategy] analyze_fast süresi: {(_signal_gen_time - _strategy_start) * 1000:.1f}ms")
@@ -491,12 +497,17 @@ class TradeManager(QThread):
             log.debug(f"[Tick] DB log_signal error: {exc}")
 
         if not signal.direction:
-            self._detect_closed_positions(positions)
             return
 
         # 10a. Regular entry — use order mutex to prevent double opens
         # mt5.positions_total() ile gerçek MT5 pozisyon sayısını kontrol et
-        _real_pos_count = self.mt5.positions_total()
+        if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+            try:
+                _real_pos_count = _mt5_lib.positions_total()
+            except Exception:
+                _real_pos_count = self.mt5.positions_total()
+        else:
+            _real_pos_count = self.mt5.positions_total()
         _trading_cfg = self.config.get("trading", {})
         _risk_cfg = self.config.get("risk", {})
         _max_positions = int(
@@ -510,7 +521,6 @@ class TradeManager(QThread):
                 f"[Trade] Max pozisyon limitine ulaşıldı ({_real_pos_count}/{_max_positions})"
                 f" — {signal.direction} açılmıyor"
             )
-            self._detect_closed_positions(positions)
             return
 
         # Cooldown: aynı yönde son 30 saniye içinde işlem açıldıysa bekle
@@ -522,7 +532,6 @@ class TradeManager(QThread):
                 f"[Trade] Cooldown aktif: {signal.direction} yönünde "
                 f"{_elapsed:.1f}s geçti ({self._trade_cooldown_seconds:.0f}s bekleniyor)"
             )
-            self._detect_closed_positions(positions)
             return
 
         ok, msg = self.risk.can_open_new_position(_real_pos_count)
@@ -536,7 +545,6 @@ class TradeManager(QThread):
                         f"[Trade] Sinyal reddedildi: {signal_age:.1f}s > 3s limit — "
                         f"yeni sinyal bekleniyor"
                     )
-                    self._detect_closed_positions(positions)
                     return
 
                 # Re-check inside lock to prevent race condition (mt5.positions_total ile)
@@ -582,9 +590,6 @@ class TradeManager(QThread):
                 )
             else:
                 log.info(f"[Trade] BLOCKED: {msg}")
-
-        # 10c. Detect closed positions
-        self._detect_closed_positions(positions)
 
     # ------------------------------------------------------------------
     # Trade execution helpers
@@ -650,6 +655,29 @@ class TradeManager(QThread):
             self._open_times[ticket] = _open_dt
             self._pyramid_counts[ticket] = 0
             self.risk.register_position(ticket, lots)
+
+            # _open_positions'ı hemen güncelle; kapanma tespiti bir sonraki tick'e kalmasın
+            try:
+                if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
+                    _new_raw = _mt5_lib.positions_get(ticket=ticket)
+                    if _new_raw:
+                        self._open_positions[ticket] = _new_raw[0]._asdict()
+                    else:
+                        self._open_positions[ticket] = {
+                            "ticket": ticket, "volume": lots,
+                            "price_open": signal.entry_price,
+                            "sl": signal.sl_price, "tp": use_tp,
+                            "type": 0 if signal.direction == "BUY" else 1,
+                        }
+                else:
+                    self._open_positions[ticket] = {
+                        "ticket": ticket, "volume": lots,
+                        "price_open": signal.entry_price,
+                        "sl": signal.sl_price, "tp": use_tp,
+                        "type": 0 if signal.direction == "BUY" else 1,
+                    }
+            except Exception as exc:
+                log.debug(f"_open_positions immediate update error ticket={ticket}: {exc}")
 
             # DB'ye açılış kaydı ekle
             try:

@@ -435,8 +435,12 @@ class GoldBacktestWindow(QMainWindow):
         }
 
     def start_backtest(self):
-        if self.thread and self.thread.isRunning():
-            return
+        if self.thread is not None:
+            try:
+                if self.thread.isRunning():
+                    return
+            except RuntimeError:
+                self.thread = None
         params = self._collect_params()
         self.btn_run.setEnabled(False)
         self.btn_stop.setEnabled(True)
@@ -454,6 +458,8 @@ class GoldBacktestWindow(QMainWindow):
         self.worker.finished.connect(self.thread.quit)
         self.worker.error.connect(self.thread.quit)
         self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.finished.connect(lambda: setattr(self, "thread", None))
+        self.thread.finished.connect(lambda: setattr(self, "worker", None))
 
         self.thread.start()
 

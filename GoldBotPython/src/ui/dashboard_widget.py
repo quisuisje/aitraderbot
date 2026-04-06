@@ -37,6 +37,16 @@ from .styles import (
     COLOR_BG_WIDGET, COLOR_BORDER,
 )
 
+import logging
+_logger = logging.getLogger(__name__)
+
+try:
+    import pyqtgraph as pg
+    PYQTGRAPH_OK = True
+except ImportError:
+    pg = None  # type: ignore
+    PYQTGRAPH_OK = False
+
 
 # ---------------------------------------------------------------------------
 # Signal badge
@@ -400,68 +410,112 @@ class DashboardWidget(QWidget):
         # Crosshair state – populated on first _refresh_chart call
         self._crosshair_vlines: list = []
         self._crosshair_hline = None
+        self._chart_mode = "none"  # "pyqtgraph" | "matplotlib" | "label"
+        self._chart_available = False
 
-        try:
-            import pyqtgraph as pg
-            pg.setConfigOptions(antialias=True)
+        # ── Attempt 1: pyqtgraph ────────────────────────────────
+        if PYQTGRAPH_OK:
+            try:
+                pg.setConfigOptions(antialias=True)
 
-            self._chart_widget = pg.GraphicsLayoutWidget()
-            self._chart_widget.setBackground("#0d1117")
-            self._chart_widget.setMinimumHeight(540)
+                # Debug: test bare PlotWidget creation to catch runtime errors early
+                try:
+                    _test_pw = pg.PlotWidget()
+                    _test_pw.deleteLater()
+                    _logger.debug("pg.PlotWidget() testi başarılı")
+                except Exception as _e:
+                    _logger.error("pg.PlotWidget() oluşturma hatası: %s", _e, exc_info=True)
+                    raise
 
-            # Title row
-            self._chart_title = self._chart_widget.addLabel(
-                "GOLD M5  |  Loading...", row=0, col=0,
-                color="#f0c040", size="11pt", bold=True,
+                self._chart_widget = pg.GraphicsLayoutWidget()
+                self._chart_widget.setBackground("#0d1117")
+                self._chart_widget.setMinimumHeight(540)
+
+                # Title row
+                self._chart_title = self._chart_widget.addLabel(
+                    "GOLD M5  |  Loading...", row=0, col=0,
+                    color="#f0c040", size="11pt", bold=True,
+                )
+
+                # Three stacked plots: main (price) / RSI / MACD
+                self._plot_main = self._chart_widget.addPlot(row=1, col=0)
+                self._plot_rsi  = self._chart_widget.addPlot(row=2, col=0)
+                self._plot_macd = self._chart_widget.addPlot(row=3, col=0)
+
+                # Vertical stretch 60 / 20 / 20
+                self._chart_widget.ci.layout.setRowStretchFactor(0, 0)
+                self._chart_widget.ci.layout.setRowStretchFactor(1, 3)
+                self._chart_widget.ci.layout.setRowStretchFactor(2, 1)
+                self._chart_widget.ci.layout.setRowStretchFactor(3, 1)
+
+                # Common styling for all panels
+                for _plt in [self._plot_main, self._plot_rsi, self._plot_macd]:
+                    _plt.setBackground("#0d1117")
+                    _plt.showGrid(x=True, y=True, alpha=0.07)
+                    _plt.hideAxis("left")
+                    _plt.showAxis("right")
+                    _plt.getAxis("right").setPen(pg.mkPen(color="#2a3050"))
+                    _plt.getAxis("right").setTextPen(pg.mkPen(color="#6070a0"))
+                    _plt.getAxis("bottom").setPen(pg.mkPen(color="#2a3050"))
+                    _plt.getAxis("bottom").setTextPen(pg.mkPen(color="#6070a0"))
+                    _plt.setContentsMargins(0, 0, 0, 0)
+
+                # Only MACD panel shows time on X axis
+                self._plot_main.getAxis("bottom").setStyle(showValues=False)
+                self._plot_rsi.getAxis("bottom").setStyle(showValues=False)
+
+                # Link X axes so all panels pan/zoom together
+                self._plot_rsi.setXLink(self._plot_main)
+                self._plot_macd.setXLink(self._plot_main)
+
+                # Scene-wide mouse proxy for crosshair
+                self._chart_proxy = pg.SignalProxy(
+                    self._chart_widget.scene().sigMouseMoved,
+                    rateLimit=60, slot=self._on_chart_mouse_moved,
+                )
+
+                self._chart_available = True
+                self._chart_mode = "pyqtgraph"
+                ind_layout.addWidget(self._chart_widget)
+                _logger.info("pyqtgraph grafik başarıyla oluşturuldu")
+
+            except Exception as _e:
+                _logger.error("pyqtgraph grafik oluşturulamadı: %s", _e, exc_info=True)
+
+        # ── Attempt 2: matplotlib fallback ──────────────────────
+        if self._chart_mode == "none":
+            try:
+                import matplotlib
+                matplotlib.use("Qt5Agg")
+                from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
+                from matplotlib.figure import Figure
+
+                self._mpl_figure = Figure(facecolor="#0d1117", figsize=(8, 4))
+                self._mpl_canvas = FigureCanvas(self._mpl_figure)
+                self._mpl_canvas.setMinimumHeight(300)
+                self._chart_available = True
+                self._chart_mode = "matplotlib"
+                ind_layout.addWidget(self._mpl_canvas)
+                _logger.info("matplotlib grafik yedek olarak kullanılıyor")
+            except Exception as _e:
+                _logger.error("matplotlib grafik oluşturulamadı: %s", _e, exc_info=True)
+
+        # ── Attempt 3: QLabel fallback ──────────────────────────
+        if self._chart_mode == "none":
+            self._chart_label = QLabel(
+                "Grafik kütüphanesi yüklenemedi\n"
+                "(pyqtgraph / matplotlib mevcut değil)\n\n"
+                "EMA50=---  EMA200=---  RSI=---  MACD=---"
             )
-
-            # Three stacked plots: main (price) / RSI / MACD
-            self._plot_main = self._chart_widget.addPlot(row=1, col=0)
-            self._plot_rsi  = self._chart_widget.addPlot(row=2, col=0)
-            self._plot_macd = self._chart_widget.addPlot(row=3, col=0)
-
-            # Vertical stretch 60 / 20 / 20
-            self._chart_widget.ci.layout.setRowStretchFactor(0, 0)
-            self._chart_widget.ci.layout.setRowStretchFactor(1, 3)
-            self._chart_widget.ci.layout.setRowStretchFactor(2, 1)
-            self._chart_widget.ci.layout.setRowStretchFactor(3, 1)
-
-            # Common styling for all panels
-            for _plt in [self._plot_main, self._plot_rsi, self._plot_macd]:
-                _plt.setBackground("#0d1117")
-                _plt.showGrid(x=True, y=True, alpha=0.07)
-                _plt.hideAxis("left")
-                _plt.showAxis("right")
-                _plt.getAxis("right").setPen(pg.mkPen(color="#2a3050"))
-                _plt.getAxis("right").setTextPen(pg.mkPen(color="#6070a0"))
-                _plt.getAxis("bottom").setPen(pg.mkPen(color="#2a3050"))
-                _plt.getAxis("bottom").setTextPen(pg.mkPen(color="#6070a0"))
-                _plt.setContentsMargins(0, 0, 0, 0)
-
-            # Only MACD panel shows time on X axis
-            self._plot_main.getAxis("bottom").setStyle(showValues=False)
-            self._plot_rsi.getAxis("bottom").setStyle(showValues=False)
-
-            # Link X axes so all panels pan/zoom together
-            self._plot_rsi.setXLink(self._plot_main)
-            self._plot_macd.setXLink(self._plot_main)
-
-            # Scene-wide mouse proxy for crosshair
-            self._chart_proxy = pg.SignalProxy(
-                self._chart_widget.scene().sigMouseMoved,
-                rateLimit=60, slot=self._on_chart_mouse_moved,
+            self._chart_label.setAlignment(Qt.AlignCenter)
+            self._chart_label.setMinimumHeight(200)
+            self._chart_label.setStyleSheet(
+                "color:#8090a8; font-size:13px; "
+                "background-color:#0d1117; border:1px solid #2a3050; border-radius:4px;"
             )
-
-            self._chart_available = True
-            ind_layout.addWidget(self._chart_widget)
-
-        except Exception:
-            self._chart_available = False
-            _no_chart = QLabel("pyqtgraph kullanılamıyor — grafik devre dışı")
-            _no_chart.setAlignment(Qt.AlignCenter)
-            _no_chart.setFixedHeight(300)
-            _no_chart.setStyleSheet("color:#505870; font-size:11px;")
-            ind_layout.addWidget(_no_chart)
+            ind_layout.addWidget(self._chart_label)
+            self._chart_mode = "label"
+            _logger.warning("Grafik kütüphanesi bulunamadı, QLabel modu kullanılıyor")
 
         self.lbl_chart_info = QLabel("GOLD M5  |  EMA50=---  EMA200=---  ST=---  RSI=---  MACD=---")
         self.lbl_chart_info.setStyleSheet(
@@ -690,10 +744,16 @@ class DashboardWidget(QWidget):
 
     def _refresh_chart(self):
         """M5 son 100 mum: Candlestick + EMA + Supertrend + BB / RSI / MACD. Her 3 sn."""
-        if not self._chart_available:
-            return
+        if self._chart_mode == "pyqtgraph":
+            self._refresh_chart_pyqtgraph()
+        elif self._chart_mode == "matplotlib":
+            self._refresh_chart_matplotlib()
+        elif self._chart_mode == "label":
+            self._refresh_chart_label()
+
+    def _refresh_chart_pyqtgraph(self):
+        """pyqtgraph modu: tam interaktif grafik."""
         try:
-            import pyqtgraph as pg
             import numpy as np
             import pandas as pd
             from datetime import datetime
@@ -974,8 +1034,89 @@ class DashboardWidget(QWidget):
                 f"ST={_st_s}  RSI={_rsi_s}  MACD={_macd_s}"
             )
 
-        except Exception:
-            pass
+        except Exception as _e:
+            _logger.error("pyqtgraph grafik güncelleme hatası: %s", _e, exc_info=True)
+
+    def _refresh_chart_matplotlib(self):
+        """matplotlib modu: basit kapanış + EMA çizgi grafiği."""
+        try:
+            import numpy as np
+            import pandas as pd
+            from ..bot_state import BotState
+
+            chart_data = BotState.get().get_chart_data()
+            if not chart_data or not chart_data.get("candles"):
+                return
+            candles = chart_data["candles"][-100:]
+            n = len(candles)
+            if n < 5:
+                return
+
+            closes = np.array([float(c[4]) for c in candles])
+            close_s = pd.Series(closes)
+            ema50  = close_s.ewm(span=50,  adjust=False).mean().values
+            ema200 = close_s.ewm(span=200, adjust=False).mean().values
+
+            fig = self._mpl_figure
+            fig.clear()
+            ax = fig.add_subplot(111, facecolor="#0d1117")
+            ax.plot(closes, color="#d8dde8", linewidth=1,   label="Kapanış")
+            ax.plot(ema50,  color="#f0c040", linewidth=1.5, label="EMA50")
+            ax.plot(ema200, color="#ffffff", linewidth=1.5, label="EMA200")
+            ax.legend(loc="upper left", fontsize=8,
+                      facecolor="#0d1117", edgecolor="#2a3050", labelcolor="#d8dde8")
+            ax.tick_params(colors="#6070a0", labelsize=8)
+            for spine in ax.spines.values():
+                spine.set_edgecolor("#2a3050")
+            fig.patch.set_facecolor("#0d1117")
+            fig.tight_layout(pad=0.5)
+            self._mpl_canvas.draw_idle()
+
+            self.lbl_chart_info.setText(
+                f"GOLD M5  |  Close={closes[-1]:.2f}  "
+                f"EMA50={ema50[-1]:.2f}  EMA200={ema200[-1]:.2f}"
+            )
+        except Exception as _e:
+            _logger.error("matplotlib grafik güncelleme hatası: %s", _e, exc_info=True)
+
+    def _refresh_chart_label(self):
+        """QLabel modu: sadece hesaplanan değerleri metin olarak göster."""
+        try:
+            import numpy as np
+            import pandas as pd
+            from ..bot_state import BotState
+
+            chart_data = BotState.get().get_chart_data()
+            if not chart_data or not chart_data.get("candles"):
+                return
+            candles = chart_data["candles"][-100:]
+            if len(candles) < 5:
+                return
+
+            closes = np.array([float(c[4]) for c in candles])
+            close_s = pd.Series(closes)
+            ema50  = close_s.ewm(span=50,  adjust=False).mean().values
+            ema200 = close_s.ewm(span=200, adjust=False).mean().values
+
+            delta    = close_s.diff()
+            avg_gain = delta.clip(lower=0).ewm(com=13, adjust=False).mean()
+            avg_loss = (-delta).clip(lower=0).ewm(com=13, adjust=False).mean()
+            rs       = avg_gain / avg_loss.replace(0, float("nan"))
+            rsi      = (100 - 100 / (1 + rs)).values
+
+            self._chart_label.setText(
+                f"GOLD M5\n\n"
+                f"Kapanış:  {closes[-1]:.2f}\n"
+                f"EMA50:    {ema50[-1]:.2f}\n"
+                f"EMA200:   {ema200[-1]:.2f}\n"
+                f"RSI(14):  {rsi[-1]:.1f}"
+            )
+            self.lbl_chart_info.setText(
+                f"GOLD M5  |  EMA50={ema50[-1]:.2f}  EMA200={ema200[-1]:.2f}  "
+                f"RSI={rsi[-1]:.1f}  MACD=---"
+            )
+        except Exception as _e:
+            _logger.error("label grafik güncelleme hatası: %s", _e, exc_info=True)
 
     def _on_chart_mouse_moved(self, evt):
         """Crosshair: tüm panellerde aynı anda dikey çizgi, ana panelde yatay çizgi."""

@@ -360,6 +360,40 @@ class SettingsWidget(QWidget):
         form.addRow("Aşırı Satım:", self.inp_cci_os)
         lay.addWidget(sec)
 
+        # ── Supertrend ─────────────────────────────────────────────
+        sec, form = self._make_section("Supertrend")
+        self.inp_st_period = QSpinBox(); self.inp_st_period.setRange(2, 100)
+        self.inp_st_mult   = QDoubleSpinBox()
+        self.inp_st_mult.setRange(0.1, 10.0); self.inp_st_mult.setDecimals(1)
+        form.addRow("Periyot:",
+                    self._with_info(self.inp_st_period,
+                                    "Supertrend ATR hesaplama periyodu. Önerilen: 10."))
+        form.addRow("Çarpan:",
+                    self._with_info(self.inp_st_mult,
+                                    "Supertrend ATR çarpanı. Önerilen: 3.0."))
+        lay.addWidget(sec)
+
+        # ── EMA200 ─────────────────────────────────────────────────
+        sec, form = self._make_section("EMA200")
+        self.chk_ema200_enabled = QCheckBox("EMA200 Filtresi Aktif")
+        form.addRow("",
+                    self._with_info(self.chk_ema200_enabled,
+                                    "H1 EMA200'ü trend filtresi olarak kullan. "
+                                    "Fiyat üzerindeyse BUY, altındaysa SELL yönü desteklenir."))
+        lay.addWidget(sec)
+
+        # ── HH/HL Yapı Filtresi ────────────────────────────────────
+        sec, form = self._make_section("HH/HL Yapı Filtresi")
+        self.chk_hh_hl_enabled  = QCheckBox("HH/HL Filtresi Aktif")
+        self.inp_hh_hl_lookback = QSpinBox(); self.inp_hh_hl_lookback.setRange(3, 100)
+        form.addRow("",
+                    self._with_info(self.chk_hh_hl_enabled,
+                                    "M15 Higher High / Higher Low yapısını onay sinyali olarak kullan."))
+        form.addRow("Geriye Bakış (bar):",
+                    self._with_info(self.inp_hh_hl_lookback,
+                                    "Swing high/low tespiti için kaç bar geriye bakılsın. Önerilen: 10."))
+        lay.addWidget(sec)
+
         # ── Sinyal Eşiği ───────────────────────────────────────────
         sec, form = self._make_section("Sinyal Eşiği")
         self.inp_min_signals       = QSpinBox(); self.inp_min_signals.setRange(1, 11)
@@ -584,6 +618,41 @@ class SettingsWidget(QWidget):
         form.addRow("Gece Bitiş (UTC+3):", self.inp_night_filter_end)
         lay.addWidget(sec)
 
+        # ── ATR Volatilite Filtresi ────────────────────────────────
+        sec, form = self._make_section("ATR Volatilite Filtresi")
+        self.inp_atr_max_mult = QDoubleSpinBox()
+        self.inp_atr_max_mult.setRange(0.5, 10.0); self.inp_atr_max_mult.setDecimals(1)
+        self.inp_atr_min_mult = QDoubleSpinBox()
+        self.inp_atr_min_mult.setRange(0.1, 2.0);  self.inp_atr_min_mult.setDecimals(1)
+        form.addRow("ATR Maks. Çarpanı:",
+                    self._with_info(self.inp_atr_max_mult,
+                                    "Mevcut ATR, ortalama x bu değerin üzerindeyse HIGH (yüksek volatilite). "
+                                    "Önerilen: 2.0."))
+        form.addRow("ATR Min. Çarpanı:",
+                    self._with_info(self.inp_atr_min_mult,
+                                    "Mevcut ATR, ortalama x bu değerin altındaysa LOW (düşük volatilite). "
+                                    "Önerilen: 0.5."))
+        lay.addWidget(sec)
+
+        # ── Likidite Sweep ─────────────────────────────────────────
+        sec, form = self._make_section("Likidite Sweep")
+        self.chk_liquidity_sweep = QCheckBox("Likidite Sweep Aktif")
+        form.addRow("",
+                    self._with_info(self.chk_liquidity_sweep,
+                                    "Önceki gün/H4 yüksek/düşük seviyelerinde fiyatın sweep yapıp "
+                                    "geri döndüğünü tespit et ve sinyal olarak kullan."))
+        lay.addWidget(sec)
+
+        # ── Cooldown ───────────────────────────────────────────────
+        sec, form = self._make_section("Cooldown (Soğuma Süresi)")
+        self.inp_cooldown_seconds = QSpinBox()
+        self.inp_cooldown_seconds.setRange(0, 3600); self.inp_cooldown_seconds.setSuffix(" sn")
+        form.addRow("Cooldown Süresi:",
+                    self._with_info(self.inp_cooldown_seconds,
+                                    "Son sinyal sonrası yeni işlem açılmadan önce beklenen süre (saniye). "
+                                    "Önerilen: 30."))
+        lay.addWidget(sec)
+
         # ── Haber Filtresi ─────────────────────────────────────────
         sec, form = self._make_section("Haber Filtresi")
         self.chk_news_filter = QCheckBox("Haber Filtresi Aktif")
@@ -687,6 +756,14 @@ class SettingsWidget(QWidget):
         self.inp_signal_score_thr.setValue(int(strat.get("signal_score_threshold", 60)))
         self.inp_vol_spike.setValue(float(strat.get("volume_spike_multiplier", 1.5)))
         self.chk_scalping_mode.setChecked(bool(strat.get("scalping_mode", True)))
+        # Supertrend
+        self.inp_st_period.setValue(int(strat.get("supertrend_period", 10)))
+        self.inp_st_mult.setValue(float(strat.get("supertrend_multiplier", 3.0)))
+        # EMA200
+        self.chk_ema200_enabled.setChecked(bool(strat.get("ema200_enabled", True)))
+        # HH/HL
+        self.chk_hh_hl_enabled.setChecked(bool(strat.get("hh_hl_enabled", True)))
+        self.inp_hh_hl_lookback.setValue(int(strat.get("hh_hl_lookback", 10)))
 
         # Risk
         daily_loss_enabled = bool(risk.get("daily_loss_limit_enabled", True))
@@ -731,6 +808,13 @@ class SettingsWidget(QWidget):
         self.inp_ny_end.setText(filt.get("ny_end", "14:00"))
         self.inp_max_spread.setValue(int(sf.get("max_spread_points", 30)))
         self.inp_min_atr.setValue(float(vf.get("min_atr", 0.0)))
+        # ATR volatility filter multipliers
+        self.inp_atr_max_mult.setValue(float(vf.get("atr_max_multiplier", 2.0)))
+        self.inp_atr_min_mult.setValue(float(vf.get("atr_min_multiplier", 0.5)))
+        # Liquidity sweep
+        self.chk_liquidity_sweep.setChecked(bool(strat.get("liquidity_sweep_enabled", True)))
+        # Cooldown
+        self.inp_cooldown_seconds.setValue(int(strat.get("cooldown_seconds", 30)))
         self.chk_news_filter.setChecked(bool(filt.get("news_filter_enabled", False)))
         self.inp_news_before.setValue(int(filt.get("news_filter_minutes_before", 30)))
         self.inp_news_after.setValue(int(filt.get("news_filter_minutes_after", 15)))
@@ -817,9 +901,18 @@ class SettingsWidget(QWidget):
         c["strategy"]["volume_spike_multiplier"] = self.inp_vol_spike.value()
         c["strategy"]["scalping_mode"]           = self.chk_scalping_mode.isChecked()
         c["strategy"]["spread_filter"]["max_spread_points"] = self.inp_max_spread.value()
-        c["strategy"]["volatility_filter"]["min_atr"]       = self.inp_min_atr.value()
+        c["strategy"]["volatility_filter"]["min_atr"]            = self.inp_min_atr.value()
+        c["strategy"]["volatility_filter"]["atr_max_multiplier"] = self.inp_atr_max_mult.value()
+        c["strategy"]["volatility_filter"]["atr_min_multiplier"] = self.inp_atr_min_mult.value()
         c["strategy"]["smart_sl"]["enabled"]  = self.chk_smart_sl.isChecked()
         c["strategy"]["smart_sl"]["lookback"] = self.inp_smart_sl_lookback.value()
+        c["strategy"]["supertrend_period"]     = self.inp_st_period.value()
+        c["strategy"]["supertrend_multiplier"] = self.inp_st_mult.value()
+        c["strategy"]["ema200_enabled"]        = self.chk_ema200_enabled.isChecked()
+        c["strategy"]["hh_hl_enabled"]         = self.chk_hh_hl_enabled.isChecked()
+        c["strategy"]["hh_hl_lookback"]        = self.inp_hh_hl_lookback.value()
+        c["strategy"]["liquidity_sweep_enabled"] = self.chk_liquidity_sweep.isChecked()
+        c["strategy"]["cooldown_seconds"]      = self.inp_cooldown_seconds.value()
 
         c["risk"]["daily_loss_limit_enabled"]    = self.chk_daily_loss_enabled.isChecked()
         c["risk"]["daily_loss_limit_percent"]    = self.inp_daily_loss.value()

@@ -74,7 +74,13 @@
       "lookback": 20
     },
     "volume_spike_multiplier": 1.5,
-    "liquidity_sweep_enabled": true
+    "liquidity_sweep_enabled": true,
+    "supertrend_period": 10,
+    "supertrend_multiplier": 3.0,
+    "ema200_enabled": true,
+    "hh_hl_enabled": true,
+    "hh_hl_lookback": 10,
+    "cooldown_seconds": 30
   },
   "risk": {
     "max_positions": 3,

@@ -641,6 +641,17 @@
 <!-- ══ ERROR BANNER ══ -->
 <div id="error-banner">⚠ Sunucuya bağlanılamıyor – yeniden deneniyor…</div>
 
+<!-- ══ GLOBAL JS ERROR OVERLAY ══ -->
+<div id="js-error-overlay"
+     style="display:none;position:fixed;bottom:16px;left:16px;right:16px;
+            background:rgba(26,8,8,.97);border:1px solid var(--red);border-radius:8px;
+            padding:10px 14px;color:var(--red);font-size:11px;z-index:9999;
+            font-family:monospace;max-height:120px;overflow:auto;cursor:pointer;
+            line-height:1.5"
+     title="Kapatmak için tıkla"
+     onclick="this.style.display='none'">
+</div>
+
 <!-- ══ TOP BAR ══ -->
 <div id="topbar">
   <div class="brand">&#9889; GoldBot</div>
@@ -951,6 +962,22 @@
   <!-- ─ STRATEGY VISUALIZER ─ -->
   <div id="tab-strategy" class="tab-pane">
 
+    <!-- Strategy loading spinner (visible until first data arrives) -->
+    <div id="sv-loading" style="display:flex;flex-direction:column;align-items:center;
+         justify-content:center;padding:70px 0;gap:14px">
+      <div class="spinner"></div>
+      <div style="color:var(--muted);font-size:13px">Strateji verisi yükleniyor…</div>
+    </div>
+
+    <!-- Strategy error box -->
+    <div id="sv-error-box" style="display:none;background:rgba(255,68,68,.08);
+         border:1px solid var(--red);border-radius:8px;padding:12px 16px;
+         color:var(--red);font-size:12px;margin-bottom:14px;font-family:monospace;
+         white-space:pre-wrap;word-break:break-all"></div>
+
+    <!-- Actual content (hidden until first data) -->
+    <div id="sv-content" style="display:none">
+
     <!-- Top: M5 chart canvas (400px) -->
     <div class="sv-chart-wrap">
       <canvas id="sv-canvas" height="400"></canvas>
@@ -1043,6 +1070,8 @@
       </div>
 
     </div><!-- .sv-bottom -->
+
+    </div><!-- #sv-content -->
   </div><!-- #tab-strategy -->
 
 </div><!-- #content -->
@@ -1072,6 +1101,31 @@ function hideBanner() {
   _bannerVisible = false;
   document.getElementById('error-banner').classList.remove('show');
 }
+
+// ── Global JS error handler ──────────────────────────────────────────────────
+window.onerror = function(msg, src, line, col, err) {
+  var el = document.getElementById('js-error-overlay');
+  if (el) {
+    var ts = new Date().toTimeString().slice(0, 8);
+    var srcShort = src ? src.split('/').pop() : '';
+    el.innerHTML += '<div>[' + ts + '] ' + msg
+      + (srcShort ? ' &mdash; ' + srcShort + ':' + line : '') + '</div>';
+    el.style.display = 'block';
+  }
+  console.error('[window.onerror]', msg, src, line, col, err);
+  return false;
+};
+
+window.addEventListener('unhandledrejection', function(e) {
+  var el = document.getElementById('js-error-overlay');
+  if (el) {
+    var ts = new Date().toTimeString().slice(0, 8);
+    var reason = e.reason ? String(e.reason) : 'Unhandled Promise rejection';
+    el.innerHTML += '<div>[' + ts + '] [Promise] ' + reason + '</div>';
+    el.style.display = 'block';
+  }
+  console.error('[unhandledrejection]', e.reason);
+});
 
 // ── Tab switching ────────────────────────────────────────────────────────────
 document.querySelectorAll('.nav-tab').forEach(function(tab) {
@@ -1939,10 +1993,37 @@ loadConfig();
 (function() {
 'use strict';
 
-var _svData   = null;
-var _svMouseX = -1, _svMouseY = -1;
-var _svCanvas = document.getElementById('sv-canvas');
-var _svWrap   = _svCanvas ? _svCanvas.parentElement : null;
+var _svData        = null;
+var _svMouseX      = -1, _svMouseY = -1;
+var _svCanvas      = document.getElementById('sv-canvas');
+var _svWrap        = _svCanvas ? _svCanvas.parentElement : null;
+var _svDataLoaded  = false;   // true after first successful fetch
+
+// ── Loading / error helpers ───────────────────────────────────────────────────
+function _svShowLoading() {
+  var ld = document.getElementById('sv-loading');
+  var ct = document.getElementById('sv-content');
+  if (ld) ld.style.display = 'flex';
+  if (ct) ct.style.display = 'none';
+}
+
+function _svHideLoading() {
+  var ld = document.getElementById('sv-loading');
+  var ct = document.getElementById('sv-content');
+  if (ld) ld.style.display = 'none';
+  if (ct) ct.style.display = 'block';
+}
+
+function _svShowError(msg) {
+  var box = document.getElementById('sv-error-box');
+  if (box) { box.textContent = msg; box.style.display = 'block'; }
+  console.error('[StrategyViz] HATA:', msg);
+}
+
+function _svClearError() {
+  var box = document.getElementById('sv-error-box');
+  if (box) { box.style.display = 'none'; box.textContent = ''; }
+}
 
 function _svDpr() { return window.devicePixelRatio || 1; }
 
@@ -1959,10 +2040,12 @@ function _svResize() {
 
 // ── Canvas rendering ─────────────────────────────────────────────────────────
 function renderSvCanvas() {
-  if (!_svCanvas) return;
+  if (!_svCanvas) { console.warn('[StrategyViz] renderSvCanvas: canvas yok'); return; }
+  try {
   var dpr = _svDpr();
   var W   = _svCanvas.width;
   var H   = _svCanvas.height;
+  if (!W || !H) { console.warn('[StrategyViz] renderSvCanvas: canvas boyutu 0 (W=' + W + ' H=' + H + ')'); return; }
   var ctx = _svCanvas.getContext('2d');
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0d1117';
@@ -2237,6 +2320,10 @@ function renderSvCanvas() {
       }
     }
   }
+  } catch(e) {
+    console.error('[StrategyViz] renderSvCanvas hatası:', e);
+    _svShowError('Grafik çizim hatası: ' + e.message);
+  }
 }
 
 // ── Status cards ──────────────────────────────────────────────────────────────
@@ -2354,16 +2441,34 @@ function updateSignalHistory(history) {
 function fetchStrategyVisual() {
   var tab = document.getElementById('tab-strategy');
   if (!tab || !tab.classList.contains('active')) return;
+  console.log('[StrategyViz] /strategy_visual isteği gönderiliyor…');
   fetch('/strategy_visual')
-    .then(function(r) { return r.json(); })
+    .then(function(r) {
+      console.log('[StrategyViz] /strategy_visual yanıt durumu:', r.status);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
     .then(function(data) {
+      var candleCount = (data.candles || []).length;
+      console.log('[StrategyViz] veri alındı — mum sayısı:', candleCount,
+        '| strateji:', JSON.stringify(data.strategy_status || {}),
+        '| sunucu hatası:', data.error || 'yok');
       _svData = data;
+      _svClearError();
+      if (data.error) {
+        _svShowError('Sunucu hatası: ' + data.error);
+      }
+      _svHideLoading();
+      _svDataLoaded = true;
       updateStrategyCards(data.strategy_status || {});
       updateSignalHistory(data.signal_history  || []);
       _svResize();
       renderSvCanvas();
     })
-    .catch(function(e) { console.error('[StrategyViz]', e); });
+    .catch(function(e) {
+      console.error('[StrategyViz] fetch hatası:', e);
+      _svShowError('/strategy_visual bağlantı hatası: ' + e.message);
+    });
 }
 
 setInterval(fetchStrategyVisual, 3000);
@@ -2371,6 +2476,8 @@ setInterval(fetchStrategyVisual, 3000);
 document.querySelectorAll('.nav-tab').forEach(function(tab) {
   tab.addEventListener('click', function() {
     if (tab.dataset.tab === 'strategy') {
+      console.log('[StrategyViz] Strateji sekmesi açıldı, yükleniyor…');
+      if (!_svDataLoaded) _svShowLoading();
       setTimeout(function() { _svResize(); fetchStrategyVisual(); }, 50);
     }
   });

@@ -531,15 +531,8 @@ class GoldStrategy:
 
             m15_score = 0.0
             if df_m15 is not None and len(df_m15) > 0:
-                m15_score, m15_blocked = self._m15_score(df_m15, h1_trend)
+                m15_score, _m15_blocked = self._m15_score(df_m15, h1_trend)
                 self._prev_tf_scores["M15"] = m15_score
-                if m15_blocked:
-                    log.info(
-                        "[analyze_slow] M15 swing yapısı H1 trend ile zıt — "
-                        "cache güncellenmedi"
-                    )
-                    self._h1m5_cache = None
-                    return None
             else:
                 m15_score = self._prev_tf_scores.get("M15", 0.0)
 
@@ -958,7 +951,7 @@ class GoldStrategy:
 
         # M15 skoru: 0-45 puan (H1 trend yönüne göre bağımsız hesaplanır)
         if df_m15 is not None and len(df_m15) > 0:
-            m15_score, m15_blocked = self._m15_score(df_m15, h1_trend)
+            m15_score, _m15_blocked = self._m15_score(df_m15, h1_trend)
             self._prev_tf_scores["M15"] = m15_score
             # M15 swing structure for dashboard
             try:
@@ -968,17 +961,7 @@ class GoldStrategy:
                 )
             except Exception:
                 pass
-            if m15_blocked:
-                log.info(
-                    "[Strategy] M15 swing yapısı H1 trend ile zıt yön — "
-                    "işlem açılmıyor"
-                )
-                result.details["filter_reason"] = (
-                    "M15 swing yapısı H1 trend ile zıt yön"
-                )
-                result.total_score = h1_score
-                result.strength    = h1_score
-                return result
+            # M15 artık engelleyici değil — sadece bonus puan kaynağı
         else:
             log.warning("[Strategy] M15 verisi boş — önceki skor kullanılıyor")
             m15_score = self._prev_tf_scores.get("M15", 0.0)
@@ -1310,14 +1293,14 @@ class GoldStrategy:
 
     def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> Tuple[float, bool]:
         """
-        M15 Yapı Skoru (maks. 25 puan):
-            HH-HL veya LH-LL yapısı var: +15
-            BOS kırılımı var            : +10
-
-        HH/HL yapısı H1 trend ile zıt yöndeyse işlem bloklanır.
+        M15 Yapı Skoru (maks. 25 puan) — sadece bonus puan kaynağı, engelleyici değil:
+            HH-HL veya LH-LL yapısı H1 ile hizalı : +15 puan
+            HH-HL veya LH-LL yapısı H1 ile zıt    :  0 puan (işlem açılmaya devam eder)
+            Swing yapısı tespit edilemedi           :  0 puan
+            BOS kırılımı var                        : +10 puan
 
         Returns:
-            (score, blocked) — blocked=True ise işlem açılmamalı
+            (score, blocked) — blocked her zaman False (artık engelleyici değil)
         """
         MIN_BARS = 15
         if len(df_m15) < MIN_BARS:
@@ -1337,9 +1320,9 @@ class GoldStrategy:
             opposite_label = "LH-LL (SELL)" if trend == "BUY" else "HH-HL (BUY)"
             log.info(
                 f"[M15] Swing yapısı {opposite_label} — H1 trend ({trend}) ile ZIT yön, "
-                f"işlem açılmıyor"
+                f"M15 puanı 0 (işlem devam eder)"
             )
-            return 0.0, True  # blok
+            # score 0 kalır, işlem engellenmez
         else:
             log.debug("[M15] Swing yapısı tespit edilemedi (yeterli swing noktası yok)")
 

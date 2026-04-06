@@ -391,24 +391,70 @@ class DashboardWidget(QWidget):
         sig_outer.addLayout(badge_grid)
         root.addWidget(sig_group)
 
-        # ── Chart + Indicator panel ──────────────────────────────────
+        # ── Chart + Indicator panel ──────────────────────────────
         ind_group = QGroupBox("İndikatör Durumu")
         ind_layout = QVBoxLayout(ind_group)
         ind_layout.setContentsMargins(6, 14, 6, 6)
         ind_layout.setSpacing(4)
 
+        # Crosshair state – populated on first _refresh_chart call
+        self._crosshair_vlines: list = []
+        self._crosshair_hline = None
+
         try:
             import pyqtgraph as pg
             pg.setConfigOptions(antialias=True)
-            self._chart_plot = pg.PlotWidget()
-            self._chart_plot.setFixedHeight(300)
-            self._chart_plot.setBackground("#080e18")
-            self._chart_plot.showGrid(x=False, y=True, alpha=0.25)
-            self._chart_plot.getAxis("left").setPen(pg.mkPen(color="#2a3050"))
-            self._chart_plot.getAxis("left").setTextPen(pg.mkPen(color="#6070a0"))
-            self._chart_plot.getAxis("bottom").setStyle(showValues=False)
+
+            self._chart_widget = pg.GraphicsLayoutWidget()
+            self._chart_widget.setBackground("#0d1117")
+            self._chart_widget.setMinimumHeight(540)
+
+            # Title row
+            self._chart_title = self._chart_widget.addLabel(
+                "GOLD M5  |  Loading...", row=0, col=0,
+                color="#f0c040", size="11pt", bold=True,
+            )
+
+            # Three stacked plots: main (price) / RSI / MACD
+            self._plot_main = self._chart_widget.addPlot(row=1, col=0)
+            self._plot_rsi  = self._chart_widget.addPlot(row=2, col=0)
+            self._plot_macd = self._chart_widget.addPlot(row=3, col=0)
+
+            # Vertical stretch 60 / 20 / 20
+            self._chart_widget.ci.layout.setRowStretchFactor(0, 0)
+            self._chart_widget.ci.layout.setRowStretchFactor(1, 3)
+            self._chart_widget.ci.layout.setRowStretchFactor(2, 1)
+            self._chart_widget.ci.layout.setRowStretchFactor(3, 1)
+
+            # Common styling for all panels
+            for _plt in [self._plot_main, self._plot_rsi, self._plot_macd]:
+                _plt.setBackground("#0d1117")
+                _plt.showGrid(x=True, y=True, alpha=0.07)
+                _plt.hideAxis("left")
+                _plt.showAxis("right")
+                _plt.getAxis("right").setPen(pg.mkPen(color="#2a3050"))
+                _plt.getAxis("right").setTextPen(pg.mkPen(color="#6070a0"))
+                _plt.getAxis("bottom").setPen(pg.mkPen(color="#2a3050"))
+                _plt.getAxis("bottom").setTextPen(pg.mkPen(color="#6070a0"))
+                _plt.setContentsMargins(0, 0, 0, 0)
+
+            # Only MACD panel shows time on X axis
+            self._plot_main.getAxis("bottom").setStyle(showValues=False)
+            self._plot_rsi.getAxis("bottom").setStyle(showValues=False)
+
+            # Link X axes so all panels pan/zoom together
+            self._plot_rsi.setXLink(self._plot_main)
+            self._plot_macd.setXLink(self._plot_main)
+
+            # Scene-wide mouse proxy for crosshair
+            self._chart_proxy = pg.SignalProxy(
+                self._chart_widget.scene().sigMouseMoved,
+                rateLimit=60, slot=self._on_chart_mouse_moved,
+            )
+
             self._chart_available = True
-            ind_layout.addWidget(self._chart_plot)
+            ind_layout.addWidget(self._chart_widget)
+
         except Exception:
             self._chart_available = False
             _no_chart = QLabel("pyqtgraph kullanılamıyor — grafik devre dışı")
@@ -417,7 +463,7 @@ class DashboardWidget(QWidget):
             _no_chart.setStyleSheet("color:#505870; font-size:11px;")
             ind_layout.addWidget(_no_chart)
 
-        self.lbl_chart_info = QLabel("H1 EMA50=---  EMA200=---  Supertrend=---  ATR=---")
+        self.lbl_chart_info = QLabel("GOLD M5  |  EMA50=---  EMA200=---  ST=---  RSI=---  MACD=---")
         self.lbl_chart_info.setStyleSheet(
             "color:#8090a8; font-size:10px; padding:2px 4px; "
             "background-color:#0a1525; border:1px solid #2a3050; border-radius:3px;"
@@ -643,13 +689,14 @@ class DashboardWidget(QWidget):
     # ------------------------------------------------------------------
 
     def _refresh_chart(self):
-        """M5 son 100 mum candlestick grafiğini BotState'den çekip güncelle."""
+        """M5 son 100 mum: Candlestick + EMA + Supertrend + BB / RSI / MACD. Her 3 sn."""
         if not self._chart_available:
             return
         try:
             import pyqtgraph as pg
             import numpy as np
             import pandas as pd
+            from datetime import datetime
             from ..bot_state import BotState
 
             chart_data = BotState.get().get_chart_data()
@@ -661,170 +708,291 @@ class DashboardWidget(QWidget):
             if n < 5:
                 return
 
-            xs      = list(range(n))
-            opens   = np.array([float(c[1]) for c in candles])
-            highs   = np.array([float(c[2]) for c in candles])
-            lows    = np.array([float(c[3]) for c in candles])
-            closes  = np.array([float(c[4]) for c in candles])
+            xs     = np.arange(n, dtype=float)
+            times  = [c[0] for c in candles]
+            opens  = np.array([float(c[1]) for c in candles])
+            highs  = np.array([float(c[2]) for c in candles])
+            lows   = np.array([float(c[3]) for c in candles])
+            closes = np.array([float(c[4]) for c in candles])
 
-            self._chart_plot.clear()
-            pw = self._chart_plot
+            # ── Direction / title ─────────────────────────────────────
+            last_signal = BotState.get().get_signal()
+            direction   = ""
+            if isinstance(last_signal, dict):
+                direction = last_signal.get("direction") or ""
+            last_close  = closes[-1]
+            dir_str = "\u25b2 BUY" if direction == "BUY" else ("\u25bc SELL" if direction == "SELL" else "N\u00d6TR")
+            self._chart_title.setText(f"GOLD M5  |  {last_close:.2f}  |  {dir_str}")
 
-            # ── Candlestick bars ──────────────────────────────────────
-            bull_mask = closes >= opens
-            bear_mask = ~bull_mask
-            width = 0.6
+            # ── Indicator calculations ────────────────────────────────
+            close_s = pd.Series(closes)
 
-            for mask, body_color, wick_color in (
-                (bull_mask, "#27ae60", "#1e8449"),
-                (bear_mask, "#e74c3c", "#c0392b"),
-            ):
-                if not mask.any():
-                    continue
-                idx_arr = np.where(mask)[0]
-                o = opens[mask]; c = closes[mask]
-                h = highs[mask]; lo = lows[mask]
-                body_h = np.abs(c - o)
-                body_y0 = np.minimum(o, c)
-                pw.addItem(pg.BarGraphItem(
-                    x=idx_arr, height=body_h, y0=body_y0,
-                    width=width, brush=body_color,
-                    pen=pg.mkPen(wick_color, width=1),
-                ))
-                for i, bx in enumerate(idx_arr):
-                    pw.addItem(pg.PlotDataItem(
-                        x=[bx, bx], y=[float(lo[i]), float(h[i])],
-                        pen=pg.mkPen(wick_color, width=1),
-                    ))
-
-            # ── EMA50 (yellow) from chart_data ────────────────────────
+            # EMA50
             ema50_raw = chart_data.get("ema50", [])
-            ema50_arr = np.array([
-                v if (v is not None and not (isinstance(v, float) and math.isnan(v))) else float("nan")
-                for v in ema50_raw[-n:]
-            ])
-            if not np.all(np.isnan(ema50_arr)):
-                pw.addItem(pg.PlotDataItem(
-                    x=xs, y=ema50_arr,
-                    pen=pg.mkPen("#f0c040", width=1.5), name="EMA50",
-                ))
+            if ema50_raw and len(ema50_raw) >= n:
+                ema50 = np.array([
+                    v if (v is not None and not (isinstance(v, float) and math.isnan(v))) else float("nan")
+                    for v in ema50_raw[-n:]
+                ], dtype=float)
+            else:
+                ema50 = close_s.ewm(span=50, adjust=False).mean().values
 
-            # ── EMA200 (white) — computed locally ─────────────────────
-            if n >= 20:
-                close_s = pd.Series(closes)
-                ema200_arr = close_s.ewm(span=200, adjust=False).mean().values
-                pw.addItem(pg.PlotDataItem(
-                    x=xs, y=ema200_arr,
-                    pen=pg.mkPen("#ffffff", width=1.5), name="EMA200",
-                ))
+            # EMA200
+            ema200 = close_s.ewm(span=200, adjust=False).mean().values
 
-            # ── Supertrend line (green=BUY, red=SELL) ─────────────────
-            if n >= 30:
+            # Bollinger Bands (20, 2σ)
+            bb_mid   = close_s.rolling(20).mean()
+            bb_std   = close_s.rolling(20).std()
+            bb_upper = (bb_mid + 2.0 * bb_std).values
+            bb_lower = (bb_mid - 2.0 * bb_std).values
+
+            # RSI (14)
+            delta    = close_s.diff()
+            avg_gain = delta.clip(lower=0).ewm(com=13, adjust=False).mean()
+            avg_loss = (-delta).clip(lower=0).ewm(com=13, adjust=False).mean()
+            rs       = avg_gain / avg_loss.replace(0, float("nan"))
+            rsi      = (100 - 100 / (1 + rs)).values
+
+            # MACD (12, 26, 9)
+            ema12     = close_s.ewm(span=12, adjust=False).mean()
+            ema26     = close_s.ewm(span=26, adjust=False).mean()
+            macd      = (ema12 - ema26).values
+            macd_sig  = pd.Series(macd).ewm(span=9, adjust=False).mean().values
+            macd_hist = macd - macd_sig
+
+            # Supertrend (ATR 10, mult 3)
+            st_line   = np.full(n, float("nan"))
+            trend_dir = ["NONE"] * n
+            if n >= 10:
                 try:
-                    df_local = pd.DataFrame({
-                        "open": opens, "high": highs, "low": lows, "close": closes
-                    })
-                    _atr_period = 10
-                    _mult = 3.0
-                    hl2 = (df_local["high"] + df_local["low"]) / 2.0
-                    _hi  = df_local["high"]; _lo = df_local["low"]; _cl = df_local["close"]
-                    _pc  = _cl.shift(1)
-                    tr   = pd.concat([_hi - _lo, (_hi - _pc).abs(), (_lo - _pc).abs()], axis=1).max(axis=1)
-                    atr_s = tr.ewm(alpha=1 / _atr_period, adjust=False).mean()
-                    raw_upper = hl2 + _mult * atr_s
-                    raw_lower = hl2 - _mult * atr_s
-                    upper = raw_upper.copy(); lower = raw_lower.copy()
-                    trend_dir = ["BUY"] * n
+                    hl2   = (highs + lows) / 2.0
+                    _hi   = pd.Series(highs); _lo = pd.Series(lows); _cl = pd.Series(closes)
+                    tr    = pd.concat([_hi - _lo, (_hi - _cl.shift(1)).abs(),
+                                       (_lo - _cl.shift(1)).abs()], axis=1).max(axis=1)
+                    atr_s = tr.ewm(alpha=1 / 10, adjust=False).mean()
+                    ru    = (hl2 + 3.0 * atr_s).copy()
+                    rl    = (hl2 - 3.0 * atr_s).copy()
+                    up    = ru.copy(); lo = rl.copy()
+                    trend_dir[0] = "BUY"
                     for i in range(1, n):
-                        upper.iat[i] = (raw_upper.iloc[i]
-                                        if raw_upper.iloc[i] < upper.iat[i - 1]
-                                        or closes[i - 1] > upper.iat[i - 1]
-                                        else upper.iat[i - 1])
-                        lower.iat[i] = (raw_lower.iloc[i]
-                                        if raw_lower.iloc[i] > lower.iat[i - 1]
-                                        or closes[i - 1] < lower.iat[i - 1]
-                                        else lower.iat[i - 1])
-                        prev = trend_dir[i - 1]
-                        if prev == "SELL" and closes[i] > upper.iat[i]:
-                            trend_dir[i] = "BUY"
-                        elif prev == "BUY" and closes[i] < lower.iat[i]:
-                            trend_dir[i] = "SELL"
-                        else:
-                            trend_dir[i] = prev
-                    st_line = np.where(
-                        np.array(trend_dir) == "BUY",
-                        lower.values, upper.values,
-                    )
-                    # Split into BUY/SELL segments for coloring
-                    prev_dir = trend_dir[0]
-                    seg_start = 0
-                    for i in range(1, n + 1):
-                        cur_dir = trend_dir[i] if i < n else None
-                        if cur_dir != prev_dir or i == n:
-                            color = "#27ae60" if prev_dir == "BUY" else "#e74c3c"
-                            pw.addItem(pg.PlotDataItem(
-                                x=list(range(seg_start, i)),
-                                y=st_line[seg_start:i].tolist(),
-                                pen=pg.mkPen(color, width=2),
-                            ))
-                            seg_start = i
-                            prev_dir = cur_dir
+                        up.iat[i] = ru.iloc[i] if ru.iloc[i] < up.iat[i-1] or closes[i-1] > up.iat[i-1] else up.iat[i-1]
+                        lo.iat[i] = rl.iloc[i] if rl.iloc[i] > lo.iat[i-1] or closes[i-1] < lo.iat[i-1] else lo.iat[i-1]
+                        prev = trend_dir[i-1]
+                        if   prev == "SELL" and closes[i] > up.iat[i]:  trend_dir[i] = "BUY"
+                        elif prev == "BUY"  and closes[i] < lo.iat[i]:  trend_dir[i] = "SELL"
+                        else:                                             trend_dir[i] = prev
+                    st_line = np.where(np.array(trend_dir) == "BUY", lo.values, up.values)
                 except Exception:
                     pass
 
-            # ── Swing highs (red ▼) and swing lows (green ▲) ──────────
-            if n >= 5:
-                swing_h_xs, swing_h_ys = [], []
-                swing_l_xs, swing_l_ys = [], []
-                for i in range(1, n - 1):
-                    if highs[i] > highs[i - 1] and highs[i] > highs[i + 1]:
-                        swing_h_xs.append(i)
-                        swing_h_ys.append(float(highs[i]))
-                    if lows[i] < lows[i - 1] and lows[i] < lows[i + 1]:
-                        swing_l_xs.append(i)
-                        swing_l_ys.append(float(lows[i]))
-                if swing_h_xs:
-                    pw.addItem(pg.ScatterPlotItem(
-                        x=swing_h_xs, y=swing_h_ys,
-                        symbol="t1", size=8, brush="#e74c3c", pen=pg.mkPen(None),
-                    ))
-                if swing_l_xs:
-                    pw.addItem(pg.ScatterPlotItem(
-                        x=swing_l_xs, y=swing_l_ys,
-                        symbol="t", size=8, brush="#27ae60", pen=pg.mkPen(None),
-                    ))
+            # ── Clear all panels ──────────────────────────────────────
+            self._plot_main.clear()
+            self._plot_rsi.clear()
+            self._plot_macd.clear()
+            pm    = self._plot_main
+            pr    = self._plot_rsi
+            pmacd = self._plot_macd
 
-            # ── Open position entry price line ────────────────────────
-            positions_data = chart_data.get("positions", [])
-            for pos in positions_data:
+            # ── Rebuild crosshair lines (cleared above) ───────────────
+            self._crosshair_vlines = []
+            for _plt in [pm, pr, pmacd]:
+                _vl = pg.InfiniteLine(angle=90, movable=False,
+                                      pen=pg.mkPen("#ffffff", width=1, style=Qt.DashLine))
+                _plt.addItem(_vl, ignoreBounds=True)
+                self._crosshair_vlines.append(_vl)
+            self._crosshair_hline = pg.InfiniteLine(angle=0, movable=False,
+                                                     pen=pg.mkPen("#ffffff", width=1, style=Qt.DashLine))
+            pm.addItem(self._crosshair_hline, ignoreBounds=True)
+
+            # ── Static RSI reference lines ────────────────────────────
+            for _lvl, _col, _w in [(70, "#e74c3c", 1), (30, "#27ae60", 1), (50, "#ffffff", 0.5)]:
+                pr.addItem(pg.InfiniteLine(pos=_lvl, angle=0, movable=False,
+                                           pen=pg.mkPen(_col, width=_w, style=Qt.DashLine)))
+            _rsi_rgn = pg.LinearRegionItem(
+                values=(30, 70), orientation="horizontal",
+                brush=pg.mkBrush(100, 100, 100, 22), movable=False,
+            )
+            _rsi_rgn.setZValue(-10)
+            pr.addItem(_rsi_rgn)
+            pr.setYRange(0, 100, padding=0.05)
+
+            # ── Static MACD zero line ─────────────────────────────────
+            pmacd.addItem(pg.InfiniteLine(pos=0, angle=0, movable=False,
+                                          pen=pg.mkPen("#ffffff", width=1, style=Qt.DashLine)))
+
+            # ── Bollinger Bands ───────────────────────────────────────
+            _vbb = ~(np.isnan(bb_upper) | np.isnan(bb_lower))
+            if _vbb.any():
+                _bx = xs[_vbb]
+                _bu_item = pg.PlotDataItem(x=_bx, y=bb_upper[_vbb])
+                _bl_item = pg.PlotDataItem(x=_bx, y=bb_lower[_vbb])
+                _bb_fill = pg.FillBetweenItem(_bu_item, _bl_item,
+                                              brush=pg.mkBrush(30, 100, 200, 18))
+                pm.addItem(_bb_fill)
+                _bb_pen = pg.mkPen("#3080d0", width=1, style=Qt.DashLine)
+                pm.addItem(pg.PlotDataItem(x=_bx, y=bb_upper[_vbb], pen=_bb_pen))
+                pm.addItem(pg.PlotDataItem(x=_bx, y=bb_lower[_vbb], pen=_bb_pen))
+
+            # ── EMA50 (yellow, w=2) ───────────────────────────────────
+            _ve50 = ~np.isnan(ema50)
+            if _ve50.any():
+                pm.addItem(pg.PlotDataItem(x=xs[_ve50], y=ema50[_ve50],
+                                           pen=pg.mkPen("#f0c040", width=2)))
+
+            # ── EMA200 (white, w=2) ───────────────────────────────────
+            _ve200 = ~np.isnan(ema200)
+            if _ve200.any():
+                pm.addItem(pg.PlotDataItem(x=xs[_ve200], y=ema200[_ve200],
+                                           pen=pg.mkPen("#ffffff", width=2)))
+
+            # ── Supertrend (green BUY / red SELL segments) ────────────
+            seg_s = 0
+            for i in range(1, n + 1):
+                cur = trend_dir[i] if i < n else None
+                if cur != trend_dir[seg_s] or i == n:
+                    d = trend_dir[seg_s]
+                    if d in ("BUY", "SELL"):
+                        _col = "#26a69a" if d == "BUY" else "#ef5350"
+                        _sy  = st_line[seg_s:i]
+                        if not np.all(np.isnan(_sy)):
+                            pm.addItem(pg.PlotDataItem(x=xs[seg_s:i], y=_sy,
+                                                       pen=pg.mkPen(_col, width=2.5)))
+                    seg_s = i
+
+            # ── Candlestick bars (efficient pair-based wicks) ─────────
+            bull = closes >= opens
+            bear = ~bull
+            _bw  = 0.6
+            for _mask, _bcol, _wcol in (
+                (bull, "#26a69a", "#26a69a"),
+                (bear, "#ef5350", "#ef5350"),
+            ):
+                if not _mask.any():
+                    continue
+                _idx = xs[_mask]
+                _o = opens[_mask]; _c = closes[_mask]
+                _h = highs[_mask]; _l = lows[_mask]
+                # Body
+                pm.addItem(pg.BarGraphItem(
+                    x=_idx, height=np.abs(_c - _o), y0=np.minimum(_o, _c),
+                    width=_bw, brush=_bcol, pen=pg.mkPen(_wcol, width=0.5),
+                ))
+                # Wick (pairs: lo[i]→hi[i])
+                _wn = len(_idx)
+                _wx = np.repeat(_idx, 2)
+                _wy = np.empty(_wn * 2)
+                _wy[0::2] = _l; _wy[1::2] = _h
+                pm.addItem(pg.PlotDataItem(x=_wx, y=_wy, connect="pairs",
+                                           pen=pg.mkPen(_wcol, width=1)))
+
+            # ── Current-price dashed line + tag ──────────────────────
+            pm.addItem(pg.InfiniteLine(pos=last_close, angle=0, movable=False,
+                                       pen=pg.mkPen("#f0c040", width=1, style=Qt.DotLine)))
+            _ptag = pg.TextItem(text=f" {last_close:.2f} ", color="#000000",
+                                anchor=(0.0, 0.5), fill=pg.mkBrush("#f0c040"))
+            _ptag.setPos(n + 0.3, last_close)
+            pm.addItem(_ptag)
+
+            # ── Open-position entry lines ─────────────────────────────
+            for pos in chart_data.get("positions", []):
                 ep = pos.get("price_open")
                 if ep and float(ep) > 0:
-                    pos_color = "#27ae60" if pos.get("type") == 0 else "#e74c3c"
-                    line = pg.InfiniteLine(
-                        pos=float(ep), angle=0,
-                        pen=pg.mkPen(pos_color, width=1, style=Qt.DashLine),
-                    )
-                    pw.addItem(line)
+                    _pc = "#26a69a" if pos.get("type") == 0 else "#ef5350"
+                    pm.addItem(pg.InfiniteLine(
+                        pos=float(ep), angle=0, movable=False,
+                        pen=pg.mkPen(_pc, width=1, style=Qt.DashLine),
+                    ))
 
-            # ── Info line below chart ─────────────────────────────────
-            last_signal = BotState.get().get_signal()
-            sig_details = last_signal.get("details", {}) if isinstance(last_signal, dict) else {}
-            h1_ema50_val = sig_details.get("h1_ema50") or ""
-            ema200_val   = sig_details.get("ema200") or ""
-            st_val       = sig_details.get("supertrend") or "---"
-            atr_val      = last_signal.get("atr", "") if isinstance(last_signal, dict) else ""
+            # X range with right margin for price tag
+            pm.setXRange(-0.5, n + 2.5, padding=0)
 
-            ema50_str  = f"{float(h1_ema50_val):.2f}" if h1_ema50_val else (
-                f"{float(ema50_arr[-1]):.2f}" if not np.all(np.isnan(ema50_arr)) else "---")
-            ema200_str = f"{float(ema200_val):.2f}" if ema200_val else (
-                f"{float(ema200_arr[-1]):.2f}" if n >= 20 else "---")
-            atr_str    = f"{float(atr_val):.4f}" if atr_val else "---"
+            # ── RSI panel data ────────────────────────────────────────
+            _vr = ~np.isnan(rsi)
+            if _vr.any():
+                pr.addItem(pg.PlotDataItem(x=xs[_vr], y=rsi[_vr],
+                                           pen=pg.mkPen("#9b59b6", width=2)))
+            _rsi_now = float(rsi[-1]) if not np.isnan(rsi[-1]) else float("nan")
+            _rsi_col = "#e74c3c" if _rsi_now > 70 else ("#26a69a" if _rsi_now < 30 else "#ffffff")
+            _rsi_lbl = pg.TextItem(
+                text=f"RSI  {_rsi_now:.1f}" if not math.isnan(_rsi_now) else "RSI  --",
+                color=_rsi_col, anchor=(1, 0),
+            )
+            _rsi_lbl.setPos(n - 1, 97)
+            pr.addItem(_rsi_lbl)
+            pr.setYRange(0, 100, padding=0.05)
+
+            # ── MACD panel data ───────────────────────────────────────
+            _pos_m = macd_hist >= 0
+            _neg_m = macd_hist < 0
+            if _pos_m.any():
+                pmacd.addItem(pg.BarGraphItem(
+                    x=xs[_pos_m], height=macd_hist[_pos_m], y0=0,
+                    width=0.8, brush="#26a69a", pen=pg.mkPen(None),
+                ))
+            if _neg_m.any():
+                pmacd.addItem(pg.BarGraphItem(
+                    x=xs[_neg_m], height=-macd_hist[_neg_m], y0=macd_hist[_neg_m],
+                    width=0.8, brush="#ef5350", pen=pg.mkPen(None),
+                ))
+            _vm = ~np.isnan(macd)
+            if _vm.any():
+                pmacd.addItem(pg.PlotDataItem(x=xs[_vm], y=macd[_vm],
+                                              pen=pg.mkPen("#2196f3", width=1.5)))
+            _vs = ~np.isnan(macd_sig)
+            if _vs.any():
+                pmacd.addItem(pg.PlotDataItem(x=xs[_vs], y=macd_sig[_vs],
+                                              pen=pg.mkPen("#ff9800", width=1.5)))
+
+            _macd_now = float(macd[-1])    if not np.isnan(macd[-1])     else float("nan")
+            _sig_now  = float(macd_sig[-1]) if not np.isnan(macd_sig[-1]) else float("nan")
+            _macd_ymax = float(np.nanmax(np.abs(macd_hist))) if not np.all(np.isnan(macd_hist)) else 0.0001
+            _ml = pg.TextItem(
+                text=(f"MACD {_macd_now:.4f}  Sig {_sig_now:.4f}"
+                      if not math.isnan(_macd_now) else "MACD  --"),
+                color="#2196f3", anchor=(1, 0),
+            )
+            _ml.setPos(n - 1, _macd_ymax)
+            pmacd.addItem(_ml)
+
+            # ── X-axis time ticks on MACD ─────────────────────────────
+            try:
+                _sp = max(1, n // 8)
+                _ticks = [(i, datetime.utcfromtimestamp(times[i]).strftime("%H:%M"))
+                          for i in range(0, n, _sp)]
+                pmacd.getAxis("bottom").setTicks([_ticks])
+            except Exception:
+                pass
+
+            # ── Info bar ──────────────────────────────────────────────
+            _e50_s  = f"{ema50[-1]:.2f}"  if not np.isnan(ema50[-1])  else "---"
+            _e200_s = f"{ema200[-1]:.2f}" if not np.isnan(ema200[-1]) else "---"
+            _st_s   = trend_dir[-1] if trend_dir[-1] != "NONE" else "---"
+            _rsi_s  = f"{_rsi_now:.1f}"  if not math.isnan(_rsi_now)  else "---"
+            _macd_s = f"{_macd_now:.4f}" if not math.isnan(_macd_now) else "---"
             self.lbl_chart_info.setText(
-                f"EMA50={ema50_str}  EMA200={ema200_str}  Supertrend={st_val}  ATR={atr_str}"
+                f"GOLD M5  |  EMA50={_e50_s}  EMA200={_e200_s}  "
+                f"ST={_st_s}  RSI={_rsi_s}  MACD={_macd_s}"
             )
 
         except Exception:
             pass
+
+    def _on_chart_mouse_moved(self, evt):
+        """Crosshair: tüm panellerde aynı anda dikey çizgi, ana panelde yatay çizgi."""
+        if not self._chart_available or not self._crosshair_vlines:
+            return
+        pos = evt[0]
+        for _plt, _vl in zip(
+            [self._plot_main, self._plot_rsi, self._plot_macd],
+            self._crosshair_vlines,
+        ):
+            if _plt.sceneBoundingRect().contains(pos):
+                mp = _plt.getViewBox().mapSceneToView(pos)
+                for _v in self._crosshair_vlines:
+                    _v.setPos(mp.x())
+                if self._crosshair_hline is not None:
+                    self._crosshair_hline.setPos(mp.y())
+                break
 
     def _update_positions_table(self, positions: List[Dict[str, Any]]):
         # Preserve scroll position during update

@@ -261,6 +261,58 @@ def _swing_high(df: pd.DataFrame, lookback: int = 20) -> float:
     return float(highs.max())
 
 
+def _detect_m15_swing_structure(df: pd.DataFrame,
+                                lookback: int = 10) -> Optional[str]:
+    """
+    Son *lookback* M15 mumunda HH/HL veya LH/LL yapısı tespit eder.
+
+    Swing high: highs[i] > highs[i-1] AND highs[i] > highs[i+1]
+    Swing low : lows[i]  < lows[i-1]  AND lows[i]  < lows[i+1]
+
+    En az 2 swing high ve 2 swing low gereklidir.
+
+    Döndürür:
+        "BUY"  — HH (son swing high > önceki) VE HL (son swing low > önceki)
+        "SELL" — LH (son swing high < önceki) VE LL (son swing low < önceki)
+        None   — yapı tamamlanmadı veya yeterli veri yok
+    """
+    if df is None or len(df) < lookback + 2:
+        return None
+
+    window = df.tail(lookback + 2)
+    highs = window["high"].values
+    lows  = window["low"].values
+    n = len(highs)
+
+    swing_highs = [
+        float(highs[i])
+        for i in range(1, n - 1)
+        if highs[i] > highs[i - 1] and highs[i] > highs[i + 1]
+    ]
+    swing_lows = [
+        float(lows[i])
+        for i in range(1, n - 1)
+        if lows[i] < lows[i - 1] and lows[i] < lows[i + 1]
+    ]
+
+    if len(swing_highs) < 2 or len(swing_lows) < 2:
+        return None
+
+    last_sh, prev_sh = swing_highs[-1], swing_highs[-2]
+    last_sl, prev_sl = swing_lows[-1],  swing_lows[-2]
+
+    higher_high = last_sh > prev_sh
+    higher_low  = last_sl > prev_sl
+    lower_high  = last_sh < prev_sh
+    lower_low   = last_sl < prev_sl
+
+    if higher_high and higher_low:
+        return "BUY"
+    if lower_high and lower_low:
+        return "SELL"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Main Strategy Engine
 # ---------------------------------------------------------------------------
@@ -439,8 +491,15 @@ class GoldStrategy:
 
             m15_score = 0.0
             if df_m15 is not None and len(df_m15) > 0:
-                m15_score = self._m15_score(df_m15, h1_trend)
+                m15_score, m15_blocked = self._m15_score(df_m15, h1_trend)
                 self._prev_tf_scores["M15"] = m15_score
+                if m15_blocked:
+                    log.info(
+                        "[analyze_slow] M15 swing yapısı H1 trend ile zıt — "
+                        "cache güncellenmedi"
+                    )
+                    self._h1m5_cache = None
+                    return None
             else:
                 m15_score = self._prev_tf_scores.get("M15", 0.0)
 
@@ -776,10 +835,21 @@ class GoldStrategy:
         result.h1_score = h1_score
         self._prev_tf_scores["H1"] = h1_score
 
-        # M15 skoru: 0-30 puan (H1 trend yönüne göre bağımsız hesaplanır)
+        # M15 skoru: 0-45 puan (H1 trend yönüne göre bağımsız hesaplanır)
         if df_m15 is not None and len(df_m15) > 0:
-            m15_score = self._m15_score(df_m15, h1_trend)
+            m15_score, m15_blocked = self._m15_score(df_m15, h1_trend)
             self._prev_tf_scores["M15"] = m15_score
+            if m15_blocked:
+                log.info(
+                    "[Strategy] M15 swing yapısı H1 trend ile zıt yön — "
+                    "işlem açılmıyor"
+                )
+                result.details["filter_reason"] = (
+                    "M15 swing yapısı H1 trend ile zıt yön"
+                )
+                result.total_score = h1_score
+                result.strength    = h1_score
+                return result
         else:
             log.warning("[Strategy] M15 verisi boş — önceki skor kullanılıyor")
             m15_score = self._prev_tf_scores.get("M15", 0.0)
@@ -1019,17 +1089,24 @@ class GoldStrategy:
 
         return trend, rsi_bonus
 
-    def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> float:
+    def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> Tuple[float, bool]:
         """
-        M15 verisi için 0-30 puan hesapla.
-          EMA hizalaması   : 10 puan
-          RSI yön teyidi   : 10 puan
-          MACD histogram   : 10 puan
+        M15 verisi için 0-45 puan hesapla ve swing yapı bloğunu raporla.
+
+          EMA hizalaması      : 10 puan
+          RSI yön teyidi      : 10 puan
+          MACD histogram      : 10 puan
+          HH/HL swing yapısı  : +15 puan (H1 trend ile aynı yönde)
+
+        HH/HL yapısı H1 trend ile zıt yöndeyse işlem bloklanır.
+
+        Returns:
+            (score, blocked) — blocked=True ise işlem açılmamalı
         """
         MIN_BARS = 30
         if len(df_m15) < MIN_BARS:
             log.warning(f"[M15] Yetersiz veri: {len(df_m15)} < {MIN_BARS} bar — önceki skor kullanılıyor")
-            return self._prev_tf_scores.get("M15", 0.0)
+            return self._prev_tf_scores.get("M15", 0.0), False
 
         score = 0.0
         close = df_m15["close"]
@@ -1072,8 +1149,27 @@ class GoldStrategy:
         except Exception as exc:
             log.warning(f"[M15] Skor hesaplama hatası: {exc}")
 
-        log.info(f"[M15] Skor: {score:.1f}/30 (trend={trend})")
-        return score
+        # --- M15 HH/HL swing yapısı tespiti ---
+        swing_structure = _detect_m15_swing_structure(df_m15, lookback=10)
+
+        if swing_structure == trend:
+            score += 15.0
+            label = "HH-HL (BUY)" if trend == "BUY" else "LH-LL (SELL)"
+            log.info(
+                f"[M15] Swing yapısı {label} — H1 trend ile hizalı → +15 puan eklendi"
+            )
+        elif swing_structure is not None and swing_structure != trend:
+            opposite_label = "LH-LL (SELL)" if trend == "BUY" else "HH-HL (BUY)"
+            log.info(
+                f"[M15] Swing yapısı {opposite_label} — H1 trend ({trend}) ile ZIT yön, "
+                f"işlem açılmıyor"
+            )
+            return 0.0, True  # blok
+        else:
+            log.debug("[M15] Swing yapısı tespit edilemedi (yeterli swing noktası yok)")
+
+        log.info(f"[M15] Skor: {score:.1f}/45 (trend={trend})")
+        return score, False
 
     def _check_atr_volatility_filter(self, atr_series: pd.Series,
                                       current_atr: float) -> Tuple[bool, str]:

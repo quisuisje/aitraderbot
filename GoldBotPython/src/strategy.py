@@ -311,6 +311,10 @@ class GoldStrategy:
         sf = strat.get("spread_filter", {})
         self.max_spread    = float(sf.get("max_spread_points", 150))
 
+        vf = strat.get("volatility_filter", {})
+        self.atr_max_multiplier = float(vf.get("atr_max_multiplier", 2.0))
+        self.atr_min_multiplier = float(vf.get("atr_min_multiplier", 0.5))
+
     def reload_config(self, config: dict):
         """Hot-reload all strategy parameters without restarting."""
         self.config = config or {}
@@ -413,6 +417,13 @@ class GoldStrategy:
 
             if self.config:
                 self.config["_last_atr"] = current_atr
+
+            # --- ATR volatilite filtresi (session opening block ile birlikte çalışır) ---
+            atr_blocked, atr_reason = self._check_atr_volatility_filter(atr_series, current_atr)
+            if atr_blocked:
+                log.info(f"[analyze_slow] ATR volatilite filtresi: {atr_reason} — cache güncellenmedi")
+                self._h1m5_cache = None
+                return None
 
             # --- Step 1: H1 trend ---
             h1_trend, h1_rsi_bonus = self._h1_trend(df_h1)
@@ -741,6 +752,13 @@ class GoldStrategy:
         if self.config:
             self.config["_last_atr"] = current_atr
 
+        # --- ATR volatilite filtresi (session opening block ile birlikte çalışır) ---
+        atr_blocked, atr_reason = self._check_atr_volatility_filter(atr_series, current_atr)
+        if atr_blocked:
+            log.info(f"[Strategy] ATR volatilite filtresi aktif, işlem açılmıyor: {atr_reason}")
+            result.details["filter_reason"] = atr_reason
+            return result
+
         # ------------------------------------------------------------------
         # STEP 1 — H1 Trend hard filter (EMA50 position only)
         # ------------------------------------------------------------------
@@ -1056,6 +1074,45 @@ class GoldStrategy:
 
         log.info(f"[M15] Skor: {score:.1f}/30 (trend={trend})")
         return score
+
+    def _check_atr_volatility_filter(self, atr_series: pd.Series,
+                                      current_atr: float) -> Tuple[bool, str]:
+        """
+        M5 ATR volatilite filtresi.
+
+        Son 20 mum ATR ortalamasını hesaplar ve current_atr ile karşılaştırır:
+          - current_atr > avg_atr * atr_max_multiplier → çok volatil, işlem açma
+          - current_atr < avg_atr * atr_min_multiplier → çok sakin, işlem açma
+          - normal aralık → filtre geçti
+
+        Returns:
+            (blocked, reason)
+        """
+        ATR_LOOKBACK = 20
+        if len(atr_series) < ATR_LOOKBACK:
+            return False, ""
+
+        avg_atr = float(atr_series.iloc[-ATR_LOOKBACK:].mean())
+        if avg_atr <= 0 or np.isnan(avg_atr):
+            return False, ""
+
+        if current_atr > avg_atr * self.atr_max_multiplier:
+            reason = "ATR çok yüksek, haber anı olabilir"
+            log.info(
+                f"[ATRFilter] {reason} "
+                f"(ATR={current_atr:.5f} > avg={avg_atr:.5f} * {self.atr_max_multiplier})"
+            )
+            return True, reason
+
+        if current_atr < avg_atr * self.atr_min_multiplier:
+            reason = "ATR çok düşük, sıkışma bölgesi"
+            log.info(
+                f"[ATRFilter] {reason} "
+                f"(ATR={current_atr:.5f} < avg={avg_atr:.5f} * {self.atr_min_multiplier})"
+            )
+            return True, reason
+
+        return False, ""
 
     def _is_london_ny_session(self) -> bool:
         """Return True if local time is within the London/NY session window."""

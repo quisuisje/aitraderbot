@@ -62,7 +62,9 @@
       "oversold": -100
     },
     "volatility_filter": {
-      "min_atr": 0.0
+      "min_atr": 0.0,
+      "atr_max_multiplier": 2.0,
+      "atr_min_multiplier": 0.5
     },
     "spread_filter": {
       "max_spread_points": 35

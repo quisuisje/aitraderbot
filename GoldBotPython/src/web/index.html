@@ -539,6 +539,95 @@
     white-space: nowrap;
   }
   #error-banner.show { display: block; }
+
+  /* ── STRATEGY VISUALIZER ── */
+  .sv-chart-wrap {
+    position: relative;
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 16px;
+    cursor: crosshair;
+    user-select: none;
+  }
+  #sv-canvas { display: block; width: 100%; }
+  #sv-tooltip {
+    position: absolute;
+    background: rgba(22,27,34,.96);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-size: 11px;
+    color: var(--text);
+    pointer-events: none;
+    z-index: 10;
+    display: none;
+    line-height: 1.65;
+    white-space: nowrap;
+  }
+  .sv-bottom {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 900px) { .sv-bottom { grid-template-columns: 1fr; } }
+  .sv-cards { display: flex; flex-direction: column; gap: 10px; }
+  .sv-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .sv-card-title {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .8px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .sv-dir-big { font-size: 22px; font-weight: 800; letter-spacing: 1px; }
+  .sv-buy  { color: var(--green); }
+  .sv-sell { color: var(--red); }
+  .sv-none { color: var(--muted); }
+  .sv-meta { display: flex; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
+  .sv-meta-item { font-size: 12px; color: var(--muted); }
+  .sv-meta-item span { color: var(--text); font-weight: 600; }
+  .sv-check { color: var(--green) !important; }
+  .sv-cross { color: var(--red)   !important; }
+  .sv-score-wrap { display: flex; align-items: center; gap: 16px; }
+  .sv-score-circle {
+    width: 76px; height: 76px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 800;
+    border: 4px solid; flex-shrink: 0;
+  }
+  .sv-score-red    { border-color: var(--red);    color: var(--red); }
+  .sv-score-yellow { border-color: var(--yellow); color: var(--yellow); }
+  .sv-score-green  { border-color: var(--green);  color: var(--green); }
+  .sv-score-items { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+  .sv-score-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .sv-score-row span { color: var(--blue); font-weight: 600; }
+  .sv-atr-bar-track {
+    height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; margin-top: 8px;
+  }
+  .sv-atr-bar-fill { height: 100%; border-radius: 4px; transition: width .4s, background .4s; }
+  .sv-history-wrap {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: auto;
+  }
+  .sv-history-title {
+    font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: .8px;
+    color: var(--muted); padding: 12px 14px 0; margin-bottom: 4px;
+  }
+  .row-sig-exec   td { color: var(--green); }
+  .row-sig-skip   td { color: var(--yellow); }
+  .row-sig-reject td { color: var(--red); }
 </style>
 </head>
 <body>
@@ -571,6 +660,7 @@
   <div class="nav-tab" data-tab="chart">&#128200; Grafik</div>
   <div class="nav-tab" data-tab="history">&#128203; İşlem Geçmişi</div>
   <div class="nav-tab" data-tab="settings">&#9881; Ayarlar</div>
+  <div class="nav-tab" data-tab="strategy">&#128300; Strateji</div>
 </div>
 
 <!-- ══ PASSWORD MODAL ══ -->
@@ -857,6 +947,103 @@
       <span id="save-msg"></span>
     </div>
   </div>
+
+  <!-- ─ STRATEGY VISUALIZER ─ -->
+  <div id="tab-strategy" class="tab-pane">
+
+    <!-- Top: M5 chart canvas (400px) -->
+    <div class="sv-chart-wrap">
+      <canvas id="sv-canvas" height="400"></canvas>
+      <div id="sv-tooltip"></div>
+    </div>
+
+    <!-- Bottom: status cards (left) + signal history (right) -->
+    <div class="sv-bottom">
+
+      <!-- Left: status cards -->
+      <div class="sv-cards">
+
+        <!-- H1 Trend -->
+        <div class="sv-card">
+          <div class="sv-card-title">H1 Trend</div>
+          <div id="sv-h1-trend" class="sv-dir-big sv-none">NONE</div>
+          <div class="sv-meta">
+            <div class="sv-meta-item">EMA50: <span id="sv-h1-ema50">--</span></div>
+            <div class="sv-meta-item">EMA200: <span id="sv-h1-ema200">--</span></div>
+            <div class="sv-meta-item">Supertrend: <span id="sv-h1-st">--</span></div>
+            <div class="sv-meta-item">Uyum: <span id="sv-h1-agree">--</span></div>
+          </div>
+        </div>
+
+        <!-- M15 Structure -->
+        <div class="sv-card">
+          <div class="sv-card-title">M15 Yapısı</div>
+          <div id="sv-m15-struct" class="sv-dir-big sv-none">NONE</div>
+          <div class="sv-meta">
+            <div class="sv-meta-item">Son SH: <span id="sv-m15-sh">--</span></div>
+            <div class="sv-meta-item">Son SL: <span id="sv-m15-sl">--</span></div>
+            <div class="sv-meta-item">Yapı Skoru: <span id="sv-m15-score">0</span></div>
+          </div>
+        </div>
+
+        <!-- ATR Status -->
+        <div class="sv-card">
+          <div class="sv-card-title">ATR Durumu</div>
+          <div class="sv-meta">
+            <div class="sv-meta-item">Mevcut ATR: <span id="sv-atr-cur">--</span></div>
+            <div class="sv-meta-item">Ort. ATR: <span id="sv-atr-avg">--</span></div>
+          </div>
+          <div id="sv-atr-status" style="font-size:14px;font-weight:700;margin-top:8px;color:var(--green)">NORMAL</div>
+          <div class="sv-atr-bar-track">
+            <div id="sv-atr-bar" class="sv-atr-bar-fill" style="width:50%;background:var(--green)"></div>
+          </div>
+        </div>
+
+        <!-- Liquidity Sweep -->
+        <div class="sv-card">
+          <div class="sv-card-title">Likidite Sweep</div>
+          <div class="sv-meta">
+            <div class="sv-meta-item">Tespit: <span id="sv-sweep-det">✗</span></div>
+            <div class="sv-meta-item">Yön: <span id="sv-sweep-dir">--</span></div>
+            <div class="sv-meta-item">Seviye: <span id="sv-sweep-lvl">--</span></div>
+            <div class="sv-meta-item">Skor Katkısı: <span id="sv-sweep-score">0</span></div>
+          </div>
+        </div>
+
+        <!-- Total Score -->
+        <div class="sv-card">
+          <div class="sv-card-title">Toplam Skor</div>
+          <div class="sv-score-wrap">
+            <div id="sv-total-circle" class="sv-score-circle sv-score-red">0</div>
+            <div class="sv-score-items">
+              <div class="sv-score-row">H1 Katkısı <span id="sv-sc-h1">0</span></div>
+              <div class="sv-score-row">M15 Katkısı <span id="sv-sc-m15">0</span></div>
+              <div class="sv-score-row">Sweep Katkısı <span id="sv-sc-sw">0</span></div>
+            </div>
+          </div>
+        </div>
+
+      </div><!-- .sv-cards -->
+
+      <!-- Right: Signal history -->
+      <div class="sv-history-wrap">
+        <div class="sv-history-title">Sinyal Geçmişi (Son 10)</div>
+        <div class="table-wrap" style="border:none;border-radius:0;box-shadow:none">
+          <table>
+            <thead>
+              <tr>
+                <th>Saat</th><th>Yön</th><th>Skor</th><th>İşlem Açıldı</th><th>Neden Açılmadı</th>
+              </tr>
+            </thead>
+            <tbody id="sv-history-body">
+              <tr class="empty-row"><td colspan="5">Sinyal geçmişi yok</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- .sv-bottom -->
+  </div><!-- #tab-strategy -->
 
 </div><!-- #content -->
 
@@ -1747,6 +1934,469 @@ function saveConfig() {
 }
 
 loadConfig();
+
+// ══ STRATEGY VISUALIZER ═════════════════════════════════════════════════════
+(function() {
+'use strict';
+
+var _svData   = null;
+var _svMouseX = -1, _svMouseY = -1;
+var _svCanvas = document.getElementById('sv-canvas');
+var _svWrap   = _svCanvas ? _svCanvas.parentElement : null;
+
+function _svDpr() { return window.devicePixelRatio || 1; }
+
+function _svResize() {
+  if (!_svCanvas || !_svWrap) return;
+  var dpr = _svDpr();
+  var w   = _svWrap.clientWidth;
+  var h   = 400;
+  _svCanvas.width        = w * dpr;
+  _svCanvas.height       = h * dpr;
+  _svCanvas.style.width  = w + 'px';
+  _svCanvas.style.height = h + 'px';
+}
+
+// ── Canvas rendering ─────────────────────────────────────────────────────────
+function renderSvCanvas() {
+  if (!_svCanvas) return;
+  var dpr = _svDpr();
+  var W   = _svCanvas.width;
+  var H   = _svCanvas.height;
+  var ctx = _svCanvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#0d1117';
+  ctx.fillRect(0, 0, W, H);
+
+  var data = _svData;
+  if (!data || !data.candles || data.candles.length === 0) {
+    ctx.fillStyle = '#8b949e';
+    ctx.font = (13 * dpr) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Veri yükleniyor…', W / 2, H / 2);
+    return;
+  }
+
+  var candles   = data.candles;
+  var n         = candles.length;
+  var strat     = data.strategy_status || {};
+  var positions = data.open_positions  || [];
+  var PL = 8 * dpr, PR = 72 * dpr, PT = 12 * dpr, PB = 22 * dpr;
+  var chartW = W - PL - PR;
+  var chartH = H - PT - PB;
+  var cw     = chartW / n;
+
+  // ── Price range ──
+  var minP = Infinity, maxP = -Infinity;
+  candles.forEach(function(c) {
+    minP = Math.min(minP, c.low,  c.ema9, c.ema21, c.ema50, c.ema200);
+    maxP = Math.max(maxP, c.high, c.ema9, c.ema21, c.ema50, c.ema200);
+    if (c.bb_upper != null) maxP = Math.max(maxP, c.bb_upper);
+    if (c.bb_lower != null) minP = Math.min(minP, c.bb_lower);
+  });
+  positions.forEach(function(p) {
+    if (p.entry_price) { maxP = Math.max(maxP, p.entry_price); minP = Math.min(minP, p.entry_price); }
+    if (p.sl) { maxP = Math.max(maxP, p.sl); minP = Math.min(minP, p.sl); }
+    if (p.tp) { maxP = Math.max(maxP, p.tp); minP = Math.min(minP, p.tp); }
+  });
+  var sweep = strat.liquidity_sweep || {};
+  if (sweep.detected && sweep.level) {
+    maxP = Math.max(maxP, sweep.level);
+    minP = Math.min(minP, sweep.level);
+  }
+  var pad = (maxP - minP) * 0.05 || 1;
+  maxP += pad; minP -= pad;
+
+  function toY(p) { return PT + chartH * (1 - (p - minP) / (maxP - minP)); }
+  function toX(i) { return PL + (i + 0.5) * cw; }
+
+  // ── Grid + price axis ──
+  ctx.strokeStyle = '#21262d';
+  ctx.lineWidth   = 1;
+  ctx.font        = (10 * dpr) + 'px sans-serif';
+  ctx.textAlign   = 'left';
+  for (var gi = 0; gi <= 5; gi++) {
+    var gy = PT + (chartH / 5) * gi;
+    ctx.beginPath(); ctx.moveTo(PL, gy); ctx.lineTo(W - PR, gy); ctx.stroke();
+    ctx.fillStyle = '#8b949e';
+    ctx.fillText((maxP - (maxP - minP) * gi / 5).toFixed(2), W - PR + 4, gy + 4);
+  }
+
+  // ── BB bands (purple dashed) ──
+  ctx.setLineDash([4 * dpr, 4 * dpr]);
+  ctx.strokeStyle = '#9b59b6';
+  ctx.lineWidth   = 1;
+  ['bb_upper', 'bb_lower'].forEach(function(key) {
+    ctx.beginPath();
+    var started = false;
+    candles.forEach(function(c, i) {
+      if (c[key] == null) return;
+      var x = toX(i), y = toY(c[key]);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  // ── EMAs ──
+  var emas = [
+    { key: 'ema9',   color: '#58a6ff' },
+    { key: 'ema21',  color: '#ff8c00' },
+    { key: 'ema50',  color: '#ffaa00' },
+    { key: 'ema200', color: '#ffffff' },
+  ];
+  emas.forEach(function(ema) {
+    ctx.strokeStyle = ema.color;
+    ctx.lineWidth   = 1.5 * dpr;
+    ctx.beginPath();
+    var started = false;
+    candles.forEach(function(c, i) {
+      if (!c[ema.key]) return;
+      var x = toX(i), y = toY(c[ema.key]);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+
+  // ── Supertrend ──
+  ctx.lineWidth = 2 * dpr;
+  var prevSX = null, prevSY = null, prevSD = null;
+  candles.forEach(function(c, i) {
+    if (!c.supertrend_val) return;
+    var x = toX(i), y = toY(c.supertrend_val);
+    if (prevSX !== null && prevSD === c.supertrend_dir) {
+      ctx.strokeStyle = c.supertrend_dir === 'BUY' ? '#00ff88' : '#ff4444';
+      ctx.beginPath(); ctx.moveTo(prevSX, prevSY); ctx.lineTo(x, y); ctx.stroke();
+    }
+    prevSX = x; prevSY = y; prevSD = c.supertrend_dir;
+  });
+
+  // ── Candlesticks ──
+  var bodyW = Math.max(1 * dpr, cw * 0.6 - 1);
+  candles.forEach(function(c, i) {
+    var x  = toX(i);
+    var oY = toY(c.open), cY = toY(c.close), hY = toY(c.high), lY = toY(c.low);
+    var bull = c.close >= c.open;
+    var clr  = bull ? '#00ff88' : '#ff4444';
+    ctx.strokeStyle = clr; ctx.lineWidth = 1 * dpr;
+    ctx.beginPath(); ctx.moveTo(x, hY); ctx.lineTo(x, lY); ctx.stroke();
+    ctx.fillStyle = clr;
+    var bTop = Math.min(oY, cY);
+    var bH   = Math.max(1 * dpr, Math.abs(oY - cY));
+    ctx.fillRect(x - bodyW / 2, bTop, bodyW, bH);
+  });
+
+  // ── Swing points ──
+  var cTimes = candles.map(function(c) { return c.time; });
+  function closestIdx(t) {
+    var best = 0, bd = Infinity;
+    for (var i = 0; i < cTimes.length; i++) {
+      var d = Math.abs(cTimes[i] - t);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  var shs = strat.m15_swing_highs || [];
+  var sls = strat.m15_swing_lows  || [];
+
+  // HH-HL / LH-LL dashed lines between swing points
+  if (strat.m15_structure === 'HH_HL' || strat.m15_structure === 'LH_LL') {
+    var lineClr = strat.m15_structure === 'HH_HL' ? '#00ff88' : '#ff4444';
+    ctx.strokeStyle = lineClr; ctx.lineWidth = 1 * dpr;
+    ctx.setLineDash([5 * dpr, 5 * dpr]);
+    if (shs.length >= 2) {
+      ctx.beginPath();
+      shs.forEach(function(sh, j) {
+        var x = toX(closestIdx(sh.time)), y = toY(sh.price);
+        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    if (sls.length >= 2) {
+      ctx.beginPath();
+      sls.forEach(function(sl, j) {
+        var x = toX(closestIdx(sl.time)), y = toY(sl.price);
+        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Swing high markers (red downward triangle)
+  shs.forEach(function(sh) {
+    var x = toX(closestIdx(sh.time)), y = toY(sh.price) - 12 * dpr;
+    ctx.fillStyle = '#ff4444';
+    ctx.beginPath();
+    ctx.moveTo(x, y + 8 * dpr);
+    ctx.lineTo(x - 5 * dpr, y);
+    ctx.lineTo(x + 5 * dpr, y);
+    ctx.closePath(); ctx.fill();
+  });
+
+  // Swing low markers (green upward triangle)
+  sls.forEach(function(sl) {
+    var x = toX(closestIdx(sl.time)), y = toY(sl.price) + 12 * dpr;
+    ctx.fillStyle = '#00ff88';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 8 * dpr);
+    ctx.lineTo(x - 5 * dpr, y);
+    ctx.lineTo(x + 5 * dpr, y);
+    ctx.closePath(); ctx.fill();
+  });
+
+  // ── Liquidity sweep line ──
+  if (sweep.detected && sweep.level) {
+    var swY = toY(sweep.level);
+    ctx.strokeStyle = '#ffaa00'; ctx.lineWidth = 1.5 * dpr;
+    ctx.setLineDash([6 * dpr, 3 * dpr]);
+    ctx.beginPath(); ctx.moveTo(PL, swY); ctx.lineTo(W - PR, swY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffaa00';
+    ctx.font = 'bold ' + (10 * dpr) + 'px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('SWEEP', W - PR - 4, swY - 3);
+  }
+
+  // ── Open positions ──
+  positions.forEach(function(p) {
+    var entClr = p.direction === 'BUY' ? '#00ff88' : '#ff4444';
+    var entY = toY(p.entry_price);
+    ctx.strokeStyle = entClr; ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.moveTo(PL, entY); ctx.lineTo(W - PR, entY); ctx.stroke();
+    if (p.sl) {
+      var slY = toY(p.sl);
+      ctx.strokeStyle = '#ff4444'; ctx.lineWidth = 1 * dpr;
+      ctx.setLineDash([5 * dpr, 3 * dpr]);
+      ctx.beginPath(); ctx.moveTo(PL, slY); ctx.lineTo(W - PR, slY); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (p.tp) {
+      var tpY = toY(p.tp);
+      ctx.strokeStyle = '#00ff88'; ctx.lineWidth = 1 * dpr;
+      ctx.setLineDash([5 * dpr, 3 * dpr]);
+      ctx.beginPath(); ctx.moveTo(PL, tpY); ctx.lineTo(W - PR, tpY); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  });
+
+  // ── Last signal arrow ──
+  var lastSig = strat.signal || 'NONE';
+  if (lastSig !== 'NONE' && n > 0) {
+    var lc = candles[n - 1];
+    var sx = toX(n - 1);
+    if (lastSig === 'BUY') {
+      var ay = toY(lc.low) + 18 * dpr;
+      ctx.fillStyle = '#00ff88';
+      ctx.beginPath();
+      ctx.moveTo(sx, ay - 12 * dpr);
+      ctx.lineTo(sx - 7 * dpr, ay);
+      ctx.lineTo(sx + 7 * dpr, ay);
+      ctx.closePath(); ctx.fill();
+    } else {
+      var ay2 = toY(lc.high) - 18 * dpr;
+      ctx.fillStyle = '#ff4444';
+      ctx.beginPath();
+      ctx.moveTo(sx, ay2 + 12 * dpr);
+      ctx.lineTo(sx - 7 * dpr, ay2);
+      ctx.lineTo(sx + 7 * dpr, ay2);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  // ── Crosshair + tooltip ──
+  if (_svMouseX >= 0) {
+    var mx = _svMouseX * dpr;
+    var my = _svMouseY * dpr;
+    ctx.strokeStyle = 'rgba(139,148,158,.5)';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(mx, PT);    ctx.lineTo(mx, H - PB); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PL, my);    ctx.lineTo(W - PR, my); ctx.stroke();
+    ctx.setLineDash([]);
+
+    var ci = Math.floor((mx - PL) / cw);
+    if (ci >= 0 && ci < n) {
+      var cc = candles[ci];
+      var dt = new Date(cc.time * 1000);
+      var ts = dt.toISOString().slice(11, 16);
+      var tip = document.getElementById('sv-tooltip');
+      if (tip) {
+        tip.innerHTML = '<b>' + ts + '</b><br>'
+          + 'O: ' + cc.open.toFixed(2) + '<br>'
+          + 'H: ' + cc.high.toFixed(2) + '<br>'
+          + 'L: ' + cc.low.toFixed(2)  + '<br>'
+          + 'C: ' + cc.close.toFixed(2) + '<br>'
+          + 'V: ' + (cc.volume || 0);
+        var tipX = _svMouseX + 14;
+        if (tipX + 110 > (_svWrap ? _svWrap.clientWidth : 400)) tipX = _svMouseX - 124;
+        tip.style.left    = tipX + 'px';
+        tip.style.top     = Math.max(0, _svMouseY - 10) + 'px';
+        tip.style.display = 'block';
+      }
+    }
+  }
+}
+
+// ── Status cards ──────────────────────────────────────────────────────────────
+function _svSetText(id, val) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = val;
+}
+
+function updateStrategyCards(s) {
+  if (!s) return;
+
+  // H1 Trend
+  var h1Dir = s.h1_trend || 'NONE';
+  var h1El  = document.getElementById('sv-h1-trend');
+  if (h1El) {
+    h1El.textContent = h1Dir;
+    h1El.className   = 'sv-dir-big ' + (h1Dir === 'BUY' ? 'sv-buy' : h1Dir === 'SELL' ? 'sv-sell' : 'sv-none');
+  }
+  _svSetText('sv-h1-ema50',  s.h1_ema50  != null ? (+s.h1_ema50).toFixed(2)  : '--');
+  _svSetText('sv-h1-ema200', s.h1_ema200 != null ? (+s.h1_ema200).toFixed(2) : '--');
+  _svSetText('sv-h1-st',     s.h1_supertrend_dir || '--');
+  var agree  = h1Dir !== 'NONE' && (s.h1_supertrend_dir === h1Dir);
+  var agEl   = document.getElementById('sv-h1-agree');
+  if (agEl) { agEl.textContent = agree ? '✓' : '✗'; agEl.className = agree ? 'sv-check' : 'sv-cross'; }
+
+  // M15 Structure
+  var m15s  = s.m15_structure || 'NONE';
+  var m15El = document.getElementById('sv-m15-struct');
+  if (m15El) {
+    var m15Lbl = m15s === 'HH_HL' ? 'HH-HL' : m15s === 'LH_LL' ? 'LH-LL' : 'NONE';
+    m15El.textContent = m15Lbl;
+    m15El.className   = 'sv-dir-big ' + (m15s === 'HH_HL' ? 'sv-buy' : m15s === 'LH_LL' ? 'sv-sell' : 'sv-none');
+  }
+  var shs2 = s.m15_swing_highs || [];
+  var sls2 = s.m15_swing_lows  || [];
+  _svSetText('sv-m15-sh',    shs2.length ? (+shs2[shs2.length - 1].price).toFixed(2) : '--');
+  _svSetText('sv-m15-sl',    sls2.length ? (+sls2[sls2.length - 1].price).toFixed(2) : '--');
+  _svSetText('sv-m15-score', m15s !== 'NONE' ? '+15' : '0');
+
+  // ATR Status
+  var atrSt  = s.atr_status || 'NORMAL';
+  var atrEl  = document.getElementById('sv-atr-status');
+  var atrLbl = atrSt === 'HIGH' ? 'YÜKSEK-HABER' : atrSt === 'LOW' ? 'DÜŞÜK-SIKIŞ' : 'NORMAL';
+  if (atrEl) {
+    atrEl.textContent  = atrLbl;
+    atrEl.style.color  = atrSt === 'HIGH' ? 'var(--red)' : atrSt === 'LOW' ? 'var(--yellow)' : 'var(--green)';
+  }
+  var avgAtr = _svData && _svData.avg_atr ? +_svData.avg_atr : 0;
+  var curAtr = (_svData && _svData.candles && _svData.candles.length)
+    ? +(_svData.candles[_svData.candles.length - 1].atr || 0) : 0;
+  _svSetText('sv-atr-cur', curAtr.toFixed(4));
+  _svSetText('sv-atr-avg', avgAtr.toFixed(4));
+  var atrRatio = avgAtr > 0 ? Math.min(200, (curAtr / avgAtr) * 100) : 50;
+  var atrBar   = document.getElementById('sv-atr-bar');
+  if (atrBar) {
+    atrBar.style.width      = atrRatio + '%';
+    atrBar.style.background = atrSt === 'HIGH' ? 'var(--red)' : atrSt === 'LOW' ? 'var(--yellow)' : 'var(--green)';
+  }
+
+  // Liquidity Sweep
+  var sw    = s.liquidity_sweep || {};
+  var swDet = document.getElementById('sv-sweep-det');
+  if (swDet) { swDet.textContent = sw.detected ? '✓' : '✗'; swDet.className = sw.detected ? 'sv-check' : 'sv-cross'; }
+  _svSetText('sv-sweep-dir',   sw.direction ? (sw.direction === 'BULL' ? 'BULLISH' : 'BEARISH') : '--');
+  _svSetText('sv-sweep-lvl',   sw.level != null ? (+sw.level).toFixed(2) : '--');
+  _svSetText('sv-sweep-score', sw.detected ? '+20' : '0');
+
+  // Total Score
+  var total     = Math.round(+(s.current_score || 0));
+  var h1Contrib = h1Dir !== 'NONE' ? 40 : 0;
+  var m15Cont   = m15s  !== 'NONE' ? 15 : 0;
+  var swCont    = sw.detected      ? 20 : 0;
+  var circEl    = document.getElementById('sv-total-circle');
+  if (circEl) {
+    circEl.textContent = total;
+    circEl.className   = 'sv-score-circle '
+      + (total >= 71 ? 'sv-score-green' : total >= 41 ? 'sv-score-yellow' : 'sv-score-red');
+  }
+  _svSetText('sv-sc-h1',  h1Contrib);
+  _svSetText('sv-sc-m15', m15Cont);
+  _svSetText('sv-sc-sw',  swCont);
+}
+
+// ── Signal history table ──────────────────────────────────────────────────────
+function updateSignalHistory(history) {
+  var tbody = document.getElementById('sv-history-body');
+  if (!tbody) return;
+  if (!history || history.length === 0) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">Sinyal geçmişi yok</td></tr>';
+    return;
+  }
+  var rows = '';
+  history.forEach(function(sig) {
+    var dir    = (sig.direction || '').toUpperCase();
+    var dirCls = dir === 'BUY' ? 'tag-buy' : 'tag-sell';
+    var score  = sig.score != null ? (+sig.score).toFixed(0) : '--';
+    var exec   = sig.executed;
+    var reason = String(sig.reason || '');
+    var rowCls = exec ? 'row-sig-exec' : (reason ? 'row-sig-reject' : 'row-sig-skip');
+    var execTxt = exec ? '✓ Açıldı' : '✗';
+    var dt = String(sig.time || '');
+    if (dt.length > 16) dt = dt.slice(0, 16).replace('T', ' ');
+    rows += '<tr class="' + rowCls + '">'
+      + '<td>' + dt + '</td>'
+      + '<td class="' + dirCls + '">' + dir + '</td>'
+      + '<td>' + score + '</td>'
+      + '<td>' + execTxt + '</td>'
+      + '<td style="max-width:140px;overflow:hidden;text-overflow:ellipsis" title="' + reason + '">' + reason + '</td>'
+      + '</tr>';
+  });
+  tbody.innerHTML = rows;
+}
+
+// ── Fetch & poll ──────────────────────────────────────────────────────────────
+function fetchStrategyVisual() {
+  var tab = document.getElementById('tab-strategy');
+  if (!tab || !tab.classList.contains('active')) return;
+  fetch('/strategy_visual')
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      _svData = data;
+      updateStrategyCards(data.strategy_status || {});
+      updateSignalHistory(data.signal_history  || []);
+      _svResize();
+      renderSvCanvas();
+    })
+    .catch(function(e) { console.error('[StrategyViz]', e); });
+}
+
+setInterval(fetchStrategyVisual, 3000);
+
+document.querySelectorAll('.nav-tab').forEach(function(tab) {
+  tab.addEventListener('click', function() {
+    if (tab.dataset.tab === 'strategy') {
+      setTimeout(function() { _svResize(); fetchStrategyVisual(); }, 50);
+    }
+  });
+});
+
+if (_svCanvas) {
+  _svCanvas.addEventListener('mousemove', function(e) {
+    var rect = _svCanvas.getBoundingClientRect();
+    _svMouseX = e.clientX - rect.left;
+    _svMouseY = e.clientY - rect.top;
+    if (_svData) renderSvCanvas();
+  });
+  _svCanvas.addEventListener('mouseleave', function() {
+    _svMouseX = -1;
+    var tip = document.getElementById('sv-tooltip');
+    if (tip) tip.style.display = 'none';
+    if (_svData) renderSvCanvas();
+  });
+}
+
+window.addEventListener('resize', function() {
+  var tab = document.getElementById('tab-strategy');
+  if (tab && tab.classList.contains('active')) { _svResize(); renderSvCanvas(); }
+});
+
+})(); // end strategy visualizer
 </script>
 </body>
 </html>

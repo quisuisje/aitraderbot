@@ -367,6 +367,8 @@ class GoldStrategy:
         self.atr_max_multiplier = float(vf.get("atr_max_multiplier", 2.0))
         self.atr_min_multiplier = float(vf.get("atr_min_multiplier", 0.5))
 
+        self.liquidity_sweep_enabled = bool(strat.get("liquidity_sweep_enabled", True))
+
     def reload_config(self, config: dict):
         """Hot-reload all strategy parameters without restarting."""
         self.config = config or {}
@@ -381,6 +383,8 @@ class GoldStrategy:
                 df_h1: Optional[pd.DataFrame] = None,
                 df_m1: Optional[pd.DataFrame] = None,
                 df_m15: Optional[pd.DataFrame] = None,   # kept for signature compat
+                df_d1: Optional[pd.DataFrame] = None,
+                df_h4: Optional[pd.DataFrame] = None,
                 spread: float = 0.0,
                 mt5_atr: float = 0.0) -> SignalResult:
         """
@@ -405,6 +409,7 @@ class GoldStrategy:
 
             return self._analyze_inner(
                 df_m5=df_m5, df_h1=df_h1, df_m1=df_m1, df_m15=df_m15,
+                df_d1=df_d1, df_h4=df_h4,
                 spread=spread, mt5_atr=mt5_atr,
             )
         except Exception as exc:
@@ -421,6 +426,8 @@ class GoldStrategy:
                      df_m5: pd.DataFrame,
                      df_h1: Optional[pd.DataFrame] = None,
                      df_m15: Optional[pd.DataFrame] = None,
+                     df_d1: Optional[pd.DataFrame] = None,
+                     df_h4: Optional[pd.DataFrame] = None,
                      spread: float = 0.0,
                      mt5_atr: float = 0.0) -> Optional[Dict[str, Any]]:
         """
@@ -563,6 +570,9 @@ class GoldStrategy:
                 "m15_score": m15_score,
                 "m5_score":  m5_score,
                 "m5_details": m5_details,
+                "df_d1":     df_d1,
+                "df_h4":     df_h4,
+                "df_m5":     df_m5,
                 "timestamp": datetime.now(),
             }
             log.info(
@@ -578,7 +588,10 @@ class GoldStrategy:
             return None
 
     def analyze_fast(self,
-                     df_m1: Optional[pd.DataFrame]) -> SignalResult:
+                     df_m1: Optional[pd.DataFrame],
+                     df_m5: Optional[pd.DataFrame] = None,
+                     df_d1: Optional[pd.DataFrame] = None,
+                     df_h4: Optional[pd.DataFrame] = None) -> SignalResult:
         """
         M1 hızlı tetik kontrolü (her M1 kapanışında veya tick'te çağrılır).
 
@@ -759,10 +772,25 @@ class GoldStrategy:
             "cache_ts":     str(cache.get("timestamp", "")),
         })
 
+        # --- Likidite sweep tespiti — +20 sinyal skoru ---
+        _df_m5 = df_m5 if df_m5 is not None else cache.get("df_m5")
+        _df_d1 = df_d1 if df_d1 is not None else cache.get("df_d1")
+        _df_h4 = df_h4 if df_h4 is not None else cache.get("df_h4")
+        if _df_m5 is not None:
+            sweep_detected, sweep_msg = self._detect_liquidity_sweep(
+                _df_d1, _df_h4, _df_m5, trend
+            )
+            if sweep_detected:
+                log.info(f"[LiquiditySweep] {sweep_msg}")
+                result.total_score = round(result.total_score + 20.0, 2)
+                result.strength    = min(result.strength + 20.0, 150.0)
+                result.active_signals.append("Liquidity_Sweep")
+                result.details["liquidity_sweep"] = sweep_msg
+
         log.info(
             f"[analyze_fast] SİNYAL: {trend} | "
             f"entry={result.entry_price:.2f} SL={result.sl_price:.2f} "
-            f"TP={result.tp_price:.2f} | score={total_score:.1f}"
+            f"TP={result.tp_price:.2f} | score={result.total_score:.1f}"
         )
         return result
 
@@ -771,6 +799,8 @@ class GoldStrategy:
                        df_h1=None,
                        df_m1=None,
                        df_m15=None,
+                       df_d1=None,
+                       df_h4=None,
                        spread: float = 0.0,
                        mt5_atr: float = 0.0) -> SignalResult:
         """Internal implementation — called by analyze() which handles all exceptions."""
@@ -992,6 +1022,17 @@ class GoldStrategy:
             # total_score TF toplamı ile sabit; BB squeeze bonus strength'e eklenir
             result.active_signals.append("BB_Squeeze_Expansion_Bonus")
             log.info("[BB] Squeeze genişlemesi bonusu uygulandı (strength +15 puan)")
+
+        # ------------------------------------------------------------------
+        # Likidite sweep tespiti — +20 sinyal skoru bonusu
+        # ------------------------------------------------------------------
+        sweep_detected, sweep_msg = self._detect_liquidity_sweep(df_d1, df_h4, df_m5, direction)
+        if sweep_detected:
+            log.info(f"[LiquiditySweep] {sweep_msg}")
+            result.total_score = round(result.total_score + 20.0, 2)
+            result.strength    = min(result.strength + 20.0, 150.0)
+            result.active_signals.append("Liquidity_Sweep")
+            result.details["liquidity_sweep"] = sweep_msg
 
         log.info(
             f"[Signal] {direction} | "
@@ -1307,6 +1348,86 @@ class GoldStrategy:
         if start_min < end_min:
             return start_min <= cur_min < end_min
         return cur_min >= start_min or cur_min < end_min
+
+    # ------------------------------------------------------------------
+    # Liquidity sweep detection
+    # ------------------------------------------------------------------
+
+    def _detect_liquidity_sweep(
+        self,
+        df_d1: Optional[pd.DataFrame],
+        df_h4: Optional[pd.DataFrame],
+        df_m5: pd.DataFrame,
+        direction: str,
+    ) -> Tuple[bool, str]:
+        """
+        Likidite sweep tespiti.
+
+        D1 önceki günün high/low ve H4 önceki periyot high/low seviyelerini hesaplar.
+        Son 3 M5 mumunda bu seviyelerin aşılıp geri dönülüp dönülmediğini kontrol eder.
+
+        Bullish sweep: fiyat önceki günün/H4 low'unun altına inip geri döndü → BUY güçlenir
+        Bearish sweep: fiyat önceki günün/H4 high'ının üstüne çıkıp geri döndü → SELL güçlenir
+
+        Returns:
+            (sweep_detected, log_message)
+        """
+        if not self.liquidity_sweep_enabled:
+            return False, ""
+
+        if df_m5 is None or len(df_m5) < 3:
+            return False, "Yetersiz M5 verisi — sweep kontrolü atlandı"
+
+        # D1: önceki günün high/low
+        prev_day_high: Optional[float] = None
+        prev_day_low:  Optional[float] = None
+        if df_d1 is not None and len(df_d1) >= 2:
+            prev_day_high = float(df_d1["high"].iloc[-2])
+            prev_day_low  = float(df_d1["low"].iloc[-2])
+
+        # H4: önceki 4 saatin high/low
+        prev_h4_high: Optional[float] = None
+        prev_h4_low:  Optional[float] = None
+        if df_h4 is not None and len(df_h4) >= 2:
+            prev_h4_high = float(df_h4["high"].iloc[-2])
+            prev_h4_low  = float(df_h4["low"].iloc[-2])
+
+        if prev_day_high is None and prev_h4_high is None:
+            return False, "D1/H4 verisi yok — sweep kontrolü atlandı"
+
+        # Son 3 M5 mumu
+        last_3 = df_m5.tail(3)
+        current_close = float(df_m5["close"].iloc[-1])
+
+        levels_low  = [("D1", prev_day_low),  ("H4", prev_h4_low)]
+        levels_high = [("D1", prev_day_high), ("H4", prev_h4_high)]
+
+        if direction == "BUY":
+            # Bullish sweep: son 3 M5 low'u prev_low'un altına indi, kapanış tekrar üstünde
+            sweep_low = float(last_3["low"].min())
+            for level_name, prev_low in levels_low:
+                if prev_low is None or np.isnan(prev_low):
+                    continue
+                if sweep_low < prev_low and current_close > prev_low:
+                    msg = (
+                        f"Likidite sweep tespit edildi: BULLISH "
+                        f"prev_low={prev_low:.5f} sweep_low={sweep_low:.5f} ({level_name})"
+                    )
+                    return True, msg
+        else:  # SELL
+            # Bearish sweep: son 3 M5 high'ı prev_high'ın üstüne çıktı, kapanış tekrar altında
+            sweep_high = float(last_3["high"].max())
+            for level_name, prev_high in levels_high:
+                if prev_high is None or np.isnan(prev_high):
+                    continue
+                if sweep_high > prev_high and current_close < prev_high:
+                    msg = (
+                        f"Likidite sweep tespit edildi: BEARISH "
+                        f"prev_high={prev_high:.5f} sweep_high={sweep_high:.5f} ({level_name})"
+                    )
+                    return True, msg
+
+        return False, "Likidite sweep tespit edilmedi"
 
     # ------------------------------------------------------------------
     # Step 2 helpers

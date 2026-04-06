@@ -73,7 +73,8 @@
       "enabled": true,
       "lookback": 20
     },
-    "volume_spike_multiplier": 1.5
+    "volume_spike_multiplier": 1.5,
+    "liquidity_sweep_enabled": true
   },
   "risk": {
     "max_positions": 3,

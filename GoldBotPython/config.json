@@ -19,6 +19,7 @@
     "trend_timeframe": "H1",
     "min_signals_required": 2,
     "signal_score_threshold": 35,
+    "min_score": 75,
     "scalping_mode": true,
     "max_sl_pips": 30,
     "min_rr": 2.0,

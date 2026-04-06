@@ -3,8 +3,12 @@ Trend-Follow + Momentum Strategy for GoldBotPython.
 
 3-Step Entry Logic:
   Step 1 — H1 Trend (hard filter):
-      EMA50 hesapla; fiyat üzerindeyse BUY, altındaysa SELL.
-      Belirlenen yönün dışında KESİNLİKLE işlem açılmaz.
+      H1 Supertrend birincil yön belirleyicidir.
+      H1 Supertrend BUY → sadece BUY işlem açılır.
+      H1 Supertrend SELL → sadece SELL işlem açılır.
+      EMA50 ve EMA200 bonus puan kaynağıdır (zorunlu filtre değil).
+      Supertrend NONE veya hesaplanamadıysa EMA50'ye dönülür.
+      Skor: Supertrend +25, EMA50 aynı yönde +5, EMA200 aynı yönde +5 (maks. 35).
 
   Step 2 — M5 Entry Conditions:
       Core (zorunlu): RSI + EMA çaprazı her ikisi de geçmeli (2/4 minimum)
@@ -397,6 +401,7 @@ class GoldStrategy:
 
         self.liquidity_sweep_enabled = bool(strat.get("liquidity_sweep_enabled", True))
         self.min_score = float(strat.get("min_score", 60.0))
+        self.cooldown_seconds = float(strat.get("cooldown_seconds", 30.0))
 
     def reload_config(self, config: dict):
         """Hot-reload all strategy parameters without restarting."""
@@ -745,18 +750,18 @@ class GoldStrategy:
             result.strength = result.total_score
             return result
 
-        # --- 30 saniyelik cooldown ---
+        # --- Cooldown kontrolü ---
         now = datetime.now()
         if self._last_signal_time is not None:
             elapsed = (now - self._last_signal_time).total_seconds()
-            if elapsed < 30:
-                remaining = 30 - elapsed
+            if elapsed < self.cooldown_seconds:
+                remaining = self.cooldown_seconds - elapsed
                 log.info(
                     f"[analyze_fast] Cooldown aktif — son sinyalden {elapsed:.1f}s geçti, "
                     f"{remaining:.1f}s daha bekleniyor"
                 )
                 result.details["filter_reason"] = (
-                    f"Cooldown: {remaining:.1f}s kaldı (30s limit)"
+                    f"Cooldown: {remaining:.1f}s kaldı ({self.cooldown_seconds:.0f}s limit)"
                 )
                 result.total_score = cache.get("score", 0.0)
                 result.strength = result.total_score
@@ -1158,20 +1163,22 @@ class GoldStrategy:
 
     def _h1_trend(self, df_h1: Optional[pd.DataFrame]) -> Tuple[Optional[str], float, bool]:
         """
-        H1 trend filter — EMA50 zorunlu, EMA200 + Supertrend opsiyonel.
+        H1 trend filter — Supertrend birincil yön belirleyici, EMA50 + EMA200 bonus puan.
 
         H1 Ana Trend Skoru (maks. 35 puan):
-            Fiyat EMA50 yönünde  : +15
-            Fiyat EMA200 yönünde : +10
-            Supertrend aynı yönde: +10
+            Supertrend BUY veya SELL : +25 (ana yön belirleyici)
+            EMA50 aynı yönde         : +5 bonus
+            EMA200 aynı yönde        : +5 bonus
 
-        BUY  koşulları: price > EMA50  (+ EMA200 ve Supertrend mevcut ise)
-        SELL koşulları: price < EMA50  (+ EMA200 ve Supertrend mevcut ise)
+        BUY  koşulları: H1 Supertrend = BUY
+        SELL koşulları: H1 Supertrend = SELL
+        Fallback: Supertrend NONE veya hesaplanamadıysa EMA50'ye dön.
 
         Returns:
-            (trend, h1_score) where:
+            (trend, h1_score, h1_strong) where:
             trend    = 'BUY' | 'SELL' | None
             h1_score = 0-35 puan
+            h1_strong = True when EMA50 confirms Supertrend direction
         """
         if df_h1 is None or len(df_h1) == 0:
             try:
@@ -1182,112 +1189,106 @@ class GoldStrategy:
             return None, 0.0, False
 
         n_bars = len(df_h1)
-        min_ema50 = self.ema_trend + 5   # EMA50 için ~55 bar
+        min_ema50  = self.ema_trend + 5   # EMA50 için ~55 bar
         min_ema200 = 200
-        min_st = 30                       # Supertrend(10) için ~30 bar
+        min_st     = 30                   # Supertrend(10) için ~30 bar
 
-        if n_bars < min_ema50:
+        close = df_h1["close"]
+        price = float(close.iloc[-1])
+
+        log.info(
+            f"H1 veri sayısı: {n_bars}, EMA50 için {min_ema50} lazım, "
+            f"EMA200 için {min_ema200} lazım, Supertrend için {min_st} lazım"
+        )
+
+        # --- EMA50 hesapla (fallback + bonus için) ---
+        e50 = float("nan")
+        if n_bars >= min_ema50:
+            ema50_val = float(_ema(close, self.ema_trend).iloc[-1])
+            if not np.isnan(ema50_val):
+                e50 = ema50_val
+        e50_str = f"{e50:.2f}" if not np.isnan(e50) else "N/A"
+
+        # --- EMA200 hesapla (bonus için) ---
+        e200 = float("nan")
+        if n_bars >= min_ema200:
+            ema200_val = float(_ema(close, 200).iloc[-1])
+            if not np.isnan(ema200_val):
+                e200 = ema200_val
+            else:
+                log.info(f"[H1] EMA200 NaN — bonus atlandı")
+        else:
+            log.info(f"[H1] EMA200 atlandı — veri sayısı {n_bars} < {min_ema200}")
+        e200_str = f"{e200:.2f}" if not np.isnan(e200) else "N/A"
+
+        # --- Supertrend hesapla (ana yön belirleyici) ---
+        st_val = "NONE"
+        if n_bars >= min_st:
+            try:
+                st_series = _supertrend(df_h1, period=10, multiplier=3.0)
+                st_val = str(st_series.iloc[-1])   # "BUY" or "SELL"
+            except Exception as exc:
+                log.warning(f"[H1] Supertrend hesaplama hatası: {exc}")
+                st_val = "NONE"
+        else:
+            log.info(f"[H1] Supertrend atlandı — veri sayısı {n_bars} < {min_st}")
+
+        # ------------------------------------------------------------------
+        # Ana yön: Supertrend (BUY/SELL) → +25 puan
+        # ------------------------------------------------------------------
+        if st_val in ("BUY", "SELL"):
+            trend    = st_val
+            h1_score = 25.0
+            h1_strong = False
+
+            # EMA50 bonus: +5 puan (EMA50 zorunlu değil, sadece bonus)
+            if not np.isnan(e50):
+                above_ema50 = price > e50
+                if (trend == "BUY" and above_ema50) or (trend == "SELL" and not above_ema50):
+                    h1_score += 5.0
+                    h1_strong = True
+                    log.debug(f"[H1] EMA50 yönü uygun ({trend}) → +5 bonus")
+
+            # EMA200 bonus: +5 puan
+            if not np.isnan(e200):
+                above_ema200 = price > e200
+                if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
+                    h1_score += 5.0
+                    log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus")
+
+            log.info(
+                f"[H1] Supertrend={st_val} trend={trend} EMA50={e50_str} EMA200={e200_str} "
+                f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong}"
+            )
+            return trend, h1_score, h1_strong
+
+        # ------------------------------------------------------------------
+        # Fallback: Supertrend NONE → EMA50'ye dön
+        # ------------------------------------------------------------------
+        log.info(f"[H1] Supertrend={st_val} — EMA50 fallback devrede")
+
+        if np.isnan(e50):
             log.warning(
                 f"H1 veri sayısı: {n_bars}, EMA50 için {min_ema50} lazım — trend belirlenemiyor"
             )
             return None, 0.0, False
 
-        log.info(
-            f"H1 veri sayısı: {n_bars}, EMA200 için {min_ema200} lazım, "
-            f"Supertrend için {min_st} lazım"
-        )
-
-        close = df_h1["close"]
-        ema50 = _ema(close, self.ema_trend)       # EMA50 (self.ema_trend = 50)
-
-        price = float(close.iloc[-1])
-        e50   = float(ema50.iloc[-1])
-
-        if np.isnan(e50):
-            log.warning("[H1] EMA50 NaN — trend belirlenemiyor")
-            return None, 0.0, False
-
         above_ema50 = price > e50
+        trend       = "BUY" if above_ema50 else "SELL"
+        h1_score    = 15.0   # EMA50 fallback puanı (Supertrend'den daha az)
+        h1_strong   = False
 
-        # EMA200 — opsiyonel, yeterli veri varsa hesapla
-        use_ema200 = n_bars >= min_ema200
-        if use_ema200:
-            ema200 = _ema(close, 200)
-            e200   = float(ema200.iloc[-1])
-            if np.isnan(e200):
-                use_ema200 = False
-                e200 = float("nan")
-        else:
-            e200 = float("nan")
-            log.info(f"[H1] EMA200 atlandı — veri sayısı {n_bars} < {min_ema200}")
-
-        # Supertrend — opsiyonel, yeterli veri varsa hesapla
-        use_st = n_bars >= min_st
-        if use_st:
-            st_series = _supertrend(df_h1, period=10, multiplier=3.0)
-            st_val    = str(st_series.iloc[-1])   # "BUY" or "SELL"
-        else:
-            st_val = "N/A"
-            log.info(f"[H1] Supertrend atlandı — veri sayısı {n_bars} < {min_st}")
-
-        # Skor hesapla (sadece kullanılabilen göstergelerle)
-        conditions_buy  = [above_ema50]
-        conditions_sell = [not above_ema50]
-        total_indicators = 1
-
-        if use_ema200:
-            above_ema200 = price > e200
-            conditions_buy.append(above_ema200)
-            conditions_sell.append(not above_ema200)
-            total_indicators += 1
-
-        if use_st:
-            st_buy = st_val == "BUY"
-            conditions_buy.append(st_buy)
-            conditions_sell.append(not st_buy)
-            total_indicators += 1
-
-        buy_score  = sum(conditions_buy)
-        sell_score = sum(conditions_sell)
-
-        e200_str = f"{e200:.2f}" if use_ema200 else "N/A"
-        log.info(
-            f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-            f"price={price:.2f} → buy_score={buy_score}/{total_indicators} "
-            f"sell_score={sell_score}/{total_indicators}"
-        )
-
-        if buy_score >= sell_score and above_ema50:
-            trend = "BUY"
-        elif sell_score > buy_score and not above_ema50:
-            trend = "SELL"
-        else:
-            log.info(
-                f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-                f"trend=NONE (göstergeler çelişiyor)"
-            )
-            return None, 0.0, False
-
-        # H1 skoru: bileşen bazlı (maks. 35 puan)
-        h1_score = 15.0  # EMA50 yönünde: her zaman +15 (trend belirlendiğinde)
-        h1_strong = False  # EMA50 + EMA200 ikisi de aynı yönde
-        if use_ema200 and not np.isnan(e200):
+        # EMA200 bonus (fallback modunda da hesaplanır)
+        if not np.isnan(e200):
             above_ema200 = price > e200
             if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
-                h1_score += 10.0
+                h1_score += 5.0
                 h1_strong = True
-                log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +10, güçlü trend")
-        if use_st:
-            st_buy = st_val == "BUY"
-            if (trend == "BUY" and st_buy) or (trend == "SELL" and not st_buy):
-                h1_score += 10.0
-                log.debug(f"[H1] Supertrend yönü uygun ({trend}) → +10")
-            else:
-                log.info(f"[H1] Supertrend yönü ZIT ({trend}) — puan kesilmez, sadece bilgi")
+                log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus (EMA50 fallback)")
 
         log.info(
-            f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-            f"trend={trend} h1_score={h1_score:.0f}/35 h1_strong={h1_strong}"
+            f"[H1] Supertrend=NONE trend={trend} EMA50={e50_str} EMA200={e200_str} "
+            f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong} (EMA50 fallback)"
         )
         return trend, h1_score, h1_strong
 

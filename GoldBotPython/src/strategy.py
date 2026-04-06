@@ -368,6 +368,7 @@ class GoldStrategy:
         self.atr_min_multiplier = float(vf.get("atr_min_multiplier", 0.5))
 
         self.liquidity_sweep_enabled = bool(strat.get("liquidity_sweep_enabled", True))
+        self.min_score = float(strat.get("min_score", 75.0))
 
     def reload_config(self, config: dict):
         """Hot-reload all strategy parameters without restarting."""
@@ -485,7 +486,7 @@ class GoldStrategy:
                 return None
 
             # --- Step 1: H1 trend ---
-            h1_trend, h1_rsi_bonus = self._h1_trend(df_h1)
+            h1_trend, h1_score = self._h1_trend(df_h1)
             if h1_trend is None:
                 n = len(df_h1) if df_h1 is not None else 0
                 log.info(
@@ -496,9 +497,8 @@ class GoldStrategy:
                 self._h1m5_cache = None
                 return None
 
-            log.info(f"[analyze_slow/Step1] H1 trend = {h1_trend}, RSI bonus={h1_rsi_bonus:+.0f}")
+            log.info(f"[analyze_slow/Step1] H1 trend = {h1_trend}, h1_score={h1_score:.0f}/35")
 
-            h1_score = 30.0 + h1_rsi_bonus
             self._prev_tf_scores["H1"] = h1_score
 
             m15_score = 0.0
@@ -517,14 +517,13 @@ class GoldStrategy:
 
             # --- Step 2: M5 conditions ---
             m5_ok, _, m5_details = self._m5_conditions(df_m5, h1_trend)
-            m5_pass_count = m5_details.get("m5_main_pass_count", 0)
-            m5_score = m5_pass_count * 5.0
+            m5_score = m5_details.get("m5_score", 0.0)  # maks. 25
 
             self._prev_tf_scores["M5"] = m5_score
 
             log.info(
                 f"[analyze_slow/Step2] M5 {'PASS' if m5_ok else 'FAIL'} "
-                f"score={m5_score:.1f}/20"
+                f"score={m5_score:.1f}/25"
             )
 
             # --- SL/TP (sadece m5_ok ise anlamlı) ---
@@ -777,7 +776,7 @@ class GoldStrategy:
             "cache_ts":     str(cache.get("timestamp", "")),
         })
 
-        # --- Likidite sweep tespiti — +20 sinyal skoru ---
+        # --- Ekstra Bonus: Likidite sweep tespiti → +10 puan ---
         _df_m5 = df_m5 if df_m5 is not None else cache.get("df_m5")
         _df_d1 = df_d1 if df_d1 is not None else cache.get("df_d1")
         _df_h4 = df_h4 if df_h4 is not None else cache.get("df_h4")
@@ -787,10 +786,44 @@ class GoldStrategy:
             )
             if sweep_detected:
                 log.info(f"[LiquiditySweep] {sweep_msg}")
-                result.total_score = round(result.total_score + 20.0, 2)
-                result.strength    = min(result.strength + 20.0, 150.0)
+                result.total_score = round(result.total_score + 10.0, 2)
+                result.strength    = min(result.strength + 10.0, 150.0)
                 result.active_signals.append("Liquidity_Sweep")
                 result.details["liquidity_sweep"] = sweep_msg
+
+            # --- Ekstra Bonus: ATR normal aralıkta (0.5x – 1.5x ort.) → +5 puan ---
+            try:
+                _atr_series = _atr(_df_m5, self.atr_period)
+                _cur_atr = cache.get("atr", 0.0)
+                _ATR_BONUS_LOOKBACK = 20
+                if _cur_atr > 0 and len(_atr_series) >= _ATR_BONUS_LOOKBACK:
+                    _avg_atr = float(_atr_series.iloc[-_ATR_BONUS_LOOKBACK:].mean())
+                    if _avg_atr > 0 and not np.isnan(_avg_atr):
+                        _atr_ratio = _cur_atr / _avg_atr
+                        if 0.5 <= _atr_ratio <= 1.5:
+                            result.total_score = round(result.total_score + 5.0, 2)
+                            result.strength    = min(result.strength + 5.0, 150.0)
+                            result.active_signals.append("ATR_Normal_Range")
+                            log.info(
+                                f"[ATR] Normal aralık bonusu: ATR/ort={_atr_ratio:.2f} → +5 puan"
+                            )
+            except Exception as _exc:
+                log.debug(f"[analyze_fast] ATR bonus hesaplama hatası: {_exc}")
+
+        # --- Skor eşik kontrolü ---
+        if result.total_score < self.min_score:
+            log.info(
+                f"[Score] Skor yetersiz: {result.total_score:.1f} < {self.min_score:.0f} "
+                f"— işlem açılmıyor"
+            )
+            result.direction = None
+            result.details["filter_reason"] = (
+                f"Skor yetersiz ({result.total_score:.1f} < {self.min_score:.0f})"
+            )
+            return result
+
+        if result.total_score >= 85.0:
+            log.info(f"[Score] GÜÇLÜ SİNYAL: skor={result.total_score:.1f}")
 
         log.info(
             f"[analyze_fast] SİNYAL: {trend} | "
@@ -873,7 +906,7 @@ class GoldStrategy:
         # ------------------------------------------------------------------
         # STEP 1 — H1 Trend hard filter (EMA50 position only)
         # ------------------------------------------------------------------
-        h1_trend, h1_rsi_bonus = self._h1_trend(df_h1)
+        h1_trend, h1_score = self._h1_trend(df_h1)
         if h1_trend is None:
             n = len(df_h1) if df_h1 is not None else 0
             log.info(
@@ -888,10 +921,8 @@ class GoldStrategy:
             result.timeframe_scores = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
             return result
 
-        log.info(f"[Step1] H1 trend = {h1_trend} (EMA50 pozisyonu onaylandı, RSI bonus={h1_rsi_bonus:+.0f})")
+        log.info(f"[Step1] H1 trend = {h1_trend}, h1_score={h1_score:.0f}/35")
 
-        # H1 skoru: EMA50 baz 30 puan + RSI bonus = maks. 40
-        h1_score = 30.0 + h1_rsi_bonus
         result.h1_score = h1_score
         self._prev_tf_scores["H1"] = h1_score
         result.details["h1_trend"] = h1_trend
@@ -937,8 +968,7 @@ class GoldStrategy:
             else:
                 log.info("[Step2] M5 conditions FAIL ✗ — nedenler belirlenemedi")
 
-        m5_pass_count = m5_details.get("m5_main_pass_count", 0)
-        m5_score = m5_pass_count * 5.0  # maks. 20 (4 koşul × 5 puan)
+        m5_score = m5_details.get("m5_score", 0.0)  # maks. 25
         result.m5_score = m5_score
         self._prev_tf_scores["M5"] = m5_score
         result.timeframe_scores = {
@@ -1020,7 +1050,7 @@ class GoldStrategy:
             tp2_price = current_price - tp2_dist
 
         result.direction    = direction
-        result.total_score  = h1_score + m15_score + m5_score + m1_score  # maks. 100
+        result.total_score  = h1_score + m15_score + m5_score + m1_score  # maks. 95 + bonus
         result.strength     = result.total_score
         result.sl_distance  = round(sl_dist, 5)
         result.tp_distance  = round(tp_dist, 5)
@@ -1034,13 +1064,6 @@ class GoldStrategy:
             "tp_dist": round(tp_dist, 5),
             "rr":      round(tp_dist / max(sl_dist, 1e-9), 2),
         })
-
-        # ------------------------------------------------------------------
-        # H1 RSI bonus: h1_score'a zaten dahil (30 baz + 10 bonus = maks. 40)
-        # ------------------------------------------------------------------
-        if h1_rsi_bonus > 0:
-            result.active_signals.append("H1_RSI_Bonus")
-            log.info(f"[H1] RSI bonus h1_score'a dahil ({h1_rsi_bonus:+.0f} puan) — h1_score={h1_score:.1f}/40")
 
         # ------------------------------------------------------------------
         # Session boost: London/NY kesişimi 15:30–19:00 TSİ → +50% sinyal gücü
@@ -1063,23 +1086,57 @@ class GoldStrategy:
             log.info("[BB] Squeeze genişlemesi bonusu uygulandı (strength +15 puan)")
 
         # ------------------------------------------------------------------
-        # Likidite sweep tespiti — +20 sinyal skoru bonusu
+        # Ekstra Bonus: Likidite sweep tespiti → +10 puan
         # ------------------------------------------------------------------
         sweep_detected, sweep_msg = self._detect_liquidity_sweep(df_d1, df_h4, df_m5, direction)
         result.details["liquidity_sweep_detected"] = sweep_detected
         if sweep_detected:
             log.info(f"[LiquiditySweep] {sweep_msg}")
-            result.total_score = round(result.total_score + 20.0, 2)
-            result.strength    = min(result.strength + 20.0, 150.0)
+            result.total_score = round(result.total_score + 10.0, 2)
+            result.strength    = min(result.strength + 10.0, 150.0)
             result.active_signals.append("Liquidity_Sweep")
             result.details["liquidity_sweep"] = sweep_msg
+
+        # ------------------------------------------------------------------
+        # Ekstra Bonus: ATR normal aralıkta (0.5x – 1.5x ortalama ATR) → +5 puan
+        # ------------------------------------------------------------------
+        _ATR_BONUS_LOOKBACK = 20
+        if len(atr_series) >= _ATR_BONUS_LOOKBACK:
+            _avg_atr = float(atr_series.iloc[-_ATR_BONUS_LOOKBACK:].mean())
+            if _avg_atr > 0 and not np.isnan(_avg_atr):
+                _atr_ratio = current_atr / _avg_atr
+                if 0.5 <= _atr_ratio <= 1.5:
+                    result.total_score = round(result.total_score + 5.0, 2)
+                    result.strength    = min(result.strength + 5.0, 150.0)
+                    result.active_signals.append("ATR_Normal_Range")
+                    log.info(
+                        f"[ATR] Normal aralık bonusu: ATR/ort={_atr_ratio:.2f} → +5 puan"
+                    )
+
+        # ------------------------------------------------------------------
+        # Skor eşik kontrolü
+        # ------------------------------------------------------------------
+        if result.total_score < self.min_score:
+            log.info(
+                f"[Score] Skor yetersiz: {result.total_score:.1f} < {self.min_score:.0f} "
+                f"— işlem açılmıyor"
+            )
+            result.direction = None
+            result.details["filter_reason"] = (
+                f"Skor yetersiz ({result.total_score:.1f} < {self.min_score:.0f})"
+            )
+            return result
+
+        if result.total_score >= 85.0:
+            log.info(f"[Score] GÜÇLÜ SİNYAL: skor={result.total_score:.1f}")
 
         log.info(
             f"[Signal] {direction} | "
             f"entry={current_price:.2f} SL={sl_price:.2f} "
             f"TP1={tp1_price:.2f} TP2={tp2_price:.2f} TP={tp_price:.2f} | "
             f"RR=1:{self.rr_ratio:.1f} | ATR={current_atr:.4f} | "
-            f"strength={result.strength:.1f} session_boost={result.session_boost}"
+            f"score={result.total_score:.1f} strength={result.strength:.1f} "
+            f"session_boost={result.session_boost}"
         )
         return result
 
@@ -1091,18 +1148,18 @@ class GoldStrategy:
         """
         H1 trend filter — EMA50 zorunlu, EMA200 + Supertrend opsiyonel.
 
-        Signal strength:
-            Tüm üçü aynı yönde  → güçlü sinyal (trend onaylandı, +10 bonus)
-            İkisi aynı yönde    → zayıf sinyal  (trend onaylandı, 0 bonus)
-            Sadece EMA50        → temel sinyal  (EMA50 yönü, 0 bonus)
+        H1 Ana Trend Skoru (maks. 35 puan):
+            Fiyat EMA50 yönünde  : +15
+            Fiyat EMA200 yönünde : +10
+            Supertrend aynı yönde: +10
 
         BUY  koşulları: price > EMA50  (+ EMA200 ve Supertrend mevcut ise)
         SELL koşulları: price < EMA50  (+ EMA200 ve Supertrend mevcut ise)
 
         Returns:
-            (trend, rsi_bonus) where:
-            trend     = 'BUY' | 'SELL' | None
-            rsi_bonus = +10.0 if all available indicators agree, 0.0 otherwise
+            (trend, h1_score) where:
+            trend    = 'BUY' | 'SELL' | None
+            h1_score = 0-35 puan
         """
         if df_h1 is None or len(df_h1) == 0:
             try:
@@ -1188,34 +1245,10 @@ class GoldStrategy:
             f"sell_score={sell_score}/{total_indicators}"
         )
 
-        if buy_score == total_indicators:
+        if buy_score >= sell_score and above_ema50:
             trend = "BUY"
-            rsi_bonus = 10.0 if total_indicators == 3 else 0.0
-            log.info(
-                f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-                f"trend=BUY (güçlü — tümü uyuşuyor, bonus={rsi_bonus:+.0f})"
-            )
-        elif sell_score == total_indicators:
+        elif sell_score > buy_score and not above_ema50:
             trend = "SELL"
-            rsi_bonus = 10.0 if total_indicators == 3 else 0.0
-            log.info(
-                f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-                f"trend=SELL (güçlü — tümü uyuşuyor, bonus={rsi_bonus:+.0f})"
-            )
-        elif buy_score > sell_score:
-            trend = "BUY"
-            rsi_bonus = 0.0
-            log.info(
-                f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-                f"trend=BUY (zayıf — çoğunluk uyuşuyor, no bonus)"
-            )
-        elif sell_score > buy_score:
-            trend = "SELL"
-            rsi_bonus = 0.0
-            log.info(
-                f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
-                f"trend=SELL (zayıf — çoğunluk uyuşuyor, no bonus)"
-            )
         else:
             log.info(
                 f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
@@ -1223,77 +1256,50 @@ class GoldStrategy:
             )
             return None, 0.0
 
-        return trend, rsi_bonus
+        # H1 skoru: bileşen bazlı (maks. 35 puan)
+        h1_score = 15.0  # EMA50 yönünde: her zaman +15 (trend belirlendiğinde)
+        if use_ema200 and not np.isnan(e200):
+            above_ema200 = price > e200
+            if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
+                h1_score += 10.0
+                log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +10")
+        if use_st:
+            st_buy = st_val == "BUY"
+            if (trend == "BUY" and st_buy) or (trend == "SELL" and not st_buy):
+                h1_score += 10.0
+                log.debug(f"[H1] Supertrend yönü uygun ({trend}) → +10")
+
+        log.info(
+            f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
+            f"trend={trend} h1_score={h1_score:.0f}/35"
+        )
+        return trend, h1_score
 
     def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> Tuple[float, bool]:
         """
-        M15 verisi için 0-45 puan hesapla ve swing yapı bloğunu raporla.
-
-          EMA hizalaması      : 10 puan
-          RSI yön teyidi      : 10 puan
-          MACD histogram      : 10 puan
-          HH/HL swing yapısı  : +15 puan (H1 trend ile aynı yönde)
+        M15 Yapı Skoru (maks. 25 puan):
+            HH-HL veya LH-LL yapısı var: +15
+            BOS kırılımı var            : +10
 
         HH/HL yapısı H1 trend ile zıt yöndeyse işlem bloklanır.
 
         Returns:
             (score, blocked) — blocked=True ise işlem açılmamalı
         """
-        MIN_BARS = 30
+        MIN_BARS = 15
         if len(df_m15) < MIN_BARS:
             log.warning(f"[M15] Yetersiz veri: {len(df_m15)} < {MIN_BARS} bar — önceki skor kullanılıyor")
             return self._prev_tf_scores.get("M15", 0.0), False
 
         score = 0.0
-        close = df_m15["close"]
-        try:
-            ema9  = _ema(close, self.ema_fast)
-            ema21 = _ema(close, self.ema_medium)
-            rsi   = _rsi(close, self.rsi_period)
-            _, _, hist = _macd(close, self.macd_fast, self.macd_slow, self.macd_signal)
 
-            e9  = float(ema9.iloc[-1])
-            e21 = float(ema21.iloc[-1])
-            r   = float(rsi.iloc[-1])
-            h   = float(hist.iloc[-1]) if not np.isnan(hist.iloc[-1]) else 0.0
-
-            # EMA hizalaması: 10 puan
-            if trend == "BUY" and e9 > e21:
-                score += 10.0
-                log.debug(f"[M15] EMA9({e9:.2f})>EMA21({e21:.2f}) BUY → +10")
-            elif trend == "SELL" and e9 < e21:
-                score += 10.0
-                log.debug(f"[M15] EMA9({e9:.2f})<EMA21({e21:.2f}) SELL → +10")
-
-            # RSI yön teyidi: 10 puan
-            if not np.isnan(r):
-                if trend == "BUY" and r > 50:
-                    score += 10.0
-                    log.debug(f"[M15] RSI({r:.1f})>50 BUY → +10")
-                elif trend == "SELL" and r < 50:
-                    score += 10.0
-                    log.debug(f"[M15] RSI({r:.1f})<50 SELL → +10")
-
-            # MACD histogram yönü: 10 puan
-            if trend == "BUY" and h > 0:
-                score += 10.0
-                log.debug(f"[M15] MACD hist({h:.5f})>0 BUY → +10")
-            elif trend == "SELL" and h < 0:
-                score += 10.0
-                log.debug(f"[M15] MACD hist({h:.5f})<0 SELL → +10")
-
-        except Exception as exc:
-            log.warning(f"[M15] Skor hesaplama hatası: {exc}")
-
-        # --- M15 HH/HL swing yapısı tespiti ---
+        # --- HH/HL veya LH/LL swing yapısı ---
         swing_structure = _detect_m15_swing_structure(df_m15, lookback=10)
 
         if swing_structure == trend:
             score += 15.0
             label = "HH-HL (BUY)" if trend == "BUY" else "LH-LL (SELL)"
-            log.info(
-                f"[M15] Swing yapısı {label} — H1 trend ile hizalı → +15 puan eklendi"
-            )
+            log.info(f"[M15] Swing yapısı {label} — H1 trend ile hizalı → +15 puan")
         elif swing_structure is not None and swing_structure != trend:
             opposite_label = "LH-LL (SELL)" if trend == "BUY" else "HH-HL (BUY)"
             log.info(
@@ -1304,7 +1310,39 @@ class GoldStrategy:
         else:
             log.debug("[M15] Swing yapısı tespit edilemedi (yeterli swing noktası yok)")
 
-        log.info(f"[M15] Skor: {score:.1f}/45 (trend={trend})")
+        # --- BOS (Break of Structure) kırılımı ---
+        try:
+            current_price = float(df_m15["close"].iloc[-1])
+            if trend == "BUY":
+                last_swing_high = _swing_high(df_m15, lookback=10)
+                if current_price > last_swing_high:
+                    score += 10.0
+                    log.info(
+                        f"[M15] BOS kırılımı (BUY): price({current_price:.2f}) > "
+                        f"swing_high({last_swing_high:.2f}) → +10 puan"
+                    )
+                else:
+                    log.debug(
+                        f"[M15] BOS yok (BUY): price({current_price:.2f}) <= "
+                        f"swing_high({last_swing_high:.2f})"
+                    )
+            else:
+                last_swing_low = _swing_low(df_m15, lookback=10)
+                if current_price < last_swing_low:
+                    score += 10.0
+                    log.info(
+                        f"[M15] BOS kırılımı (SELL): price({current_price:.2f}) < "
+                        f"swing_low({last_swing_low:.2f}) → +10 puan"
+                    )
+                else:
+                    log.debug(
+                        f"[M15] BOS yok (SELL): price({current_price:.2f}) >= "
+                        f"swing_low({last_swing_low:.2f})"
+                    )
+        except Exception as exc:
+            log.debug(f"[M15] BOS hesaplama hatası: {exc}")
+
+        log.info(f"[M15] Skor: {score:.1f}/25 (trend={trend})")
         return score, False
 
     def _check_atr_volatility_filter(self, atr_series: pd.Series,
@@ -1567,15 +1605,17 @@ class GoldStrategy:
             log.debug(f"[Step2] Indicator error: {exc}")
             return False, [], {"error": str(exc)}
 
-        # Condition 1: RSI yön filtresi — BUY: RSI > 35, SELL: RSI < 65
+        # Condition 1: RSI yön filtresi — BUY: RSI > 45, SELL: RSI < 55
+        rsi_buy_threshold  = 45
+        rsi_sell_threshold = 55
         if trend == "BUY":
-            rsi_ok = rsi > self.rsi_low
-            label = f"RSI({rsi:.1f}>{self.rsi_low})"
+            rsi_ok = rsi > rsi_buy_threshold
+            label = f"RSI({rsi:.1f}>{rsi_buy_threshold})"
             (passed if rsi_ok else failed).append(label)
             log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
         else:
-            rsi_ok = rsi < self.rsi_high
-            label = f"RSI({rsi:.1f}<{self.rsi_high})"
+            rsi_ok = rsi < rsi_sell_threshold
+            label = f"RSI({rsi:.1f}<{rsi_sell_threshold})"
             (passed if rsi_ok else failed).append(label)
             log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
 
@@ -1616,8 +1656,16 @@ class GoldStrategy:
             (passed if ema_ok else failed).append(label)
             log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
 
+        # M5 momentum skoru: RSI=8, MACD=7, BB=5, EMA=5 (maks. 25 puan)
+        m5_score = (
+            (8.0 if rsi_ok  else 0.0) +
+            (7.0 if macd_ok else 0.0) +
+            (5.0 if bb_ok   else 0.0) +
+            (5.0 if ema_ok  else 0.0)
+        )
         details["m5_failed"] = failed
         details["m5_main_pass_count"] = 4 - len(failed)  # 4 ana koşuldan kaç tanesi geçti
+        details["m5_score"] = m5_score
 
         # BB squeeze detection — bonus signal, not a hard requirement
         try:

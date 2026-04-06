@@ -19,7 +19,7 @@
     "trend_timeframe": "H1",
     "min_signals_required": 2,
     "signal_score_threshold": 35,
-    "min_score": 45,
+    "min_score": 55,
     "scalping_mode": true,
     "max_sl_pips": 30,
     "min_rr": 2.0,
@@ -81,10 +81,10 @@
     "ema200_enabled": true,
     "hh_hl_enabled": true,
     "hh_hl_lookback": 10,
-    "cooldown_seconds": 30
+    "cooldown_seconds": 180
   },
   "risk": {
-    "max_positions": 3,
+    "max_positions": 1,
     "daily_loss_limit_enabled": true,
     "daily_loss_limit_percent": 3.0,
     "trailing_stop_enabled": true,

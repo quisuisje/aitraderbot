@@ -6,13 +6,15 @@ Displays:
 - Account info: balance, equity, margin, free margin, daily PnL, open positions
 - Bot control buttons  (Start / Stop / Emergency Close All)
 - Multi-timeframe score panel  (H1 / M15 / M5 / M1 with progress bars)
-- Active signal badges  (grouped in a 2-row grid)
+- Active signal panel (H1 Trend, M15 Yapısı, ATR Durumu, Supertrend, Likidite Sweep)
+- Candlestick chart with EMA50/EMA200/Supertrend/swings (pyqtgraph)
 - Open positions table
 - MT5 connection status + session / scalping boost indicators
 """
 from __future__ import annotations
 
-from typing import List, Dict, Any, Set
+import math
+from typing import List, Dict, Any
 
 from PyQt5.QtCore import Qt, pyqtSlot, QTimer
 
@@ -137,16 +139,6 @@ class TFScoreBar(QWidget):
 class DashboardWidget(QWidget):
     """Primary trading dashboard panel."""
 
-    # All possible signal names (without TF prefix — displayed after stripping)
-    ALL_SIGNALS = [
-        "BB_Breakout", "EMA_Cross", "RSI_Oversold", "RSI_Overbought",
-        "RSI_Divergence", "MACD_Cross", "Stoch_Cross", "CCI",
-        "Volume_Spike", "PinBar_Bull", "PinBar_Bear",
-        "Engulfing_Bull", "Engulfing_Bear", "Trend_Break_Bull",
-        "Trend_Break_Bear", "Scalping",
-    ]
-    _TF_PREFIXES = ("H1", "M15", "M5", "M1")
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self._build_ui()
@@ -159,6 +151,11 @@ class DashboardWidget(QWidget):
         self._mt5_positions_timer = QTimer(self)
         self._mt5_positions_timer.timeout.connect(self._refresh_positions_from_mt5)
         self._mt5_positions_timer.start(2000)
+
+        # Her 3 saniyede bir grafiği güncelle
+        self._chart_timer = QTimer(self)
+        self._chart_timer.timeout.connect(self._refresh_chart)
+        self._chart_timer.start(3000)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -356,74 +353,76 @@ class DashboardWidget(QWidget):
 
         root.addWidget(mtf_group)
 
-        # ── Signal badge panel ───────────────────────────────────────
+        # ── Active signal panel (5 strategy signals) ────────────────
         sig_group = QGroupBox("Aktif Sinyal Paneli")
         sig_outer = QVBoxLayout(sig_group)
         sig_outer.setContentsMargins(8, 14, 8, 8)
         sig_outer.setSpacing(4)
 
         badge_grid = QGridLayout()
-        badge_grid.setSpacing(4)
-        self._badges: Dict[str, SignalBadge] = {}
-        cols_per_row = 3
-        for idx, name in enumerate(self.ALL_SIGNALS):
-            row, col = divmod(idx, cols_per_row)
-            badge = SignalBadge(name)
-            self._badges[name] = badge
-            badge_grid.addWidget(badge, row, col)
-        for col in range(cols_per_row):
-            badge_grid.setColumnStretch(col, 1)
+        badge_grid.setSpacing(6)
 
-        # Fill remaining cells so grid stays stable
-        total_badges = len(self.ALL_SIGNALS)
-        remainder = total_badges % cols_per_row
-        if remainder:
-            for filler in range(cols_per_row - remainder):
-                blank = QWidget()
-                blank.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                badge_grid.addWidget(blank, total_badges // cols_per_row,
-                                     remainder + filler)
+        _signal_defs = [
+            ("H1 Trend",       "H1 Trend"),
+            ("M15 Yapısı",     "M15 Yapısı"),
+            ("ATR Durumu",     "ATR Durumu"),
+            ("Supertrend",     "Supertrend"),
+            ("Likidite Sweep", "Likidite Sweep"),
+        ]
+        self._signal_labels: Dict[str, QLabel] = {}
+        for col, (label, key) in enumerate(_signal_defs):
+            title_lbl = QLabel(label)
+            title_lbl.setAlignment(Qt.AlignCenter)
+            title_lbl.setStyleSheet("color:#8ea0c8; font-size:10px;")
+            badge_grid.addWidget(title_lbl, 0, col)
+
+            val_lbl = QLabel("---")
+            val_lbl.setAlignment(Qt.AlignCenter)
+            val_lbl.setFixedHeight(28)
+            val_lbl.setStyleSheet(
+                "background-color:#1c2545; color:#8ea0c8; "
+                "border:1px solid #2a3050; border-radius:4px; "
+                "padding:2px 5px; font-size:12px;"
+            )
+            badge_grid.addWidget(val_lbl, 1, col)
+            badge_grid.setColumnStretch(col, 1)
+            self._signal_labels[key] = val_lbl
 
         sig_outer.addLayout(badge_grid)
         root.addWidget(sig_group)
 
-        # ── Extended indicator panel ─────────────────────────────────
+        # ── Chart + Indicator panel ──────────────────────────────────
         ind_group = QGroupBox("İndikatör Durumu")
-        ind_grid  = QGridLayout(ind_group)
-        ind_grid.setSpacing(8)
-        ind_grid.setContentsMargins(10, 14, 10, 8)
+        ind_layout = QVBoxLayout(ind_group)
+        ind_layout.setContentsMargins(6, 14, 6, 6)
+        ind_layout.setSpacing(4)
 
-        def _make_ind_row(label_text: str):
-            lbl = QLabel(f"{label_text}:")
-            lbl.setStyleSheet("color:#8ea0c8; font-size:11px;")
-            lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            val = QLabel("---")
-            val.setStyleSheet("font-weight:bold; font-size:13px; color:#d8dde8;")
-            val.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            return lbl, val
+        try:
+            import pyqtgraph as pg
+            pg.setConfigOptions(antialias=True)
+            self._chart_plot = pg.PlotWidget()
+            self._chart_plot.setFixedHeight(300)
+            self._chart_plot.setBackground("#080e18")
+            self._chart_plot.showGrid(x=False, y=True, alpha=0.25)
+            self._chart_plot.getAxis("left").setPen(pg.mkPen(color="#2a3050"))
+            self._chart_plot.getAxis("left").setTextPen(pg.mkPen(color="#6070a0"))
+            self._chart_plot.getAxis("bottom").setStyle(showValues=False)
+            self._chart_available = True
+            ind_layout.addWidget(self._chart_plot)
+        except Exception:
+            self._chart_available = False
+            _no_chart = QLabel("pyqtgraph kullanılamıyor — grafik devre dışı")
+            _no_chart.setAlignment(Qt.AlignCenter)
+            _no_chart.setFixedHeight(300)
+            _no_chart.setStyleSheet("color:#505870; font-size:11px;")
+            ind_layout.addWidget(_no_chart)
 
-        lbl_h1ema50,   self.lbl_h1ema50   = _make_ind_row("H1 EMA50")
-        lbl_h1ema200,  self.lbl_h1ema200  = _make_ind_row("H1 EMA200")
-        lbl_st,        self.lbl_supertrend = _make_ind_row("Supertrend")
-        lbl_m15,       self.lbl_m15struct  = _make_ind_row("M15 Yapısı")
-        lbl_atr,       self.lbl_atr_status = _make_ind_row("ATR Durumu")
-        lbl_liq,       self.lbl_liquidity  = _make_ind_row("Likidite Sweep")
-
-        rows_def = [
-            (lbl_h1ema50,  self.lbl_h1ema50,  0),
-            (lbl_h1ema200, self.lbl_h1ema200, 1),
-            (lbl_st,       self.lbl_supertrend, 2),
-            (lbl_m15,      self.lbl_m15struct,  3),
-            (lbl_atr,      self.lbl_atr_status, 4),
-            (lbl_liq,      self.lbl_liquidity,  5),
-        ]
-        for (lbl, val, r) in rows_def:
-            c_off = (r % 2) * 2
-            row_n  = r // 2
-            ind_grid.addWidget(lbl, row_n, c_off)
-            ind_grid.addWidget(val, row_n, c_off + 1)
-        for c in range(4):
-            ind_grid.setColumnStretch(c, 1 if c % 2 == 1 else 0)
+        self.lbl_chart_info = QLabel("H1 EMA50=---  EMA200=---  Supertrend=---  ATR=---")
+        self.lbl_chart_info.setStyleSheet(
+            "color:#8090a8; font-size:10px; padding:2px 4px; "
+            "background-color:#0a1525; border:1px solid #2a3050; border-radius:3px;"
+        )
+        ind_layout.addWidget(self.lbl_chart_info)
 
         root.addWidget(ind_group)
 
@@ -513,83 +512,6 @@ class DashboardWidget(QWidget):
         self._update_positions_table(positions)
 
     @pyqtSlot(dict)
-    def update_extended_status(self, data: dict):
-        """Update extended indicator labels from /status extended fields."""
-        if not isinstance(data, dict):
-            return
-        try:
-            # H1 EMA50
-            ema50 = data.get("h1_ema50")
-            self.lbl_h1ema50.setText(f"{ema50:.2f}" if ema50 is not None else "---")
-
-            # H1 EMA200
-            ema200 = data.get("ema200")
-            self.lbl_h1ema200.setText(f"{ema200:.2f}" if ema200 is not None else "---")
-
-            # Supertrend
-            st_dir = str(data.get("supertrend_direction", "NONE"))
-            st_color = COLOR_PROFIT if st_dir == "BUY" else (COLOR_LOSS if st_dir == "SELL" else COLOR_NEUTRAL)
-            self.lbl_supertrend.setText(st_dir)
-            self.lbl_supertrend.setStyleSheet(f"font-weight:bold; font-size:13px; color:{st_color};")
-
-            # M15 structure
-            m15 = str(data.get("m15_structure", "NONE"))
-            m15_color = COLOR_PROFIT if m15 == "HH_HL" else (COLOR_LOSS if m15 == "LH_LL" else COLOR_NEUTRAL)
-            self.lbl_m15struct.setText(m15)
-            self.lbl_m15struct.setStyleSheet(f"font-weight:bold; font-size:13px; color:{m15_color};")
-
-            # ATR status
-            atr_st = str(data.get("atr_status", "NORMAL"))
-            atr_cur = data.get("atr_current")
-            atr_avg = data.get("atr_average")
-            atr_color = COLOR_PROFIT if atr_st == "NORMAL" else (COLOR_LOSS if atr_st == "HIGH" else "#ffaa00")
-            atr_text = atr_st
-            if atr_cur is not None and atr_avg is not None:
-                atr_text += f"  cur:{atr_cur:.4f}  avg:{atr_avg:.4f}"
-            self.lbl_atr_status.setText(atr_text)
-            self.lbl_atr_status.setStyleSheet(f"font-weight:bold; font-size:11px; color:{atr_color};")
-
-            # Liquidity sweep
-            sweep = data.get("liquidity_sweep", {})
-            if isinstance(sweep, dict) and sweep.get("detected"):
-                sw_dir = sweep.get("direction", "?")
-                sw_lvl = sweep.get("level")
-                sw_text = f"DETECTED  {sw_dir}"
-                if sw_lvl is not None:
-                    sw_text += f"  @ {sw_lvl:.2f}"
-                self.lbl_liquidity.setText(sw_text)
-                self.lbl_liquidity.setStyleSheet(f"font-weight:bold; font-size:11px; color:#ffaa00;")
-            else:
-                self.lbl_liquidity.setText("Yok")
-                self.lbl_liquidity.setStyleSheet("font-weight:bold; font-size:13px; color:#8090a8;")
-
-            # Session / cooldown status bar
-            session_active = bool(data.get("session_active", False))
-            cooldown_active = bool(data.get("cooldown_active", False))
-            if session_active:
-                self.lbl_session_status.setText("Seans: AKTİF")
-                self.lbl_session_status.setStyleSheet(
-                    "background-color:#0e3520; color:#27ae60; border:1px solid #27ae60; "
-                    "border-radius:4px; padding:3px 8px; font-size:11px; font-weight:bold;")
-            else:
-                self.lbl_session_status.setText("Seans: Dışı")
-                self.lbl_session_status.setStyleSheet(
-                    "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
-                    "border-radius:4px; padding:3px 8px; font-size:11px;")
-            if cooldown_active:
-                self.lbl_cooldown_status.setText("Cooldown: AKTİF")
-                self.lbl_cooldown_status.setStyleSheet(
-                    "background-color:#3a1a00; color:#ffaa00; border:1px solid #ffaa00; "
-                    "border-radius:4px; padding:3px 8px; font-size:11px; font-weight:bold;")
-            else:
-                self.lbl_cooldown_status.setText("Cooldown: Yok")
-                self.lbl_cooldown_status.setStyleSheet(
-                    "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
-                    "border-radius:4px; padding:3px 8px; font-size:11px;")
-        except Exception:
-            pass
-
-    @pyqtSlot(dict)
     def update_signal(self, data: dict):
         if not isinstance(data, dict):
             return
@@ -637,13 +559,10 @@ class DashboardWidget(QWidget):
         self.lbl_session_boost.setVisible(session_boost)
         self.lbl_scalping.setVisible(scalping_signal)
 
-        # Signal badges — normalize strategy labels to canonical dashboard names.
-        # Strategy emits both canonical names (e.g. "M1_Scalping") and descriptive
-        # labels (e.g. "EMA9(4520.1)>EMA21(4518.7)"), so we map both formats.
-        active_names = self._normalize_active_signal_names(active)
-        badge_dir = self._infer_badge_direction(direction)
-        for name, badge in self._badges.items():
-            badge.set_active(badge_dir if name in active_names else "")
+        # 5-signal panel from strategy details
+        details = data.get("details", {})
+        if isinstance(details, dict):
+            self._update_signal_panel(details)
 
     @pyqtSlot(bool)
     def update_connection(self, connected: bool):
@@ -672,50 +591,240 @@ class DashboardWidget(QWidget):
         if lbl:
             lbl.setText(value)
 
-    def _normalize_active_signal_names(self, active_signals: Any) -> Set[str]:
-        """Map strategy output labels to known dashboard badge names."""
-        if not isinstance(active_signals, (list, tuple)):
-            return set()
+    _BADGE_BUY  = ("background-color:#0e3520; color:#27ae60; border:1px solid #27ae60; "
+                   "border-radius:4px; padding:2px 5px; font-size:12px; font-weight:bold;")
+    _BADGE_SELL = ("background-color:#3a0c0c; color:#e74c3c; border:1px solid #e74c3c; "
+                   "border-radius:4px; padding:2px 5px; font-size:12px; font-weight:bold;")
+    _BADGE_WARN = ("background-color:#2a1a00; color:#ffaa00; border:1px solid #ffaa00; "
+                   "border-radius:4px; padding:2px 5px; font-size:12px; font-weight:bold;")
+    _BADGE_OFF  = ("background-color:#1c2545; color:#8ea0c8; border:1px solid #2a3050; "
+                   "border-radius:4px; padding:2px 5px; font-size:12px;")
 
-        normalized: Set[str] = set()
-        for raw_sig in active_signals:
-            if isinstance(raw_sig, dict):
-                sig = str(raw_sig.get("name", "")).strip()
-            else:
-                sig = str(raw_sig).strip()
-            if not sig:
-                continue
+    def _update_signal_panel(self, details: dict):
+        """Update the 5-signal panel widgets from strategy signal details."""
+        def _set(key: str, text: str, style: str):
+            lbl = self._signal_labels.get(key)
+            if lbl:
+                lbl.setText(text)
+                lbl.setStyleSheet(style)
 
-            # Strip TF prefix if present: "H1_Foo" -> "Foo"
-            parts = sig.split("_", 1)
-            base = parts[1] if len(parts) == 2 and parts[0] in self._TF_PREFIXES else sig
+        # H1 Trend
+        h1 = str(details.get("h1_trend") or "NONE")
+        _set("H1 Trend", h1,
+             self._BADGE_BUY if h1 == "BUY" else
+             self._BADGE_SELL if h1 == "SELL" else self._BADGE_OFF)
 
-            # Direct match
-            if base in self._badges:
-                normalized.add(base)
-                continue
+        # M15 Yapısı
+        m15 = str(details.get("m15_structure") or "NONE")
+        _set("M15 Yapısı", m15,
+             self._BADGE_BUY if m15 == "HH-HL" else
+             self._BADGE_SELL if m15 == "LH-LL" else self._BADGE_OFF)
 
-            # Strategy descriptive labels -> dashboard badge mapping
-            if "RSI(" in sig and ">" in sig:
-                normalized.add("RSI_Oversold")
-            if "RSI(" in sig and "<" in sig:
-                normalized.add("RSI_Overbought")
-            if "MACD_hist" in sig:
-                normalized.add("MACD_Cross")
-            if "EMA9(" in sig and "EMA21(" in sig:
-                normalized.add("EMA_Cross")
-            if "BB_mid" in sig or "BB_Squeeze" in sig:
-                normalized.add("BB_Breakout")
-            if "M1_Trigger" in sig:
-                normalized.add("Scalping")
+        # ATR Durumu
+        atr_st = str(details.get("atr_status") or "NORMAL")
+        atr_disp = {"NORMAL": "NORMAL", "HIGH": "YÜKSEK", "LOW": "DÜŞÜK"}.get(atr_st, atr_st)
+        _set("ATR Durumu", atr_disp,
+             self._BADGE_BUY if atr_st == "NORMAL" else
+             self._BADGE_SELL if atr_st == "HIGH" else self._BADGE_WARN)
 
-        return normalized
+        # Supertrend (M5)
+        st = str(details.get("supertrend") or "NONE")
+        _set("Supertrend", st,
+             self._BADGE_BUY if st == "BUY" else
+             self._BADGE_SELL if st == "SELL" else self._BADGE_OFF)
 
-    @staticmethod
-    def _infer_badge_direction(direction: str) -> str:
-        if direction in ("BUY", "SELL"):
-            return direction
-        return "BUY"
+        # Likidite Sweep
+        has_sweep = bool(details.get("liquidity_sweep_detected") or details.get("liquidity_sweep"))
+        _set("Likidite Sweep", "VAR" if has_sweep else "YOK",
+             self._BADGE_WARN if has_sweep else self._BADGE_OFF)
+
+    # ------------------------------------------------------------------
+    # Chart refresh (every 3 s)
+    # ------------------------------------------------------------------
+
+    def _refresh_chart(self):
+        """M5 son 100 mum candlestick grafiğini BotState'den çekip güncelle."""
+        if not self._chart_available:
+            return
+        try:
+            import pyqtgraph as pg
+            import numpy as np
+            import pandas as pd
+            from ..bot_state import BotState
+
+            chart_data = BotState.get().get_chart_data()
+            if not chart_data or not chart_data.get("candles"):
+                return
+
+            candles = chart_data["candles"][-100:]
+            n = len(candles)
+            if n < 5:
+                return
+
+            xs      = list(range(n))
+            opens   = np.array([float(c[1]) for c in candles])
+            highs   = np.array([float(c[2]) for c in candles])
+            lows    = np.array([float(c[3]) for c in candles])
+            closes  = np.array([float(c[4]) for c in candles])
+
+            self._chart_plot.clear()
+            pw = self._chart_plot
+
+            # ── Candlestick bars ──────────────────────────────────────
+            bull_mask = closes >= opens
+            bear_mask = ~bull_mask
+            width = 0.6
+
+            for mask, body_color, wick_color in (
+                (bull_mask, "#27ae60", "#1e8449"),
+                (bear_mask, "#e74c3c", "#c0392b"),
+            ):
+                if not mask.any():
+                    continue
+                idx_arr = np.where(mask)[0]
+                o = opens[mask]; c = closes[mask]
+                h = highs[mask]; lo = lows[mask]
+                body_h = np.abs(c - o)
+                body_y0 = np.minimum(o, c)
+                pw.addItem(pg.BarGraphItem(
+                    x=idx_arr, height=body_h, y0=body_y0,
+                    width=width, brush=body_color,
+                    pen=pg.mkPen(wick_color, width=1),
+                ))
+                for i, bx in enumerate(idx_arr):
+                    pw.addItem(pg.PlotDataItem(
+                        x=[bx, bx], y=[float(lo[i]), float(h[i])],
+                        pen=pg.mkPen(wick_color, width=1),
+                    ))
+
+            # ── EMA50 (yellow) from chart_data ────────────────────────
+            ema50_raw = chart_data.get("ema50", [])
+            ema50_arr = np.array([
+                v if (v is not None and not (isinstance(v, float) and math.isnan(v))) else float("nan")
+                for v in ema50_raw[-n:]
+            ])
+            if not np.all(np.isnan(ema50_arr)):
+                pw.addItem(pg.PlotDataItem(
+                    x=xs, y=ema50_arr,
+                    pen=pg.mkPen("#f0c040", width=1.5), name="EMA50",
+                ))
+
+            # ── EMA200 (white) — computed locally ─────────────────────
+            if n >= 20:
+                close_s = pd.Series(closes)
+                ema200_arr = close_s.ewm(span=200, adjust=False).mean().values
+                pw.addItem(pg.PlotDataItem(
+                    x=xs, y=ema200_arr,
+                    pen=pg.mkPen("#ffffff", width=1.5), name="EMA200",
+                ))
+
+            # ── Supertrend line (green=BUY, red=SELL) ─────────────────
+            if n >= 30:
+                try:
+                    df_local = pd.DataFrame({
+                        "open": opens, "high": highs, "low": lows, "close": closes
+                    })
+                    _atr_period = 10
+                    _mult = 3.0
+                    hl2 = (df_local["high"] + df_local["low"]) / 2.0
+                    _hi  = df_local["high"]; _lo = df_local["low"]; _cl = df_local["close"]
+                    _pc  = _cl.shift(1)
+                    tr   = pd.concat([_hi - _lo, (_hi - _pc).abs(), (_lo - _pc).abs()], axis=1).max(axis=1)
+                    atr_s = tr.ewm(alpha=1 / _atr_period, adjust=False).mean()
+                    raw_upper = hl2 + _mult * atr_s
+                    raw_lower = hl2 - _mult * atr_s
+                    upper = raw_upper.copy(); lower = raw_lower.copy()
+                    trend_dir = ["BUY"] * n
+                    for i in range(1, n):
+                        upper.iat[i] = (raw_upper.iloc[i]
+                                        if raw_upper.iloc[i] < upper.iat[i - 1]
+                                        or closes[i - 1] > upper.iat[i - 1]
+                                        else upper.iat[i - 1])
+                        lower.iat[i] = (raw_lower.iloc[i]
+                                        if raw_lower.iloc[i] > lower.iat[i - 1]
+                                        or closes[i - 1] < lower.iat[i - 1]
+                                        else lower.iat[i - 1])
+                        prev = trend_dir[i - 1]
+                        if prev == "SELL" and closes[i] > upper.iat[i]:
+                            trend_dir[i] = "BUY"
+                        elif prev == "BUY" and closes[i] < lower.iat[i]:
+                            trend_dir[i] = "SELL"
+                        else:
+                            trend_dir[i] = prev
+                    st_line = np.where(
+                        np.array(trend_dir) == "BUY",
+                        lower.values, upper.values,
+                    )
+                    # Split into BUY/SELL segments for coloring
+                    prev_dir = trend_dir[0]
+                    seg_start = 0
+                    for i in range(1, n + 1):
+                        cur_dir = trend_dir[i] if i < n else None
+                        if cur_dir != prev_dir or i == n:
+                            color = "#27ae60" if prev_dir == "BUY" else "#e74c3c"
+                            pw.addItem(pg.PlotDataItem(
+                                x=list(range(seg_start, i)),
+                                y=st_line[seg_start:i].tolist(),
+                                pen=pg.mkPen(color, width=2),
+                            ))
+                            seg_start = i
+                            prev_dir = cur_dir
+                except Exception:
+                    pass
+
+            # ── Swing highs (red ▼) and swing lows (green ▲) ──────────
+            if n >= 5:
+                swing_h_xs, swing_h_ys = [], []
+                swing_l_xs, swing_l_ys = [], []
+                for i in range(1, n - 1):
+                    if highs[i] > highs[i - 1] and highs[i] > highs[i + 1]:
+                        swing_h_xs.append(i)
+                        swing_h_ys.append(float(highs[i]))
+                    if lows[i] < lows[i - 1] and lows[i] < lows[i + 1]:
+                        swing_l_xs.append(i)
+                        swing_l_ys.append(float(lows[i]))
+                if swing_h_xs:
+                    pw.addItem(pg.ScatterPlotItem(
+                        x=swing_h_xs, y=swing_h_ys,
+                        symbol="t1", size=8, brush="#e74c3c", pen=pg.mkPen(None),
+                    ))
+                if swing_l_xs:
+                    pw.addItem(pg.ScatterPlotItem(
+                        x=swing_l_xs, y=swing_l_ys,
+                        symbol="t", size=8, brush="#27ae60", pen=pg.mkPen(None),
+                    ))
+
+            # ── Open position entry price line ────────────────────────
+            positions_data = chart_data.get("positions", [])
+            for pos in positions_data:
+                ep = pos.get("price_open")
+                if ep and float(ep) > 0:
+                    pos_color = "#27ae60" if pos.get("type") == 0 else "#e74c3c"
+                    line = pg.InfiniteLine(
+                        pos=float(ep), angle=0,
+                        pen=pg.mkPen(pos_color, width=1, style=Qt.DashLine),
+                    )
+                    pw.addItem(line)
+
+            # ── Info line below chart ─────────────────────────────────
+            last_signal = BotState.get().get_signal()
+            sig_details = last_signal.get("details", {}) if isinstance(last_signal, dict) else {}
+            h1_ema50_val = sig_details.get("h1_ema50") or ""
+            ema200_val   = sig_details.get("ema200") or ""
+            st_val       = sig_details.get("supertrend") or "---"
+            atr_val      = last_signal.get("atr", "") if isinstance(last_signal, dict) else ""
+
+            ema50_str  = f"{float(h1_ema50_val):.2f}" if h1_ema50_val else (
+                f"{float(ema50_arr[-1]):.2f}" if not np.all(np.isnan(ema50_arr)) else "---")
+            ema200_str = f"{float(ema200_val):.2f}" if ema200_val else (
+                f"{float(ema200_arr[-1]):.2f}" if n >= 20 else "---")
+            atr_str    = f"{float(atr_val):.4f}" if atr_val else "---"
+            self.lbl_chart_info.setText(
+                f"EMA50={ema50_str}  EMA200={ema200_str}  Supertrend={st_val}  ATR={atr_str}"
+            )
+
+        except Exception:
+            pass
 
     def _update_positions_table(self, positions: List[Dict[str, Any]]):
         # Preserve scroll position during update

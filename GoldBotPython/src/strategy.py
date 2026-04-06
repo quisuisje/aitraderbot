@@ -810,6 +810,14 @@ class GoldStrategy:
                        mt5_atr: float = 0.0) -> SignalResult:
         """Internal implementation — called by analyze() which handles all exceptions."""
         result = SignalResult()
+        # Initialise dashboard-visible signal fields (updated as analysis progresses)
+        result.details.update({
+            "h1_trend":               "NONE",
+            "m15_structure":          "NONE",
+            "atr_status":             "NORMAL",
+            "supertrend":             "NONE",
+            "liquidity_sweep_detected": False,
+        })
 
         # --- Basic data guard ---
         if df_m5 is None or len(df_m5) < self.MIN_BARS_M5:
@@ -846,12 +854,21 @@ class GoldStrategy:
         if self.config:
             self.config["_last_atr"] = current_atr
 
+        # --- M5 Supertrend (dashboard badge) ---
+        try:
+            st_vals = _supertrend(df_m5)
+            result.details["supertrend"] = str(st_vals.iloc[-1])
+        except Exception:
+            pass
+
         # --- ATR volatilite filtresi (session opening block ile birlikte çalışır) ---
         atr_blocked, atr_reason = self._check_atr_volatility_filter(atr_series, current_atr)
         if atr_blocked:
             log.info(f"[Strategy] ATR volatilite filtresi aktif, işlem açılmıyor: {atr_reason}")
+            result.details["atr_status"] = "HIGH" if "yüksek" in atr_reason.lower() else "LOW"
             result.details["filter_reason"] = atr_reason
             return result
+        result.details["atr_status"] = "NORMAL"
 
         # ------------------------------------------------------------------
         # STEP 1 — H1 Trend hard filter (EMA50 position only)
@@ -877,11 +894,20 @@ class GoldStrategy:
         h1_score = 30.0 + h1_rsi_bonus
         result.h1_score = h1_score
         self._prev_tf_scores["H1"] = h1_score
+        result.details["h1_trend"] = h1_trend
 
         # M15 skoru: 0-45 puan (H1 trend yönüne göre bağımsız hesaplanır)
         if df_m15 is not None and len(df_m15) > 0:
             m15_score, m15_blocked = self._m15_score(df_m15, h1_trend)
             self._prev_tf_scores["M15"] = m15_score
+            # M15 swing structure for dashboard
+            try:
+                _sw = _detect_m15_swing_structure(df_m15, lookback=10)
+                result.details["m15_structure"] = (
+                    "HH-HL" if _sw == "BUY" else ("LH-LL" if _sw == "SELL" else "NONE")
+                )
+            except Exception:
+                pass
             if m15_blocked:
                 log.info(
                     "[Strategy] M15 swing yapısı H1 trend ile zıt yön — "
@@ -1040,6 +1066,7 @@ class GoldStrategy:
         # Likidite sweep tespiti — +20 sinyal skoru bonusu
         # ------------------------------------------------------------------
         sweep_detected, sweep_msg = self._detect_liquidity_sweep(df_d1, df_h4, df_m5, direction)
+        result.details["liquidity_sweep_detected"] = sweep_detected
         if sweep_detected:
             log.info(f"[LiquiditySweep] {sweep_msg}")
             result.total_score = round(result.total_score + 20.0, 2)

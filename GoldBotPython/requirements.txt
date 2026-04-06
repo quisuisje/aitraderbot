@@ -20,6 +20,7 @@ pandas-ta>=0.3.14b0
 
 # Charts (optional but recommended – UI falls back gracefully without it)
 matplotlib>=3.8.0
+pyqtgraph>=0.13.0
 
 # Packaging to .exe
 pyinstaller>=6.3.0

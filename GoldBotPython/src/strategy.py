@@ -181,23 +181,23 @@ def _supertrend(df: pd.DataFrame, period: int = 10,
 
     for i in range(1, n):
         # Adjust upper band: only tighten (never widen) while in SELL
-        if raw_upper.iloc[i] < upper.iloc[i - 1] or close.iloc[i - 1] > upper.iloc[i - 1]:
-            upper.iloc[i] = raw_upper.iloc[i]
+        if raw_upper.iloc[i] < upper.iat[i - 1] or close.iloc[i - 1] > upper.iat[i - 1]:
+            upper.iat[i] = raw_upper.iloc[i]
         else:
-            upper.iloc[i] = upper.iloc[i - 1]
+            upper.iat[i] = upper.iat[i - 1]
 
         # Adjust lower band: only tighten (never widen) while in BUY
-        if raw_lower.iloc[i] > lower.iloc[i - 1] or close.iloc[i - 1] < lower.iloc[i - 1]:
-            lower.iloc[i] = raw_lower.iloc[i]
+        if raw_lower.iloc[i] > lower.iat[i - 1] or close.iloc[i - 1] < lower.iat[i - 1]:
+            lower.iat[i] = raw_lower.iloc[i]
         else:
-            lower.iloc[i] = lower.iloc[i - 1]
+            lower.iat[i] = lower.iat[i - 1]
 
         # Determine trend
-        prev_trend = trend.iloc[i - 1]
-        if prev_trend == "SELL" and close.iloc[i] > upper.iloc[i]:
-            trend.iloc[i] = "BUY"
-        elif prev_trend == "BUY" and close.iloc[i] < lower.iloc[i]:
-            trend.iloc[i] = "SELL"
+        prev_trend = trend.iat[i - 1]
+        if prev_trend == "SELL" and close.iloc[i] > upper.iat[i]:
+            trend.iat[i] = "BUY"
+        elif prev_trend == "BUY" and close.iloc[i] < lower.iat[i]:
+            trend.iat[i] = "SELL"
         else:
             trend.iloc[i] = prev_trend
 

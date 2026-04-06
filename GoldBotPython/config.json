@@ -80,7 +80,7 @@
     "max_positions": 3,
     "daily_loss_limit_enabled": true,
     "daily_loss_limit_percent": 3.0,
-"trailing_stop_enabled": true,
+    "trailing_stop_enabled": true,
     "trailing_stop_atr_multiplier": 1.0,
     "breakeven_enabled": true,
     "breakeven_trigger_percent": 50.0,

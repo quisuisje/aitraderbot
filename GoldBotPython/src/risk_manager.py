@@ -378,7 +378,7 @@ class RiskManager:
             self._tp1_done_tickets.add(ticket)
         elif stage == 1:
             self._tp2_done_tickets.add(ticket)
-        log.debug(f"Partial TP{stage+1} onayland: ticket={ticket}")
+        log.debug(f"Partial TP{stage+1} onaylandı: ticket={ticket}")
 
     def calculate_trailing_stop(self, position: Dict[str, Any],
                                  current_price: float,

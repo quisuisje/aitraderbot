@@ -408,7 +408,7 @@ class TradeManager(QThread):
         self._last_strategy_time = now_ts2
 
         try:
-            df_h1  = self.mt5.get_ohlcv("H1",  count=200)
+            df_h1  = self.mt5.get_ohlcv("H1",  count=250)
         except Exception as exc:
             self._emit_log("WARNING", f"[Tick] H1 veri çekme hatası: {exc}")
             df_h1 = None
@@ -422,13 +422,24 @@ class TradeManager(QThread):
         except Exception as exc:
             self._emit_log("WARNING", f"[Tick] M1 veri çekme hatası: {exc}")
             df_m1 = None
+        try:
+            df_d1  = self.mt5.get_ohlcv("D1",  count=10)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] D1 veri çekme hatası: {exc}")
+            df_d1 = None
+        try:
+            df_h4  = self.mt5.get_ohlcv("H4",  count=10)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] H4 veri çekme hatası: {exc}")
+            df_h4 = None
 
         # 8. analyze() — her 3 saniyede tam strateji analizi
         _strategy_start = time.time()
         try:
             signal: SignalResult = self.strategy.analyze(
                 df_m5=df_m5, df_h1=df_h1, df_m1=df_m1,
-                df_m15=df_m15, spread=spread_pts,
+                df_m15=df_m15, df_d1=df_d1, df_h4=df_h4,
+                spread=spread_pts,
             )
         except Exception as exc:
             tb = traceback.format_exc()

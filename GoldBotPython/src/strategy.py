@@ -774,6 +774,7 @@ class GoldStrategy:
 
         m1_score = 10.0
         self._prev_tf_scores["M1"] = m1_score
+        log.info(f"[analyze_fast/M1] Trigger PASS → +10 puan eklendi (m1_score={m1_score:.0f})")
 
         total_score = cache.get("score", 0.0) + m1_score
 
@@ -1299,8 +1300,7 @@ class GoldStrategy:
                 h1_score += 10.0
                 log.debug(f"[H1] Supertrend yönü uygun ({trend}) → +10")
             else:
-                h1_score = max(h1_score - 10.0, 0.0)
-                log.debug(f"[H1] Supertrend yönü ZIT ({trend}) → -10 puan (işlem engellenmez)")
+                log.info(f"[H1] Supertrend yönü ZIT ({trend}) — puan kesilmez, sadece bilgi")
 
         log.info(
             f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "

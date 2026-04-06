@@ -262,18 +262,19 @@ def _swing_high(df: pd.DataFrame, lookback: int = 20) -> float:
 
 
 def _detect_m15_swing_structure(df: pd.DataFrame,
-                                lookback: int = 10) -> Optional[str]:
+                                lookback: int = 50) -> Optional[str]:
     """
     Son *lookback* M15 mumunda HH/HL veya LH/LL yapısı tespit eder.
 
     Swing high: highs[i] > highs[i-1] AND highs[i] > highs[i+1]
     Swing low : lows[i]  < lows[i-1]  AND lows[i]  < lows[i+1]
 
-    En az 2 swing high ve 2 swing low gereklidir.
+    En az 2 swing noktası gereklidir (2 high VEYA 2 low yeterli; kısmi tespit
+    yapılır — sadece mevcut çift(ler) ile yön belirlenir).
 
     Döndürür:
-        "BUY"  — HH (son swing high > önceki) VE HL (son swing low > önceki)
-        "SELL" — LH (son swing high < önceki) VE LL (son swing low < önceki)
+        "BUY"  — HH (son swing high > önceki) VE/VEYA HL (son swing low > önceki)
+        "SELL" — LH (son swing high < önceki) VE/VEYA LL (son swing low < önceki)
         None   — yapı tamamlanmadı veya yeterli veri yok
     """
     if df is None or len(df) < lookback + 2:
@@ -295,21 +296,44 @@ def _detect_m15_swing_structure(df: pd.DataFrame,
         if lows[i] < lows[i - 1] and lows[i] < lows[i + 1]
     ]
 
-    if len(swing_highs) < 2 or len(swing_lows) < 2:
+    has_high_pair = len(swing_highs) >= 2
+    has_low_pair  = len(swing_lows) >= 2
+
+    # En az bir türde 2 swing noktası gerekli
+    if not has_high_pair and not has_low_pair:
         return None
 
-    last_sh, prev_sh = swing_highs[-1], swing_highs[-2]
-    last_sl, prev_sl = swing_lows[-1],  swing_lows[-2]
+    higher_high: Optional[bool] = None
+    higher_low:  Optional[bool] = None
+    lower_high:  Optional[bool] = None
+    lower_low:   Optional[bool] = None
 
-    higher_high = last_sh > prev_sh
-    higher_low  = last_sl > prev_sl
-    lower_high  = last_sh < prev_sh
-    lower_low   = last_sl < prev_sl
+    if has_high_pair:
+        last_sh, prev_sh = swing_highs[-1], swing_highs[-2]
+        higher_high = last_sh > prev_sh
+        lower_high  = last_sh < prev_sh
 
-    if higher_high and higher_low:
-        return "BUY"
-    if lower_high and lower_low:
-        return "SELL"
+    if has_low_pair:
+        last_sl, prev_sl = swing_lows[-1], swing_lows[-2]
+        higher_low = last_sl > prev_sl
+        lower_low  = last_sl < prev_sl
+
+    # İki çift mevcutsa her ikisi de aynı yönü göstermelidir
+    if has_high_pair and has_low_pair:
+        if higher_high and higher_low:
+            return "BUY"
+        if lower_high and lower_low:
+            return "SELL"
+    elif has_high_pair:
+        if higher_high:
+            return "BUY"
+        if lower_high:
+            return "SELL"
+    else:  # has_low_pair only
+        if higher_low:
+            return "BUY"
+        if lower_low:
+            return "SELL"
     return None
 
 
@@ -325,9 +349,10 @@ class GoldStrategy:
     M5 conditions must ALL pass before waiting for M1 trigger candle.
     """
 
-    MIN_BARS_H1 = 55   # EMA50 için minimum (EMA200 ve Supertrend opsiyonel)
-    MIN_BARS_M5 = 35   # enough for EMA21 + BB20 + MACD
-    MIN_BARS_M1 = 5    # need at least 2 closed candles
+    MIN_BARS_H1  = 55    # EMA50 için minimum (EMA200 ve Supertrend opsiyonel)
+    MIN_BARS_M15 = 100   # swing tespiti için önerilen M15 bar sayısı
+    MIN_BARS_M5  = 35    # enough for EMA21 + BB20 + MACD
+    MIN_BARS_M1  = 5     # need at least 2 closed candles
 
     def __init__(self, config: dict):
         self.config = config or {}
@@ -933,7 +958,7 @@ class GoldStrategy:
             self._prev_tf_scores["M15"] = m15_score
             # M15 swing structure for dashboard
             try:
-                _sw = _detect_m15_swing_structure(df_m15, lookback=10)
+                _sw = _detect_m15_swing_structure(df_m15, lookback=50)
                 result.details["m15_structure"] = (
                     "HH-HL" if _sw == "BUY" else ("LH-LL" if _sw == "SELL" else "NONE")
                 )
@@ -1268,6 +1293,9 @@ class GoldStrategy:
             if (trend == "BUY" and st_buy) or (trend == "SELL" and not st_buy):
                 h1_score += 10.0
                 log.debug(f"[H1] Supertrend yönü uygun ({trend}) → +10")
+            else:
+                h1_score = max(h1_score - 10.0, 0.0)
+                log.debug(f"[H1] Supertrend yönü ZIT ({trend}) → -10 puan (işlem engellenmez)")
 
         log.info(
             f"[H1] EMA50={e50:.2f} EMA200={e200_str} Supertrend={st_val} "
@@ -1294,7 +1322,7 @@ class GoldStrategy:
         score = 0.0
 
         # --- HH/HL veya LH/LL swing yapısı ---
-        swing_structure = _detect_m15_swing_structure(df_m15, lookback=10)
+        swing_structure = _detect_m15_swing_structure(df_m15, lookback=50)
 
         if swing_structure == trend:
             score += 15.0
@@ -1314,7 +1342,7 @@ class GoldStrategy:
         try:
             current_price = float(df_m15["close"].iloc[-1])
             if trend == "BUY":
-                last_swing_high = _swing_high(df_m15, lookback=10)
+                last_swing_high = _swing_high(df_m15, lookback=50)
                 if current_price > last_swing_high:
                     score += 10.0
                     log.info(
@@ -1327,7 +1355,7 @@ class GoldStrategy:
                         f"swing_high({last_swing_high:.2f})"
                     )
             else:
-                last_swing_low = _swing_low(df_m15, lookback=10)
+                last_swing_low = _swing_low(df_m15, lookback=50)
                 if current_price < last_swing_low:
                     score += 10.0
                     log.info(
@@ -1685,12 +1713,13 @@ class GoldStrategy:
             details["bb_squeeze"]   = False
             details["bb_expanding"] = False
 
-        # FAIL listesi boşsa PASS — explicitly check len to avoid any boolean edge case
-        all_ok = len(failed) == 0
+        # 4 koşuldan en az 3'ü geçmeli (1 başarısız tolere edilir)
+        all_ok = len(failed) <= 1
         if all_ok:
-            log.info(f"[Step2] Tüm M5 koşulları PASS ✓ — Step3'e geçiliyor | passed={passed}")
+            pass_count = 4 - len(failed)
+            log.info(f"[Step2] M5 koşulları PASS ✓ ({pass_count}/4) — Step3'e geçiliyor | passed={passed} failed={failed}")
         else:
-            log.info(f"[Step2] M5 koşulları FAIL ✗ — başarısız koşullar: {failed}")
+            log.info(f"[Step2] M5 koşulları FAIL ✗ ({4 - len(failed)}/4) — başarısız koşullar: {failed}")
         return all_ok, passed, details
 
     # ------------------------------------------------------------------

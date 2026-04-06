@@ -67,7 +67,7 @@
       "atr_min_multiplier": 0.5
     },
     "spread_filter": {
-      "max_spread_points": 35
+      "max_spread_points": 80
     },
     "smart_sl": {
       "enabled": true,

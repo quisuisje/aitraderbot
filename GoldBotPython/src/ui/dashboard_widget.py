@@ -387,6 +387,46 @@ class DashboardWidget(QWidget):
         sig_outer.addLayout(badge_grid)
         root.addWidget(sig_group)
 
+        # ── Extended indicator panel ─────────────────────────────────
+        ind_group = QGroupBox("İndikatör Durumu")
+        ind_grid  = QGridLayout(ind_group)
+        ind_grid.setSpacing(8)
+        ind_grid.setContentsMargins(10, 14, 10, 8)
+
+        def _make_ind_row(label_text: str):
+            lbl = QLabel(f"{label_text}:")
+            lbl.setStyleSheet("color:#8ea0c8; font-size:11px;")
+            lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            val = QLabel("---")
+            val.setStyleSheet("font-weight:bold; font-size:13px; color:#d8dde8;")
+            val.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            return lbl, val
+
+        lbl_h1ema50,   self.lbl_h1ema50   = _make_ind_row("H1 EMA50")
+        lbl_h1ema200,  self.lbl_h1ema200  = _make_ind_row("H1 EMA200")
+        lbl_st,        self.lbl_supertrend = _make_ind_row("Supertrend")
+        lbl_m15,       self.lbl_m15struct  = _make_ind_row("M15 Yapısı")
+        lbl_atr,       self.lbl_atr_status = _make_ind_row("ATR Durumu")
+        lbl_liq,       self.lbl_liquidity  = _make_ind_row("Likidite Sweep")
+
+        rows_def = [
+            (lbl_h1ema50,  self.lbl_h1ema50,  0),
+            (lbl_h1ema200, self.lbl_h1ema200, 1),
+            (lbl_st,       self.lbl_supertrend, 2),
+            (lbl_m15,      self.lbl_m15struct,  3),
+            (lbl_atr,      self.lbl_atr_status, 4),
+            (lbl_liq,      self.lbl_liquidity,  5),
+        ]
+        for (lbl, val, r) in rows_def:
+            c_off = (r % 2) * 2
+            row_n  = r // 2
+            ind_grid.addWidget(lbl, row_n, c_off)
+            ind_grid.addWidget(val, row_n, c_off + 1)
+        for c in range(4):
+            ind_grid.setColumnStretch(c, 1 if c % 2 == 1 else 0)
+
+        root.addWidget(ind_group)
+
         # ── Open positions table ─────────────────────────────────────
         pos_group = QGroupBox("Açık Pozisyonlar")
         pos_layout = QVBoxLayout(pos_group)
@@ -408,6 +448,25 @@ class DashboardWidget(QWidget):
 
         pos_layout.addWidget(self.tbl_positions)
         root.addWidget(pos_group)
+
+        # ── Bottom status bar ────────────────────────────────────────
+        status_bar = QHBoxLayout()
+        status_bar.setSpacing(12)
+
+        self.lbl_session_status = QLabel("Seans: --")
+        self.lbl_session_status.setStyleSheet(
+            "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
+            "border-radius:4px; padding:3px 8px; font-size:11px;")
+
+        self.lbl_cooldown_status = QLabel("Cooldown: Yok")
+        self.lbl_cooldown_status.setStyleSheet(
+            "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
+            "border-radius:4px; padding:3px 8px; font-size:11px;")
+
+        status_bar.addWidget(self.lbl_session_status)
+        status_bar.addWidget(self.lbl_cooldown_status)
+        status_bar.addStretch()
+        root.addLayout(status_bar)
         root.addStretch()
 
     # ------------------------------------------------------------------
@@ -452,6 +511,83 @@ class DashboardWidget(QWidget):
         positions = data.get("open_positions", [])
         self._set_acc("Open Positions", str(len(positions)))
         self._update_positions_table(positions)
+
+    @pyqtSlot(dict)
+    def update_extended_status(self, data: dict):
+        """Update extended indicator labels from /status extended fields."""
+        if not isinstance(data, dict):
+            return
+        try:
+            # H1 EMA50
+            ema50 = data.get("h1_ema50")
+            self.lbl_h1ema50.setText(f"{ema50:.2f}" if ema50 is not None else "---")
+
+            # H1 EMA200
+            ema200 = data.get("ema200")
+            self.lbl_h1ema200.setText(f"{ema200:.2f}" if ema200 is not None else "---")
+
+            # Supertrend
+            st_dir = str(data.get("supertrend_direction", "NONE"))
+            st_color = COLOR_PROFIT if st_dir == "BUY" else (COLOR_LOSS if st_dir == "SELL" else COLOR_NEUTRAL)
+            self.lbl_supertrend.setText(st_dir)
+            self.lbl_supertrend.setStyleSheet(f"font-weight:bold; font-size:13px; color:{st_color};")
+
+            # M15 structure
+            m15 = str(data.get("m15_structure", "NONE"))
+            m15_color = COLOR_PROFIT if m15 == "HH_HL" else (COLOR_LOSS if m15 == "LH_LL" else COLOR_NEUTRAL)
+            self.lbl_m15struct.setText(m15)
+            self.lbl_m15struct.setStyleSheet(f"font-weight:bold; font-size:13px; color:{m15_color};")
+
+            # ATR status
+            atr_st = str(data.get("atr_status", "NORMAL"))
+            atr_cur = data.get("atr_current")
+            atr_avg = data.get("atr_average")
+            atr_color = COLOR_PROFIT if atr_st == "NORMAL" else (COLOR_LOSS if atr_st == "HIGH" else "#ffaa00")
+            atr_text = atr_st
+            if atr_cur is not None and atr_avg is not None:
+                atr_text += f"  cur:{atr_cur:.4f}  avg:{atr_avg:.4f}"
+            self.lbl_atr_status.setText(atr_text)
+            self.lbl_atr_status.setStyleSheet(f"font-weight:bold; font-size:11px; color:{atr_color};")
+
+            # Liquidity sweep
+            sweep = data.get("liquidity_sweep", {})
+            if isinstance(sweep, dict) and sweep.get("detected"):
+                sw_dir = sweep.get("direction", "?")
+                sw_lvl = sweep.get("level")
+                sw_text = f"DETECTED  {sw_dir}"
+                if sw_lvl is not None:
+                    sw_text += f"  @ {sw_lvl:.2f}"
+                self.lbl_liquidity.setText(sw_text)
+                self.lbl_liquidity.setStyleSheet(f"font-weight:bold; font-size:11px; color:#ffaa00;")
+            else:
+                self.lbl_liquidity.setText("Yok")
+                self.lbl_liquidity.setStyleSheet("font-weight:bold; font-size:13px; color:#8090a8;")
+
+            # Session / cooldown status bar
+            session_active = bool(data.get("session_active", False))
+            cooldown_active = bool(data.get("cooldown_active", False))
+            if session_active:
+                self.lbl_session_status.setText("Seans: AKTİF")
+                self.lbl_session_status.setStyleSheet(
+                    "background-color:#0e3520; color:#27ae60; border:1px solid #27ae60; "
+                    "border-radius:4px; padding:3px 8px; font-size:11px; font-weight:bold;")
+            else:
+                self.lbl_session_status.setText("Seans: Dışı")
+                self.lbl_session_status.setStyleSheet(
+                    "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
+                    "border-radius:4px; padding:3px 8px; font-size:11px;")
+            if cooldown_active:
+                self.lbl_cooldown_status.setText("Cooldown: AKTİF")
+                self.lbl_cooldown_status.setStyleSheet(
+                    "background-color:#3a1a00; color:#ffaa00; border:1px solid #ffaa00; "
+                    "border-radius:4px; padding:3px 8px; font-size:11px; font-weight:bold;")
+            else:
+                self.lbl_cooldown_status.setText("Cooldown: Yok")
+                self.lbl_cooldown_status.setStyleSheet(
+                    "background-color:#0a1525; color:#8090a8; border:1px solid #2a3050; "
+                    "border-radius:4px; padding:3px 8px; font-size:11px;")
+        except Exception:
+            pass
 
     @pyqtSlot(dict)
     def update_signal(self, data: dict):

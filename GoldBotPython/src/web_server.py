@@ -24,6 +24,7 @@ import json
 import math
 import os
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 def sanitize(obj):
@@ -82,6 +83,204 @@ def _check_password(provided: str, expected: str) -> bool:
 _DEFAULT_SCORES = {"H1": 0, "M15": 0, "M5": 0, "M1": 0}
 
 _VALID_TF = {"M1", "M5", "M15", "M30", "H1"}
+
+# ── Extended status cache (TTL 5 s) ───────────────────────────────────────────
+_ext_cache: Dict[str, Any] = {"data": {}, "ts": 0.0}
+_EXT_TTL = 5.0  # seconds
+
+
+def _compute_ext_status_sync(bot_state, db, mt5_connector) -> Dict[str, Any]:
+    """Compute extended indicators from MT5 (called in executor). Cached for 5 s."""
+    result: Dict[str, Any] = {
+        "supertrend_direction": "NONE",
+        "ema200": None,
+        "h1_ema50": None,
+        "m15_structure": "NONE",
+        "atr_status": "NORMAL",
+        "atr_current": None,
+        "atr_average": None,
+        "liquidity_sweep": {"detected": False, "direction": None, "level": None},
+        "session_active": False,
+        "cooldown_active": False,
+        "signal_history": [],
+    }
+    try:
+        import MetaTrader5 as _mt5e
+        import pandas as _pde
+        import numpy as _npe
+
+        # ── H1 trend / supertrend / EMA ───────────────────────────────────────
+        try:
+            _mt5e.symbol_select("GOLD", True)
+            _h1r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_H1, 0, 250)
+            if _h1r is not None and len(_h1r) >= 50:
+                _dfh1 = _pde.DataFrame(_h1r)
+                _c = _dfh1["close"]
+                _h = _dfh1["high"]
+                _l = _dfh1["low"]
+                _ema50  = float(_c.ewm(span=50, adjust=False).mean().iloc[-1])
+                _ema200 = float(_c.ewm(span=200, adjust=False).mean().iloc[-1]) if len(_dfh1) >= 200 else None
+                result["h1_ema50"] = _ema50
+                result["ema200"]   = _ema200
+
+                # Supertrend (10, 3.0)
+                _prev_c = _c.shift(1)
+                _tr = _pde.concat([_h - _l, (_h - _prev_c).abs(), (_l - _prev_c).abs()], axis=1).max(axis=1)
+                _atr_st   = _tr.ewm(alpha=1/10, adjust=False).mean()
+                _hl2      = (_h + _l) / 2
+                _raw_up   = _hl2 + 3.0 * _atr_st
+                _raw_dn   = _hl2 - 3.0 * _atr_st
+                _nn       = len(_dfh1)
+                _up_b     = list(_raw_up)
+                _dn_b     = list(_raw_dn)
+                _st_dir   = ["BUY"] * _nn
+                for _i in range(1, _nn):
+                    _up_b[_i] = _raw_up.iloc[_i] if _raw_up.iloc[_i] < _up_b[_i-1] or _c.iloc[_i-1] > _up_b[_i-1] else _up_b[_i-1]
+                    _dn_b[_i] = _raw_dn.iloc[_i] if _raw_dn.iloc[_i] > _dn_b[_i-1] or _c.iloc[_i-1] < _dn_b[_i-1] else _dn_b[_i-1]
+                    _prev = _st_dir[_i-1]
+                    if _prev == "SELL" and _c.iloc[_i] > _up_b[_i]:   _st_dir[_i] = "BUY"
+                    elif _prev == "BUY" and _c.iloc[_i] < _dn_b[_i]:  _st_dir[_i] = "SELL"
+                    else:                                                _st_dir[_i] = _prev
+                result["supertrend_direction"] = _st_dir[-1]
+        except Exception:
+            pass
+
+        # ── M15 swing structure ───────────────────────────────────────────────
+        try:
+            _m15r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_M15, 0, 100)
+            if _m15r is not None and len(_m15r) >= 14:
+                _dfm15 = _pde.DataFrame(_m15r)
+                _hv = _dfm15["high"].values
+                _lv = _dfm15["low"].values
+                _nm = len(_hv)
+                _sh, _sl = [], []
+                for _i in range(1, _nm - 1):
+                    if _hv[_i] > _hv[_i-1] and _hv[_i] > _hv[_i+1]:
+                        _sh.append(_hv[_i])
+                    if _lv[_i] < _lv[_i-1] and _lv[_i] < _lv[_i+1]:
+                        _sl.append(_lv[_i])
+                if len(_sh) >= 2 and len(_sl) >= 2:
+                    if _sh[-1] > _sh[-2] and _sl[-1] > _sl[-2]:
+                        result["m15_structure"] = "HH_HL"
+                    elif _sh[-1] < _sh[-2] and _sl[-1] < _sl[-2]:
+                        result["m15_structure"] = "LH_LL"
+        except Exception:
+            pass
+
+        # ── ATR status (M5) ───────────────────────────────────────────────────
+        try:
+            _m5r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_M5, 0, 50)
+            if _m5r is not None and len(_m5r) >= 20:
+                _dfm5 = _pde.DataFrame(_m5r)
+                _c5 = _dfm5["close"]; _h5 = _dfm5["high"]; _l5 = _dfm5["low"]
+                _tr5 = _pde.concat([_h5-_l5, (_h5-_c5.shift(1)).abs(), (_l5-_c5.shift(1)).abs()], axis=1).max(axis=1)
+                _atr5 = _tr5.ewm(alpha=1/14, adjust=False).mean()
+                _cur_atr = float(_atr5.iloc[-1])
+                _avg_atr = float(_atr5.iloc[-20:].mean())
+                result["atr_current"] = _cur_atr
+                result["atr_average"] = _avg_atr
+                # Read ATR multipliers from config
+                try:
+                    _cfg = bot_state.get_config()
+                    _vf = _cfg.get("strategy", {}).get("volatility_filter", {})
+                    _max_m = float(_vf.get("atr_max_multiplier", 2.0))
+                    _min_m = float(_vf.get("atr_min_multiplier", 0.5))
+                except Exception:
+                    _max_m, _min_m = 2.0, 0.5
+                if _cur_atr > _avg_atr * _max_m:
+                    result["atr_status"] = "HIGH"
+                elif _cur_atr < _avg_atr * _min_m:
+                    result["atr_status"] = "LOW"
+                else:
+                    result["atr_status"] = "NORMAL"
+        except Exception:
+            pass
+
+        # ── Liquidity sweep ───────────────────────────────────────────────────
+        try:
+            if _m5r is not None and len(_m5r) >= 3:
+                _dfm5b = _pde.DataFrame(_m5r)
+                _d1r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_D1, 0, 5)
+                _h4r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_H4, 0, 5)
+                _dfd1 = _pde.DataFrame(_d1r) if _d1r is not None and len(_d1r) >= 2 else _pde.DataFrame()
+                _dfh4 = _pde.DataFrame(_h4r) if _h4r is not None and len(_h4r) >= 2 else _pde.DataFrame()
+                _pdh = float(_dfd1["high"].iloc[-2]) if len(_dfd1) >= 2 else None
+                _pdl = float(_dfd1["low"].iloc[-2])  if len(_dfd1) >= 2 else None
+                _phh = float(_dfh4["high"].iloc[-2]) if len(_dfh4) >= 2 else None
+                _phl = float(_dfh4["low"].iloc[-2])  if len(_dfh4) >= 2 else None
+                _last3 = _dfm5b.tail(3)
+                _cur_close = float(_dfm5b["close"].iloc[-1])
+                _sw_low   = float(_last3["low"].min())
+                _sw_high  = float(_last3["high"].max())
+                _sweep = {"detected": False, "direction": None, "level": None}
+                for _lvl in [_pdl, _phl]:
+                    if _lvl is not None and not _npe.isnan(_lvl):
+                        if _sw_low < _lvl and _cur_close > _lvl:
+                            _sweep = {"detected": True, "direction": "BULL", "level": _lvl}
+                            break
+                if not _sweep["detected"]:
+                    for _lvl in [_pdh, _phh]:
+                        if _lvl is not None and not _npe.isnan(_lvl):
+                            if _sw_high > _lvl and _cur_close < _lvl:
+                                _sweep = {"detected": True, "direction": "BEAR", "level": _lvl}
+                                break
+                result["liquidity_sweep"] = _sweep
+        except Exception:
+            pass
+
+    except Exception:
+        pass
+
+    # ── Session active ─────────────────────────────────────────────────────────
+    try:
+        from datetime import datetime as _dt
+        _now = _dt.utcnow()
+        _h = _now.hour; _m = _now.minute
+        _hm = _h * 60 + _m
+        _cfg2 = bot_state.get_config()
+        _filt = _cfg2.get("filters", {})
+        def _to_min(s):
+            try:
+                _p = str(s).split(":")
+                return int(_p[0]) * 60 + int(_p[1])
+            except Exception:
+                return -1
+        _lon_s = _to_min(_filt.get("london_start", "08:00"))
+        _lon_e = _to_min(_filt.get("london_end",   "09:00"))
+        _ny_s  = _to_min(_filt.get("ny_start",     "13:00"))
+        _ny_e  = _to_min(_filt.get("ny_end",        "14:00"))
+        result["session_active"] = (_lon_s <= _hm <= _lon_e) or (_ny_s <= _hm <= _ny_e)
+    except Exception:
+        pass
+
+    # ── Cooldown active ────────────────────────────────────────────────────────
+    try:
+        _sig = bot_state.get_signal()
+        _last_ts = _sig.get("timestamp") or _sig.get("time")
+        if _last_ts:
+            _cfg3 = bot_state.get_config()
+            _cd = float(_cfg3.get("strategy", {}).get("cooldown_seconds", 30))
+            import re as _re
+            _ts_val = float(_re.sub(r"[^0-9.]", "", str(_last_ts)[:10])) if _last_ts else 0
+            result["cooldown_active"] = (time.time() - _ts_val) < _cd if _ts_val > 0 else False
+    except Exception:
+        result["cooldown_active"] = False
+
+    # ── Signal history ─────────────────────────────────────────────────────────
+    try:
+        _sigs = db.get_recent_signals(limit=10)
+        for _s in _sigs:
+            result["signal_history"].append({
+                "time":      _s.get("timestamp", ""),
+                "direction": _s.get("direction", ""),
+                "score":     float(_s.get("strength", 0) or 0),
+                "executed":  bool(_s.get("traded", 0)),
+                "reason":    "" if _s.get("traded", 0) else str(_s.get("active_signals", "") or ""),
+            })
+    except Exception:
+        pass
+
+    return result
 
 
 def _add_indicators(candles: list) -> list:
@@ -236,6 +435,22 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             scores = {**_DEFAULT_SCORES, **{k: v for k, v in raw_scores.items()
                                              if k in _DEFAULT_SCORES}}
 
+            # ── Extended indicators (cached 5 s) ──────────────────────────
+            now_ts = time.time()
+            if now_ts - _ext_cache["ts"] >= _EXT_TTL or not _ext_cache["data"]:
+                try:
+                    ext = await loop.run_in_executor(
+                        None,
+                        lambda: _compute_ext_status_sync(bot_state, db, mt5_connector)
+                    )
+                    _ext_cache["data"] = ext
+                    _ext_cache["ts"]   = now_ts
+                except Exception as _ext_exc:
+                    log.warning(f"Extended status compute error: {_ext_exc}")
+                    ext = _ext_cache.get("data", {})
+            else:
+                ext = _ext_cache["data"]
+
             return sanitize({
                 "price":               st.get("current_price", 0),
                 "current_price":       st.get("current_price", 0),
@@ -257,6 +472,18 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 "signal_scores":       scores,
                 "timeframe_scores":    scores,
                 "last_signal":         signal,
+                # Extended indicators
+                "supertrend_direction": ext.get("supertrend_direction", "NONE"),
+                "ema200":               ext.get("ema200"),
+                "h1_ema50":             ext.get("h1_ema50"),
+                "m15_structure":        ext.get("m15_structure", "NONE"),
+                "atr_status":           ext.get("atr_status", "NORMAL"),
+                "atr_current":          ext.get("atr_current"),
+                "atr_average":          ext.get("atr_average"),
+                "liquidity_sweep":      ext.get("liquidity_sweep", {"detected": False, "direction": None, "level": None}),
+                "session_active":       ext.get("session_active", False),
+                "cooldown_active":      ext.get("cooldown_active", False),
+                "signal_history":       ext.get("signal_history", []),
             })
         except Exception as exc:
             log.error(f"GET /status error: {exc}")
@@ -268,6 +495,11 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 "open_positions_count": 0, "margin": 0, "free_margin": 0,
                 "signal_scores": dict(_DEFAULT_SCORES),
                 "timeframe_scores": dict(_DEFAULT_SCORES), "last_signal": {},
+                "supertrend_direction": "NONE", "ema200": None, "h1_ema50": None,
+                "m15_structure": "NONE", "atr_status": "NORMAL",
+                "atr_current": None, "atr_average": None,
+                "liquidity_sweep": {"detected": False, "direction": None, "level": None},
+                "session_active": False, "cooldown_active": False, "signal_history": [],
             }
 
     # ── GET /positions ────────────────────────────────────────────────────────

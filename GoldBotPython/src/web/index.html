@@ -737,6 +737,11 @@
         <div class="tf">H1 Trend</div>
         <div class="bar-track"><div class="bar-fill" id="bar-H1"></div></div>
         <div class="score-text" id="score-H1">0 / 40</div>
+        <div class="score-text" style="margin-top:6px">
+          EMA50: <span id="dash-h1-ema50" style="color:var(--text)">--</span> &nbsp;
+          EMA200: <span id="dash-h1-ema200" style="color:var(--text)">--</span> &nbsp;
+          ST: <span id="dash-h1-st" style="color:var(--muted)">--</span>
+        </div>
       </div>
       <div class="signal-card">
         <div class="tf">M15</div>
@@ -755,6 +760,40 @@
       </div>
     </div>
 
+    <div class="section-title">İndikatör Durumu</div>
+    <div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr));margin-bottom:16px">
+
+      <div class="card" id="card-m15-struct">
+        <div class="label">📐 M15 Yapısı</div>
+        <div class="value" id="dash-m15-struct" style="font-size:18px">--</div>
+      </div>
+
+      <div class="card" id="card-atr-status">
+        <div class="label">📊 ATR Durumu</div>
+        <div class="value" id="dash-atr-status" style="font-size:18px">--</div>
+        <div class="score-text" style="margin-top:4px">
+          Mevcut: <span id="dash-atr-cur">--</span> &nbsp; Ort: <span id="dash-atr-avg">--</span>
+        </div>
+      </div>
+
+      <div class="card" id="card-sweep">
+        <div class="label">💧 Likidite Sweep</div>
+        <div class="value" id="dash-sweep-det" style="font-size:15px">Yok</div>
+        <div class="score-text" style="margin-top:4px">
+          Yön: <span id="dash-sweep-dir">--</span> &nbsp; Seviye: <span id="dash-sweep-lvl">--</span>
+        </div>
+      </div>
+
+      <div class="card" id="card-session">
+        <div class="label">🕐 Seans Durumu</div>
+        <div class="value" id="dash-session-active" style="font-size:15px">--</div>
+        <div class="score-text" style="margin-top:4px">
+          Cooldown: <span id="dash-cooldown">--</span>
+        </div>
+      </div>
+
+    </div>
+
     <div class="section-title">Açık Pozisyonlar</div>
     <div class="table-wrap">
       <table>
@@ -769,6 +808,21 @@
         </tbody>
       </table>
     </div>
+
+    <div class="section-title" style="margin-top:16px">Sinyal Geçmişi (Son 10)</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Saat</th><th>Yön</th><th>Skor</th><th>İşlem Açıldı</th><th>Neden Açılmadı</th>
+          </tr>
+        </thead>
+        <tbody id="dash-signal-history-body">
+          <tr class="empty-row"><td colspan="5">Sinyal geçmişi yok</td></tr>
+        </tbody>
+      </table>
+    </div>
+
   </div>
 
   <!-- ─ CHART ─ -->
@@ -858,6 +912,71 @@
       </div>
     </div>
 
+    <div class="settings-section-title">Supertrend Ayarları</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Supertrend Periyot<span class="field-hint">ATR hesaplama periyodu (önerilen: 10)</span></label>
+        <input type="number" id="cfg-supertrend_period" step="1" min="2" max="100">
+      </div>
+      <div class="field">
+        <label>Supertrend Çarpan<span class="field-hint">ATR çarpanı (önerilen: 3.0)</span></label>
+        <input type="number" id="cfg-supertrend_multiplier" step="0.1" min="0.1" max="10">
+      </div>
+    </div>
+
+    <div class="settings-section-title">EMA &amp; Yapı Filtresi</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>EMA200 Filtresi<span class="field-hint">H1 EMA200 trend filtresi — fiyat üstündeyse BUY, altındaysa SELL</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-ema200_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>HH/HL Filtresi<span class="field-hint">M15 Higher High / Higher Low yapısını onay olarak kullan</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-hh_hl_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+      <div class="field">
+        <label>HH/HL Lookback<span class="field-hint">Swing high/low tespiti için geriye bakış (bar)</span></label>
+        <input type="number" id="cfg-hh_hl_lookback" step="1" min="3" max="100">
+      </div>
+      <div class="field">
+        <label>Likidite Sweep<span class="field-hint">Önceki gün/H4 seviyelerinde sweep tespiti</span></label>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+          <input type="checkbox" id="cfg-liquidity_sweep_enabled" style="width:auto;margin:0;">
+          <span>Aktif</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="settings-section-title">ATR Volatilite Filtresi</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>ATR Maks. Çarpanı<span class="field-hint">Mevcut ATR ortalamanın bu katını aşarsa işlem yok (önerilen: 2.0)</span></label>
+        <input type="number" id="cfg-atr_max_multiplier" step="0.1" min="0.5" max="10">
+      </div>
+      <div class="field">
+        <label>ATR Min. Çarpanı<span class="field-hint">Mevcut ATR ortalamanın bu katının altındaysa işlem yok (önerilen: 0.5)</span></label>
+        <input type="number" id="cfg-atr_min_multiplier" step="0.1" min="0.1" max="2">
+      </div>
+    </div>
+
+    <div class="settings-section-title">Cooldown &amp; Pozisyon Limiti</div>
+    <div class="settings-grid">
+      <div class="field">
+        <label>Cooldown Süresi (sn)<span class="field-hint">Son sinyal sonrası yeni işlem açılmadan önce beklenen süre (önerilen: 30)</span></label>
+        <input type="number" id="cfg-cooldown_seconds" step="1" min="0" max="3600">
+      </div>
+      <div class="field">
+        <label>Maks. Pozisyon<span class="field-hint">Aynı anda açık tutulabilecek maksimum pozisyon sayısı</span></label>
+        <input type="number" id="cfg-max_positions" step="1" min="1">
+      </div>
+    </div>
+
     <div class="settings-section-title">Risk Ayarları</div>
     <div class="settings-grid">
       <div class="field">
@@ -867,10 +986,6 @@
       <div class="field">
         <label>Max Lot<span class="field-hint">İzin verilen maksimum lot büyüklüğü</span></label>
         <input type="number" id="cfg-max_lot" step="0.01" min="0.01">
-      </div>
-      <div class="field">
-        <label>Max Pozisyon<span class="field-hint">Aynı anda açık tutulabilecek maksimum pozisyon sayısı</span></label>
-        <input type="number" id="cfg-max_positions" step="1" min="1">
       </div>
       <div class="field">
         <label>Günlük Zarar Limiti<span class="field-hint">Günlük maksimum kayıp limiti (hesap bakiyesinin %'si)</span></label>
@@ -1271,6 +1386,61 @@ function updateStatus() {
         var direction = signal.direction || s.direction || '';
         renderDirection(direction);
 
+        // ── Extended indicators ──────────────────────────────────────
+        // H1 card extras
+        var ema50El  = document.getElementById('dash-h1-ema50');
+        var ema200El = document.getElementById('dash-h1-ema200');
+        var stEl     = document.getElementById('dash-h1-st');
+        if (ema50El)  ema50El.textContent  = s.h1_ema50  != null ? (+s.h1_ema50).toFixed(2)  : '--';
+        if (ema200El) ema200El.textContent = s.ema200     != null ? (+s.ema200).toFixed(2)     : '--';
+        if (stEl) {
+          var stDir = s.supertrend_direction || '--';
+          stEl.textContent = stDir;
+          stEl.style.color = stDir === 'BUY' ? 'var(--green)' : stDir === 'SELL' ? 'var(--red)' : 'var(--muted)';
+        }
+        // M15 structure
+        var m15El = document.getElementById('dash-m15-struct');
+        if (m15El) {
+          var m15 = s.m15_structure || '--';
+          m15El.textContent = m15;
+          m15El.style.color = m15 === 'HH_HL' ? 'var(--green)' : m15 === 'LH_LL' ? 'var(--red)' : 'var(--muted)';
+        }
+        // ATR status
+        var atrEl  = document.getElementById('dash-atr-status');
+        var atrCur = document.getElementById('dash-atr-cur');
+        var atrAvg = document.getElementById('dash-atr-avg');
+        if (atrEl) {
+          var atrSt = s.atr_status || 'NORMAL';
+          atrEl.textContent = atrSt === 'HIGH' ? 'YÜKSEK' : atrSt === 'LOW' ? 'DÜŞÜK' : 'NORMAL';
+          atrEl.style.color = atrSt === 'HIGH' ? 'var(--red)' : atrSt === 'LOW' ? 'var(--yellow)' : 'var(--green)';
+        }
+        if (atrCur) atrCur.textContent = s.atr_current != null ? (+s.atr_current).toFixed(4) : '--';
+        if (atrAvg) atrAvg.textContent = s.atr_average != null ? (+s.atr_average).toFixed(4) : '--';
+        // Liquidity sweep
+        var swEl  = document.getElementById('dash-sweep-det');
+        var swDir = document.getElementById('dash-sweep-dir');
+        var swLvl = document.getElementById('dash-sweep-lvl');
+        var sweep = s.liquidity_sweep || {};
+        if (swEl) {
+          swEl.textContent = sweep.detected ? 'TESPİT EDİLDİ' : 'Yok';
+          swEl.style.color = sweep.detected ? 'var(--yellow)' : 'var(--muted)';
+        }
+        if (swDir) swDir.textContent = sweep.direction || '--';
+        if (swLvl) swLvl.textContent = sweep.level != null ? (+sweep.level).toFixed(2) : '--';
+        // Session / cooldown
+        var sessEl = document.getElementById('dash-session-active');
+        var cdEl   = document.getElementById('dash-cooldown');
+        if (sessEl) {
+          sessEl.textContent = s.session_active ? 'AKTİF' : 'Dışı';
+          sessEl.style.color = s.session_active ? 'var(--green)' : 'var(--muted)';
+        }
+        if (cdEl) {
+          cdEl.textContent = s.cooldown_active ? 'AKTİF' : 'Yok';
+          cdEl.style.color = s.cooldown_active ? 'var(--yellow)' : 'var(--muted)';
+        }
+        // Signal history
+        renderDashSignalHistory(s.signal_history || []);
+
         var running = !!(s.running || s.is_running || s.bot_running);
         var btnStart = document.getElementById('btn-start');
         var btnStop  = document.getElementById('btn-stop');
@@ -1346,6 +1516,35 @@ function renderDirection(direction) {
     return;
   }
   chip.textContent = 'NÖTR ↔';
+}
+
+function renderDashSignalHistory(history) {
+  var tbody = document.getElementById('dash-signal-history-body');
+  if (!tbody) return;
+  if (!history || history.length === 0) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="5">Sinyal geçmişi yok</td></tr>';
+    return;
+  }
+  var rows = '';
+  history.forEach(function(sig) {
+    if (!sig) return;
+    var dir    = (sig.direction || '').toUpperCase();
+    var dirCls = dir === 'BUY' ? 'tag-buy' : 'tag-sell';
+    var exec   = sig.executed;
+    var execTxt = exec ? '<span style="color:var(--green)">✓ Evet</span>'
+                       : '<span style="color:var(--yellow)">✗ Hayır</span>';
+    var ts = sig.time || '';
+    if (ts.length > 19) ts = ts.slice(0, 19).replace('T', ' ');
+    var rowCls = exec ? 'row-sig-exec' : (sig.score >= 35 ? 'row-sig-skip' : 'row-sig-reject');
+    rows += '<tr class="' + rowCls + '">'
+      + '<td>' + ts + '</td>'
+      + '<td class="' + dirCls + '">' + dir + '</td>'
+      + '<td>' + (sig.score != null ? (+sig.score).toFixed(1) : '--') + '</td>'
+      + '<td>' + execTxt + '</td>'
+      + '<td style="font-size:11px;color:var(--muted)">' + (sig.reason || '') + '</td>'
+      + '</tr>';
+  });
+  tbody.innerHTML = rows;
 }
 
 // ══ CHART ENGINE ════════════════════════════════════════════════════════════
@@ -1884,10 +2083,23 @@ var CFG_MAP = {
   'cfg-bos_lookback':           ['strategy', 'bos_lookback'],
   'cfg-fvg_lookback':           ['strategy', 'fvg_lookback'],
   'cfg-fvg_min_body_multiplier':['strategy', 'fvg_min_body_multiplier'],
+  // Supertrend
+  'cfg-supertrend_period':      ['strategy', 'supertrend_period'],
+  'cfg-supertrend_multiplier':  ['strategy', 'supertrend_multiplier'],
+  // EMA & structure filters
+  'cfg-ema200_enabled':         ['strategy', 'ema200_enabled'],
+  'cfg-hh_hl_enabled':          ['strategy', 'hh_hl_enabled'],
+  'cfg-hh_hl_lookback':         ['strategy', 'hh_hl_lookback'],
+  'cfg-liquidity_sweep_enabled':['strategy', 'liquidity_sweep_enabled'],
+  // ATR volatility filter
+  'cfg-atr_max_multiplier':     ['strategy', 'volatility_filter', 'atr_max_multiplier'],
+  'cfg-atr_min_multiplier':     ['strategy', 'volatility_filter', 'atr_min_multiplier'],
+  // Cooldown & positions
+  'cfg-cooldown_seconds':       ['strategy', 'cooldown_seconds'],
+  'cfg-max_positions':          ['risk',     'max_positions'],
   // Risk
   'cfg-risk_pct':               ['trading',  'risk_percent'],
   'cfg-max_lot':                ['trading',  'max_lot'],
-  'cfg-max_positions':          ['risk',     'max_positions'],
   'cfg-daily_loss_limit':       ['risk',     'daily_loss_limit_percent'],
   // Session Opening Filter
   'cfg-session_filter_enabled':      ['filters', 'session_filter_enabled'],

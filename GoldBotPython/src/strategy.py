@@ -149,6 +149,61 @@ def _cci(df: pd.DataFrame, period: int = 20) -> pd.Series:
     return (tp - sma) / (0.015 * mad)
 
 
+def _supertrend(df: pd.DataFrame, period: int = 10,
+                multiplier: float = 3.0) -> pd.Series:
+    """
+    Supertrend indicator.
+
+    Returns a Series of "BUY" / "SELL" strings aligned to df's index.
+    Algorithm:
+        ATR  = RMA(TR, period)
+        HL2  = (high + low) / 2
+        upper_band = HL2 + multiplier * ATR
+        lower_band = HL2 - multiplier * ATR
+        Trend = BUY  when close > upper_band (price above upper band)
+                SELL when close < lower_band  (price below lower band)
+        Bands are adjusted (trailing-stop style) each bar.
+    """
+    high  = df["high"]
+    low   = df["low"]
+    close = df["close"]
+
+    atr = _atr(df, period)
+    hl2 = (high + low) / 2.0
+
+    raw_upper = hl2 + multiplier * atr
+    raw_lower = hl2 - multiplier * atr
+
+    n = len(df)
+    upper = raw_upper.copy()
+    lower = raw_lower.copy()
+    trend = pd.Series(["BUY"] * n, index=df.index, dtype=object)
+
+    for i in range(1, n):
+        # Adjust upper band: only tighten (never widen) while in SELL
+        if raw_upper.iloc[i] < upper.iloc[i - 1] or close.iloc[i - 1] > upper.iloc[i - 1]:
+            upper.iloc[i] = raw_upper.iloc[i]
+        else:
+            upper.iloc[i] = upper.iloc[i - 1]
+
+        # Adjust lower band: only tighten (never widen) while in BUY
+        if raw_lower.iloc[i] > lower.iloc[i - 1] or close.iloc[i - 1] < lower.iloc[i - 1]:
+            lower.iloc[i] = raw_lower.iloc[i]
+        else:
+            lower.iloc[i] = lower.iloc[i - 1]
+
+        # Determine trend
+        prev_trend = trend.iloc[i - 1]
+        if prev_trend == "SELL" and close.iloc[i] > upper.iloc[i]:
+            trend.iloc[i] = "BUY"
+        elif prev_trend == "BUY" and close.iloc[i] < lower.iloc[i]:
+            trend.iloc[i] = "SELL"
+        else:
+            trend.iloc[i] = prev_trend
+
+    return trend
+
+
 def _bb_squeeze(series: pd.Series, period: int = 20,
                 dev: float = 2.0) -> Tuple[bool, bool]:
     """
@@ -218,7 +273,7 @@ class GoldStrategy:
     M5 conditions must ALL pass before waiting for M1 trigger candle.
     """
 
-    MIN_BARS_H1 = 60   # enough for EMA50
+    MIN_BARS_H1 = 210  # enough for EMA200 + Supertrend(10)
     MIN_BARS_M5 = 35   # enough for EMA21 + BB20 + MACD
     MIN_BARS_M1 = 5    # need at least 2 closed candles
 
@@ -865,45 +920,84 @@ class GoldStrategy:
 
     def _h1_trend(self, df_h1: Optional[pd.DataFrame]) -> Tuple[Optional[str], float]:
         """
-        H1 trend filter — EMA50 position only (RSI is bonus scoring, not a hard filter).
+        H1 trend filter — EMA50 + EMA200 + Supertrend triple confirmation.
+
+        Signal strength:
+            Tüm üçü aynı yönde  → güçlü sinyal (trend onaylandı, +10 bonus)
+            İkisi aynı yönde    → zayıf sinyal  (trend onaylandı, 0 bonus)
+            Biri bile uyuşmuyor → trend NONE    (işlem açılmaz)
+
+        BUY  koşulları: price > EMA50  VE  price > EMA200  VE  Supertrend == BUY
+        SELL koşulları: price < EMA50  VE  price < EMA200  VE  Supertrend == SELL
 
         Returns:
             (trend, rsi_bonus) where:
-            trend = 'BUY'  : price > EMA50
-            trend = 'SELL' : price < EMA50
-            trend = None   : insufficient data
-            rsi_bonus = +10.0 if RSI confirms trend direction, 0.0 otherwise
+            trend     = 'BUY' | 'SELL' | None
+            rsi_bonus = +10.0 if all three indicators agree, 0.0 if only two agree
         """
         if df_h1 is None or len(df_h1) < self.MIN_BARS_H1:
             return None, 0.0
-        close  = df_h1["close"]
-        ema50  = _ema(close, self.ema_trend)
-        rsi_h1 = _rsi(close, self.rsi_period)
 
-        price   = float(close.iloc[-1])
-        e50     = float(ema50.iloc[-1])
-        h1_rsi  = float(rsi_h1.iloc[-1])
+        close = df_h1["close"]
+        ema50  = _ema(close, self.ema_trend)       # EMA50 (self.ema_trend = 50)
+        ema200 = _ema(close, 200)
+        st_series = _supertrend(df_h1, period=10, multiplier=3.0)
 
-        if np.isnan(e50):
+        price  = float(close.iloc[-1])
+        e50    = float(ema50.iloc[-1])
+        e200   = float(ema200.iloc[-1])
+        st_val = str(st_series.iloc[-1])           # "BUY" or "SELL"
+
+        if np.isnan(e50) or np.isnan(e200):
             return None, 0.0
 
-        # Trend: purely EMA50 position
-        if price > e50:
+        # Individual condition flags
+        above_ema50  = price > e50
+        above_ema200 = price > e200
+        st_buy       = st_val == "BUY"
+
+        buy_score  = sum([above_ema50, above_ema200, st_buy])
+        sell_score = sum([not above_ema50, not above_ema200, not st_buy])
+
+        log.info(
+            f"[H1] EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+            f"price={price:.2f} → buy_score={buy_score}/3 sell_score={sell_score}/3"
+        )
+
+        if buy_score == 3:
             trend = "BUY"
-            rsi_bonus = 10.0 if (not np.isnan(h1_rsi) and h1_rsi > 50.0) else 0.0
-            rsi_label = "güçlü (RSI>50, +10 bonus)" if rsi_bonus else "zayıf (RSI≤50, no bonus)"
+            rsi_bonus = 10.0
             log.info(
-                f"[H1] BUY: price={price:.2f} > EMA50={e50:.2f}, "
-                f"RSI={h1_rsi:.1f} — {rsi_label}"
+                f"[H1] H1 EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+                f"trend=BUY (güçlü — üçü uyuşuyor, +10 bonus)"
+            )
+        elif sell_score == 3:
+            trend = "SELL"
+            rsi_bonus = 10.0
+            log.info(
+                f"[H1] H1 EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+                f"trend=SELL (güçlü — üçü uyuşuyor, +10 bonus)"
+            )
+        elif buy_score == 2:
+            trend = "BUY"
+            rsi_bonus = 0.0
+            log.info(
+                f"[H1] H1 EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+                f"trend=BUY (zayıf — ikisi uyuşuyor, no bonus)"
+            )
+        elif sell_score == 2:
+            trend = "SELL"
+            rsi_bonus = 0.0
+            log.info(
+                f"[H1] H1 EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+                f"trend=SELL (zayıf — ikisi uyuşuyor, no bonus)"
             )
         else:
-            trend = "SELL"
-            rsi_bonus = 10.0 if (not np.isnan(h1_rsi) and h1_rsi < 50.0) else 0.0
-            rsi_label = "güçlü (RSI<50, +10 bonus)" if rsi_bonus else "zayıf (RSI≥50, no bonus)"
             log.info(
-                f"[H1] SELL: price={price:.2f} < EMA50={e50:.2f}, "
-                f"RSI={h1_rsi:.1f} — {rsi_label}"
+                f"[H1] H1 EMA50={e50:.2f} EMA200={e200:.2f} Supertrend={st_val} "
+                f"trend=NONE (göstergeler çelişiyor)"
             )
+            return None, 0.0
 
         return trend, rsi_bonus
 

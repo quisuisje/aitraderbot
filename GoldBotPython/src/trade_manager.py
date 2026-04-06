@@ -83,7 +83,7 @@ class TradeManager(QThread):
     connected       = pyqtSignal(bool)
 
     POLL_SECONDS = 1      # Account/position update interval
-    STRATEGY_SECONDS = 1  # Fast analyze interval (her döngüde analyze_fast çağrılır)
+    STRATEGY_SECONDS = 3  # Her 3 saniyede bir analyze() çağrılır
 
     def __init__(self, config: dict, db: Database):
         super().__init__()
@@ -122,8 +122,6 @@ class TradeManager(QThread):
         self._emergency_event = threading.Event()
         # Strategy timing
         self._last_strategy_time: float = 0.0
-        # M5 bar tracking for analyze_slow (her yeni M5 mumunda bir kez çağrılır)
-        self._last_m5_time: Optional[datetime] = None
         # Cooldown: aynı yönde 30 saniye geçmeden yeni işlem açılmaz
         self._last_trade_time: Dict[str, float] = {}  # direction → timestamp
         self._trade_cooldown_seconds: float = 30.0
@@ -402,59 +400,44 @@ class TradeManager(QThread):
         except Exception as exc:
             log.debug(f"[Tick] chart update error: {exc}")
 
-        # 7. Her yeni M5 mumu oluşunca analyze_slow() çağır
+        # 7. Her STRATEGY_SECONDS saniyede bir tam analiz çağır
+        now_ts2 = time.time()
+        _should_analyze = (now_ts2 - self._last_strategy_time) >= self.STRATEGY_SECONDS
+        if not _should_analyze:
+            return
+        self._last_strategy_time = now_ts2
+
         try:
-            _m5_last_bar_time: Optional[datetime] = None
-            if df_m5 is not None and len(df_m5) > 0:
-                _ts = df_m5.index[-1]
-                _m5_last_bar_time = _ts.to_pydatetime() if hasattr(_ts, "to_pydatetime") else _ts
+            df_h1  = self.mt5.get_ohlcv("H1",  count=200)
         except Exception as exc:
-            log.debug(f"[Tick] M5 bar time parse error: {exc}")
-            _m5_last_bar_time = None
-
-        _is_new_m5_bar = (
-            _m5_last_bar_time is not None
-            and _m5_last_bar_time != self._last_m5_time
-        )
-        if _is_new_m5_bar:
-            self._last_m5_time = _m5_last_bar_time
-            try:
-                df_h1  = self.mt5.get_ohlcv("H1",  count=200)
-            except Exception as exc:
-                self._emit_log("WARNING", f"[Tick] H1 veri çekme hatası: {exc}")
-                df_h1 = None
-            try:
-                df_m15 = self.mt5.get_ohlcv("M15", count=300)
-            except Exception as exc:
-                self._emit_log("WARNING", f"[Tick] M15 veri çekme hatası: {exc}")
-                df_m15 = None
-            try:
-                self.strategy.analyze_slow(
-                    df_m5=df_m5, df_h1=df_h1, df_m15=df_m15, spread=spread_pts,
-                )
-                log.debug("[Strategy] analyze_slow() çağrıldı (yeni M5 mumu)")
-            except Exception as exc:
-                tb = traceback.format_exc()
-                self._emit_log("ERROR", f"[Tick] analyze_slow hatası: {exc}\n{tb}")
-
-        # 8. Fetch M1 for fast analysis
+            self._emit_log("WARNING", f"[Tick] H1 veri çekme hatası: {exc}")
+            df_h1 = None
+        try:
+            df_m15 = self.mt5.get_ohlcv("M15", count=300)
+        except Exception as exc:
+            self._emit_log("WARNING", f"[Tick] M15 veri çekme hatası: {exc}")
+            df_m15 = None
         try:
             df_m1  = self.mt5.get_ohlcv("M1",  count=200)
         except Exception as exc:
             self._emit_log("WARNING", f"[Tick] M1 veri çekme hatası: {exc}")
             df_m1 = None
 
-        # 9. analyze_fast() — her döngüde çağrılır
+        # 8. analyze() — her 3 saniyede tam strateji analizi
         _strategy_start = time.time()
         try:
-            signal: SignalResult = self.strategy.analyze_fast(df_m1=df_m1)
+            signal: SignalResult = self.strategy.analyze(
+                df_m5=df_m5, df_h1=df_h1, df_m1=df_m1,
+                df_m15=df_m15, spread=spread_pts,
+            )
         except Exception as exc:
             tb = traceback.format_exc()
-            self._emit_log("ERROR", f"[Tick] analyze_fast hatası: {exc}\n{tb}")
+            self._emit_log("ERROR", f"[Tick] analyze hatası: {exc}\n{tb}")
             self.error_occurred.emit(str(exc))
             return
         _signal_gen_time = time.time()
-        log.debug(f"[Strategy] analyze_fast süresi: {(_signal_gen_time - _strategy_start) * 1000:.1f}ms")
+        log.info(f"[Strategy] analyze süresi: {(_signal_gen_time - _strategy_start) * 1000:.1f}ms | "
+                 f"sinyal={signal.direction or 'YOK'} score={signal.total_score:.1f}")
 
         # Always emit signal for UI (even if no trade)
         sig_dict = {

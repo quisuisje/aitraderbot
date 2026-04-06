@@ -448,9 +448,11 @@ class DashboardWidget(QWidget):
                 self._chart_widget.ci.layout.setRowStretchFactor(2, 1)
                 self._chart_widget.ci.layout.setRowStretchFactor(3, 1)
 
+                # Set background on the container widget (PlotItem has no setBackground)
+                self._chart_widget.setBackground("#0d1117")
+
                 # Common styling for all panels
                 for _plt in [self._plot_main, self._plot_rsi, self._plot_macd]:
-                    _plt.setBackground("#0d1117")
                     _plt.showGrid(x=True, y=True, alpha=0.07)
                     _plt.hideAxis("left")
                     _plt.showAxis("right")

@@ -23,8 +23,11 @@ DB_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "goldbot.db")
 class Database:
     """Thread-safe (via new connection per call) SQLite wrapper."""
 
-    def __init__(self, db_path: str = DB_FILE):
+    def __init__(self, db_path: str = DB_FILE, config: dict | None = None):
         self.db_path = os.path.abspath(db_path)
+        self._connection_timeout = int(
+            (config or {}).get("system", {}).get("db_connection_timeout", 10)
+        )
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_db()
 
@@ -34,7 +37,7 @@ class Database:
         last_exc = None
         for attempt in range(retries):
             try:
-                conn = sqlite3.connect(self.db_path, timeout=10)
+                conn = sqlite3.connect(self.db_path, timeout=self._connection_timeout)
                 conn.row_factory = sqlite3.Row
                 return conn
             except sqlite3.OperationalError as exc:

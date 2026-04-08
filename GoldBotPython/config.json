@@ -138,5 +138,21 @@
     "port": 8080,
     "password": "CHANGE_ME_BEFORE_USE",
     "jwt_secret": "CHANGE_ME_USE_A_LONG_RANDOM_SECRET_KEY"
+  },
+  "system": {
+    "poll_seconds": 1,
+    "history_sync_interval_seconds": 300,
+    "web_cache_ttl_seconds": 5.0,
+    "db_connection_timeout": 10
+  },
+  "analyzer": {
+    "interval_minutes": 15,
+    "model": "llama-3.3-70b-versatile",
+    "max_prompt_length": 4000
+  },
+  "updater": {
+    "interval_minutes": 5,
+    "remote": "origin",
+    "branch": "main"
   }
 }

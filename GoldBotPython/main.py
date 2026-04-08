@@ -72,7 +72,7 @@ def main():
 
     # Initialize database (shared between UI and web server)
     from src.database import Database
-    db = Database()
+    db = Database(config=config)
 
     # Start web server in background daemon thread (if enabled in config)
     _start_web_server(config, db)

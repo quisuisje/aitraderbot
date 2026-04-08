@@ -82,8 +82,9 @@ class TradeManager(QThread):
     log_message     = pyqtSignal(str, str)
     connected       = pyqtSignal(bool)
 
-    POLL_SECONDS = 1      # Account/position update interval
-    STRATEGY_SECONDS = 3  # Her 3 saniyede bir analyze() çağrılır
+    # Varsayılan değerler — __init__ içinde config'den override edilir
+    POLL_SECONDS = 1
+    STRATEGY_SECONDS = 3
 
     def __init__(self, config: dict, db: Database):
         super().__init__()
@@ -96,6 +97,12 @@ class TradeManager(QThread):
         self.mt5      = MT5Connector(config)
         self.strategy = GoldStrategy(config)
         self.risk     = RiskManager(config)
+
+        # Config'den sistem parametrelerini oku
+        _sys_cfg = self.config.get("system", {})
+        _strat_cfg = self.config.get("strategy", {})
+        self.POLL_SECONDS     = int(_sys_cfg.get("poll_seconds", 1))
+        self.STRATEGY_SECONDS = int(_strat_cfg.get("strategy_interval_seconds", 3))
 
         trading = self.config.get("trading", {})
 
@@ -122,12 +129,12 @@ class TradeManager(QThread):
         self._emergency_event = threading.Event()
         # Strategy timing
         self._last_strategy_time: float = 0.0
-        # Cooldown: aynı yönde 30 saniye geçmeden yeni işlem açılmaz
+        # Cooldown: config'den oku (strategy.cooldown_seconds)
         self._last_trade_time: Dict[str, float] = {}  # direction → timestamp
-        self._trade_cooldown_seconds: float = 30.0
-        # History sync timing (every 5 minutes)
+        self._trade_cooldown_seconds: float = float(_strat_cfg.get("cooldown_seconds", 30.0))
+        # History sync timing — config'den oku (system.history_sync_interval_seconds)
         self._last_history_sync: float = 0.0
-        self._history_sync_interval = 300.0  # 5 minutes
+        self._history_sync_interval = float(_sys_cfg.get("history_sync_interval_seconds", 300.0))
         # Cached symbol info (refreshed each tick) — used by _manage_positions
         self._sym_info: Dict[str, Any] = {}
 
@@ -219,8 +226,10 @@ class TradeManager(QThread):
         """Hot-reload configuration into all components (no restart required)."""
         try:
             self.config = new_config
-            trading = new_config.get("trading", {})
+            trading  = new_config.get("trading", {})
             risk_cfg = new_config.get("risk", {})
+            sys_cfg  = new_config.get("system", {})
+            strat_cfg = new_config.get("strategy", {})
 
             self._symbol = trading.get("symbol", self._symbol)
             self._magic  = int(trading.get("magic_number", self._magic))
@@ -231,6 +240,12 @@ class TradeManager(QThread):
 
             self._time_exit_enabled = bool(risk_cfg.get("time_exit_enabled", True))
             self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 10))
+
+            # Sistem parametrelerini de güncelle
+            self.POLL_SECONDS              = int(sys_cfg.get("poll_seconds", self.POLL_SECONDS))
+            self.STRATEGY_SECONDS          = int(strat_cfg.get("strategy_interval_seconds", self.STRATEGY_SECONDS))
+            self._trade_cooldown_seconds   = float(strat_cfg.get("cooldown_seconds", self._trade_cooldown_seconds))
+            self._history_sync_interval    = float(sys_cfg.get("history_sync_interval_seconds", self._history_sync_interval))
 
             self.strategy.reload_config(new_config)
             self.risk.reload_config(new_config)

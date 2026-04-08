@@ -84,9 +84,9 @@ _DEFAULT_SCORES = {"H1": 0, "M15": 0, "M5": 0, "M1": 0}
 
 _VALID_TF = {"M1", "M5", "M15", "M30", "H1"}
 
-# ── Extended status cache (TTL 5 s) ───────────────────────────────────────────
+# ── Extended status cache (TTL config'den okunur: system.web_cache_ttl_seconds) ──
 _ext_cache: Dict[str, Any] = {"data": {}, "ts": 0.0}
-_EXT_TTL = 5.0  # seconds
+_EXT_TTL = 5.0  # default; start_web_server() tarafından config'den override edilir
 
 
 def _compute_ext_status_sync(bot_state, db, mt5_connector) -> Dict[str, Any]:
@@ -1104,7 +1104,10 @@ _uvicorn_server: Optional[Any] = None
 
 def start_web_server(config: dict, db, mt5_connector=None) -> bool:
     """Start uvicorn in a daemon thread. Returns True if started."""
-    global _server_thread, _uvicorn_server
+    global _server_thread, _uvicorn_server, _EXT_TTL
+
+    # Cache TTL'yi config'den oku
+    _EXT_TTL = float(config.get("system", {}).get("web_cache_ttl_seconds", 5.0))
 
     if not WEB_AVAILABLE:
         log.warning(

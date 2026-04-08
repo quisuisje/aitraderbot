@@ -3,18 +3,31 @@ auto_updater.py – Her 5 dakikada bir GitHub'da yeni commit olup olmadığını
 Yeni commit varsa güvenli bir şekilde günceller ve botu yeniden başlatır.
 """
 
+import json
 import os
 import subprocess
 import sys
 import time
 from datetime import datetime
 
-# ── Ayarlar ──────────────────────────────────────────────────────────────────
+# ── Config yükle ─────────────────────────────────────────────────────────────
+def _load_config() -> dict:
+    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+_cfg = _load_config()
+_updater_cfg = _cfg.get("updater", {})
+
+# ── Ayarlar (config.json: updater bölümü) ────────────────────────────────────
 LOG_DIR       = os.path.join(os.path.dirname(__file__), "logs")
 UPDATER_LOG   = os.path.join(LOG_DIR, "auto_updater.log")
-INTERVAL_SEC  = 5 * 60           # 5 dakika
-REMOTE        = "origin"
-BRANCH        = "main"
+INTERVAL_SEC  = int(_updater_cfg.get("interval_minutes", 5)) * 60
+REMOTE        = str(_updater_cfg.get("remote", "origin"))
+BRANCH        = str(_updater_cfg.get("branch", "main"))
 
 # ── Yardımcı fonksiyonlar ─────────────────────────────────────────────────────
 

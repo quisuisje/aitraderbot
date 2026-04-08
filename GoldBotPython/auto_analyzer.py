@@ -3,6 +3,7 @@ auto_analyzer.py – Her 15 dakikada bir bot loglarını okur,
 Claude API ile analiz eder ve gerekirse Claude Code CLI ile düzeltme uygular.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -10,11 +11,23 @@ import time
 from datetime import datetime, timedelta, timezone
 from groq import Groq
 
-# ── Ayarlar ──────────────────────────────────────────────────────────────────
+# ── Config yükle ─────────────────────────────────────────────────────────────
+def _load_config() -> dict:
+    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+_cfg = _load_config()
+_analyzer_cfg = _cfg.get("analyzer", {})
+
+# ── Ayarlar (config.json: analyzer bölümü) ───────────────────────────────────
 LOG_DIR        = os.path.join(os.path.dirname(__file__), "logs")
 ANALYZER_LOG   = os.path.join(LOG_DIR, "auto_analyzer.log")
-INTERVAL_SEC   = 15 * 60          # 15 dakika
-MODEL          = "llama-3.3-70b-versatile"
+INTERVAL_SEC   = int(_analyzer_cfg.get("interval_minutes", 15)) * 60
+MODEL          = str(_analyzer_cfg.get("model", "llama-3.3-70b-versatile"))
 SYSTEM_PROMPT  = (
     "Sen bir Forex bot analistisin. GOLD scalping botunun loglarını analiz et. "
     "Hataları, düşük performansı, yanlış işlemleri tespit et. "
@@ -83,7 +96,7 @@ def _extract_prompt(text: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-_MAX_PROMPT_LEN = 4000   # LLM'den gelen prompt için maksimum karakter sınırı
+_MAX_PROMPT_LEN = int(_analyzer_cfg.get("max_prompt_length", 4000))  # config: analyzer.max_prompt_length
 _ALLOWED_PROMPT_PATTERN = re.compile(r"^[^\x00-\x08\x0b\x0c\x0e-\x1f`$|;&<>]+$", re.DOTALL)
 
 

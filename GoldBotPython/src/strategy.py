@@ -161,7 +161,7 @@ def _cci(df: pd.DataFrame, period: int = 20) -> pd.Series:
 
 
 def _supertrend(df: pd.DataFrame, period: int = 10,
-                multiplier: float = 3.0) -> pd.Series:
+                multiplier: float = 2.0) -> pd.Series:
     """
     Supertrend indicator.
 

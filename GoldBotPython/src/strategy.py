@@ -2,13 +2,14 @@
 Trend-Follow + Momentum Strategy for GoldBotPython.
 
 3-Step Entry Logic:
-  Step 1 — M15 Supertrend Ana Trend (hard filter):
-      M15 Supertrend birincil yön belirleyicidir (period=10, multiplier=3).
-      M15 Supertrend BUY → sadece BUY işlem açılır.
-      M15 Supertrend SELL → sadece SELL işlem açılır.
+  Step 1 — M5 Supertrend Ana Trend (hard filter):
+      M5 Supertrend birincil yön belirleyicidir (period=10, multiplier=2).
+      M5 Supertrend BUY → sadece BUY işlem açılır.
+      M5 Supertrend SELL → sadece SELL işlem açılır.
       H1 EMA50 ve EMA200 bonus puan kaynağıdır (zorunlu filtre değil).
       Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dönülür.
-      Skor: M15 Supertrend +10, H1 EMA50 aynı yönde +3, H1 EMA200 aynı yönde +2 (maks. 15).
+      M15 verisi sadece BOS ve HH-HL tespiti için kullanılır.
+      Skor: M5 Supertrend +10, H1 EMA50 aynı yönde +3, H1 EMA200 aynı yönde +2 (maks. 15).
 
   Step 2 — M5 Entry Conditions:
       Core (zorunlu): EMA çaprazı geçmeli (1/3 minimum)
@@ -521,8 +522,8 @@ class GoldStrategy:
                 self._h1m5_cache = None
                 return None
 
-            # --- Step 1: M15 Supertrend → ana trend ---
-            h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15)
+            # --- Step 1: M5 Supertrend → ana trend ---
+            h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15, df_m5)
             if h1_trend is None:
                 n_h1  = len(df_h1)  if df_h1  is not None else 0
                 n_m15 = len(df_m15) if df_m15 is not None else 0
@@ -929,9 +930,9 @@ class GoldStrategy:
         result.details["atr_status"] = "NORMAL"
 
         # ------------------------------------------------------------------
-        # STEP 1 — M15 Supertrend → ana trend (hard filter)
+        # STEP 1 — M5 Supertrend → ana trend (hard filter)
         # ------------------------------------------------------------------
-        h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15)
+        h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15, df_m5)
         if h1_trend is None:
             n_h1  = len(df_h1)  if df_h1  is not None else 0
             n_m15 = len(df_m15) if df_m15 is not None else 0
@@ -1161,18 +1162,20 @@ class GoldStrategy:
     # ------------------------------------------------------------------
 
     def _h1_trend(self, df_h1: Optional[pd.DataFrame],
-                  df_m15: Optional[pd.DataFrame] = None) -> Tuple[Optional[str], float, bool]:
+                  df_m15: Optional[pd.DataFrame] = None,
+                  df_m5: Optional[pd.DataFrame] = None) -> Tuple[Optional[str], float, bool]:
         """
-        Ana trend filtresi — M15 Supertrend birincil yön belirleyici, H1 EMA50 + EMA200 bonus puan.
+        Ana trend filtresi — M5 Supertrend birincil yön belirleyici, H1 EMA50 + EMA200 bonus puan.
 
         Ana Trend Skoru (maks. 15 puan):
-            M15 Supertrend BUY veya SELL : +10 (ana yön belirleyici)
+            M5 Supertrend BUY veya SELL  : +10 (ana yön belirleyici, period=10, multiplier=2)
             H1 EMA50 aynı yönde          : +3 bonus
             H1 EMA200 aynı yönde         : +2 bonus
 
-        BUY  koşulları: M15 Supertrend = BUY
-        SELL koşulları: M15 Supertrend = SELL
-        Fallback: M15 Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dön.
+        BUY  koşulları: M5 Supertrend = BUY
+        SELL koşulları: M5 Supertrend = SELL
+        Fallback: M5 Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dön.
+        M15 verisi sadece BOS ve HH-HL tespiti için kullanılır (bu metotta kullanılmaz).
 
         Returns:
             (trend, h1_score, h1_strong) where:
@@ -1220,22 +1223,23 @@ class GoldStrategy:
         e50_str  = f"{e50:.2f}"  if not np.isnan(e50)  else "N/A"
         e200_str = f"{e200:.2f}" if not np.isnan(e200) else "N/A"
 
-        # --- M15 Supertrend hesapla (ana yön belirleyici) ---
+        # --- M5 Supertrend hesapla (ana yön belirleyici, period=10, multiplier=2) ---
         min_st = 30   # Supertrend(10) için ~30 bar
         st_val = "NONE"
-        if df_m15 is not None and len(df_m15) >= min_st:
+        if df_m5 is not None and len(df_m5) >= min_st:
             try:
-                st_series = _supertrend(df_m15, period=10, multiplier=3.0)
+                st_series = _supertrend(df_m5, period=10, multiplier=2.0)
                 st_val = str(st_series.iloc[-1])   # "BUY" or "SELL"
+                log.info(f"[Step1] M5 Supertrend={st_val}")
             except Exception as exc:
-                log.warning(f"[M15] Supertrend hesaplama hatası: {exc}")
+                log.warning(f"[M5] Supertrend hesaplama hatası: {exc}")
                 st_val = "NONE"
         else:
-            n_m15 = len(df_m15) if df_m15 is not None else 0
-            log.info(f"[M15] Supertrend atlandı — veri sayısı {n_m15} < {min_st}")
+            n_m5 = len(df_m5) if df_m5 is not None else 0
+            log.info(f"[M5] Supertrend atlandı — veri sayısı {n_m5} < {min_st}")
 
         # ------------------------------------------------------------------
-        # Ana yön: M15 Supertrend (BUY/SELL) → +10 puan
+        # Ana yön: M5 Supertrend (BUY/SELL) → +10 puan
         # ------------------------------------------------------------------
         if st_val in ("BUY", "SELL"):
             trend    = st_val
@@ -1258,20 +1262,20 @@ class GoldStrategy:
                     log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +2 bonus")
 
             log.info(
-                f"[Step1] M15 Supertrend={st_val} trend={trend} "
+                f"[Step1] M5 Supertrend={st_val} trend={trend} "
                 f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
                 f"h1_score={h1_score:.0f}/15 h1_strong={h1_strong}"
             )
             return trend, h1_score, h1_strong
 
         # ------------------------------------------------------------------
-        # Fallback: M15 Supertrend NONE → H1 EMA50'ye dön
+        # Fallback: M5 Supertrend NONE → H1 EMA50'ye dön
         # ------------------------------------------------------------------
-        log.info(f"[Step1] M15 Supertrend={st_val} — H1 EMA50 fallback devrede")
+        log.info(f"[Step1] M5 Supertrend={st_val} — H1 EMA50 fallback devrede")
 
         if np.isnan(e50):
             log.warning(
-                f"M15 Supertrend={st_val} ve H1 EMA50=N/A — trend belirlenemiyor"
+                f"M5 Supertrend={st_val} ve H1 EMA50=N/A — trend belirlenemiyor"
             )
             return None, 0.0, False
 
@@ -1289,7 +1293,7 @@ class GoldStrategy:
                 log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +2 bonus (EMA50 fallback)")
 
         log.info(
-            f"[Step1] M15 Supertrend=NONE trend={trend} "
+            f"[Step1] M5 Supertrend=NONE trend={trend} "
             f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
             f"h1_score={h1_score:.0f}/15 h1_strong={h1_strong} (H1 EMA50 fallback)"
         )

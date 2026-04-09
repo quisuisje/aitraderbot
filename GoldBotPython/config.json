@@ -81,6 +81,7 @@
     "ema200_enabled": true,
     "hh_hl_enabled": true,
     "hh_hl_lookback": 10,
+    "bos_lookback": 10,
     "cooldown_seconds": 180
   },
   "risk": {

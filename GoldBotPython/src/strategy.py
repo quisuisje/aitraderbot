@@ -1339,7 +1339,7 @@ class GoldStrategy:
         try:
             current_price = float(df_m15["close"].iloc[-1])
             if trend == "BUY":
-                last_swing_high = _swing_high(df_m15, lookback=50)
+                last_swing_high = _swing_high(df_m15, lookback=10)
                 if current_price > last_swing_high:
                     score += 15.0
                     log.info(
@@ -1352,7 +1352,7 @@ class GoldStrategy:
                         f"swing_high({last_swing_high:.2f})"
                     )
             else:
-                last_swing_low = _swing_low(df_m15, lookback=50)
+                last_swing_low = _swing_low(df_m15, lookback=10)
                 if current_price < last_swing_low:
                     score += 15.0
                     log.info(

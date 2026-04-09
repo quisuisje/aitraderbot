@@ -11,6 +11,18 @@ COLOR_RED = "#ef4444"
 COLOR_YELLOW = "#f59e0b"
 COLOR_ACCENT = "#3b82f6"
 
+# Backward-compatible aliases used across dashboard/log widgets
+COLOR_PROFIT = COLOR_GREEN
+COLOR_LOSS = COLOR_RED
+COLOR_NEUTRAL = COLOR_TEXT_SECONDARY
+COLOR_BG_WIDGET = COLOR_PANEL
+
+# Timeframe score colors
+COLOR_TF_H1 = "#8b5cf6"
+COLOR_TF_M15 = "#3b82f6"
+COLOR_TF_M5 = "#06b6d4"
+COLOR_TF_M1 = "#10b981"
+
 DARK_STYLE = """
 QMainWindow, QDialog {
     background-color: #0a0e1a;

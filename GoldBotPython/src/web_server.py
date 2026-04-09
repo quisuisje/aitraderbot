@@ -55,6 +55,21 @@ from .logger import setup_logger
 log = setup_logger("WebServer")
 
 _WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
+_CONFIG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config.json"))
+
+
+def _read_config_file() -> Dict[str, Any]:
+    """Read config.json from disk and return whole payload."""
+    with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def _write_config_file(cfg: Dict[str, Any]) -> None:
+    """Persist config.json to disk."""
+    with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -969,10 +984,10 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
     @app.get("/config")
     async def get_config():
         try:
-            return bot_state.get_config()
+            return _read_config_file()
         except Exception as exc:
             log.error(f"GET /config error: {exc}")
-            return {}
+            return JSONResponse({"detail": str(exc)}, status_code=500)
 
     # ── POST /start ───────────────────────────────────────────────────────────
 
@@ -1049,44 +1064,40 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
 
     # ── POST /config ──────────────────────────────────────────────────────────
 
-    _REQUIRED_CONFIG_SECTIONS = {"mt5", "trading", "strategy", "risk"}
-
     @app.post("/config")
     async def save_config(request: Request):
         try:
             body = await request.json()
         except Exception:
             return JSONResponse({"detail": "Geçersiz JSON"}, status_code=400)
+
+        if not isinstance(body, dict):
+            return JSONResponse({"detail": "Geçersiz payload"}, status_code=422)
+
         try:
             pwd = str(body.get("password", ""))
-            expected = _get_web_password(bot_state)
+            current_cfg = _read_config_file()
+            expected = str(current_cfg.get("web", {}).get("password", ""))
             if not _check_password(pwd, expected):
                 return JSONResponse({"detail": "Yanlış şifre"}, status_code=401)
 
-            # Strip password from the config payload before saving
             new_cfg = {k: v for k, v in body.items() if k != "password"}
+            if not isinstance(new_cfg, dict):
+                return JSONResponse({"detail": "Geçersiz config verisi"}, status_code=422)
 
-            # Validate required sections
-            missing = _REQUIRED_CONFIG_SECTIONS - new_cfg.keys()
-            if missing:
-                return JSONResponse(
-                    {"detail": f"Config eksik bölümler: {', '.join(sorted(missing))}"},
-                    status_code=422,
-                )
-            for section in _REQUIRED_CONFIG_SECTIONS:
-                if not isinstance(new_cfg.get(section), dict):
-                    return JSONResponse(
-                        {"detail": f"Config bölümü geçersiz tip: '{section}' bir dict olmalı"},
-                        status_code=422,
-                    )
+            _write_config_file(new_cfg)
 
-            save_fn = bot_state.get_save_config_fn()
-            if save_fn:
-                save_fn(new_cfg)
-                bot_state.update_config(new_cfg)
-                bot_state.set_config_updated()
-                return {"status": "ok", "message": "Ayarlar kaydedildi"}
-            return JSONResponse({"detail": "Ayar kaydı kullanılamıyor"}, status_code=503)
+            bot_state.update_config(new_cfg)
+            bot_state.set_config_updated()
+
+            reload_fn = bot_state.get_reload_config_fn()
+            if reload_fn:
+                try:
+                    reload_fn(new_cfg)
+                except TypeError:
+                    reload_fn()
+
+            return {"status": "ok", "message": "Ayarlar kaydedildi"}
         except Exception as exc:
             log.error(f"POST /config error: {exc}")
             return JSONResponse({"detail": str(exc)}, status_code=500)

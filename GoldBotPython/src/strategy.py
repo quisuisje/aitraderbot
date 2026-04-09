@@ -2,32 +2,32 @@
 Trend-Follow + Momentum Strategy for GoldBotPython.
 
 3-Step Entry Logic:
-  Step 1 — H1 Trend (hard filter):
-      H1 Supertrend birincil yön belirleyicidir.
-      H1 Supertrend BUY → sadece BUY işlem açılır.
-      H1 Supertrend SELL → sadece SELL işlem açılır.
-      EMA50 ve EMA200 bonus puan kaynağıdır (zorunlu filtre değil).
-      Supertrend NONE veya hesaplanamadıysa EMA50'ye dönülür.
-      Skor: Supertrend +25, EMA50 aynı yönde +5, EMA200 aynı yönde +5 (maks. 35).
+  Step 1 — M15 Supertrend Ana Trend (hard filter):
+      M15 Supertrend birincil yön belirleyicidir (period=10, multiplier=3).
+      M15 Supertrend BUY → sadece BUY işlem açılır.
+      M15 Supertrend SELL → sadece SELL işlem açılır.
+      H1 EMA50 ve EMA200 bonus puan kaynağıdır (zorunlu filtre değil).
+      Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dönülür.
+      Skor: M15 Supertrend +25, H1 EMA50 aynı yönde +5, H1 EMA200 aynı yönde +5 (maks. 35).
 
   Step 2 — M5 Entry Conditions:
-      Core (zorunlu): RSI + EMA çaprazı her ikisi de geçmeli (2/4 minimum)
-      Bonus (opsiyonel): MACD + BB bant ek puan katar, zorunlu değil
+      Core (zorunlu): EMA çaprazı geçmeli (1/3 minimum)
+      Bonus (opsiyonel): RSI +8, MACD +7, BB +5 ek puan katar, zorunlu değil
       H1 güçlü trend (EMA50+EMA200 aynı yön) varsa 1/4 yeterli
       BUY için:
-        • RSI > 40 (core)
         • EMA9 > EMA21 (core)
-        • MACD histogram pozitif VEYA sıfırı yukarı kesiyor (bonus)
-        • Fiyat BB orta bandının üzerinde (bonus)
+        • RSI > 40 → +8 bonus puan (işlemi engellemez)
+        • MACD histogram pozitif VEYA sıfırı yukarı kesiyor (bonus +7)
+        • Fiyat BB orta bandının üzerinde (bonus +5)
       SELL için:
-        • RSI < 60 (core)
         • EMA9 < EMA21 (core)
-        • MACD histogram negatif VEYA sıfırı aşağı kesiyor (bonus)
-        • Fiyat BB orta bandının altında (bonus)
+        • RSI < 60 → +8 bonus puan (işlemi engellemez)
+        • MACD histogram negatif VEYA sıfırı aşağı kesiyor (bonus +7)
+        • Fiyat BB orta bandının altında (bonus +5)
 
   Step 3 — M1 Trigger (dual condition — biri yeterli):
-      BUY için:  close > prev_high  VEYA  (close > prev_close AND RSI > 50 AND MACD hist > 0)
-      SELL için: close < prev_low   VEYA  (close < prev_close AND RSI < 50 AND MACD hist < 0)
+      BUY için:  close > prev_high  VEYA  (close > prev_close AND MACD hist > 0)
+      SELL için: close < prev_low   VEYA  (close < prev_close AND MACD hist < 0)
       Log'da hangi koşulun (A/B/A+B) tetiklendiği belirtilir.
 
 SL: Swing tabanlı (ATR destekli).
@@ -518,19 +518,20 @@ class GoldStrategy:
                 self._h1m5_cache = None
                 return None
 
-            # --- Step 1: H1 trend ---
-            h1_trend, h1_score, h1_strong = self._h1_trend(df_h1)
+            # --- Step 1: M15 Supertrend → ana trend ---
+            h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15)
             if h1_trend is None:
-                n = len(df_h1) if df_h1 is not None else 0
+                n_h1  = len(df_h1)  if df_h1  is not None else 0
+                n_m15 = len(df_m15) if df_m15 is not None else 0
                 log.info(
-                    f"[analyze_slow] H1 trend belirlenemedi — "
-                    f"H1 veri sayısı: {n}, EMA50 için {self.ema_trend + 5} lazım, "
-                    f"EMA200 için 200 lazım — cache güncellenmedi"
+                    f"[analyze_slow] Trend belirlenemedi — "
+                    f"M15 veri sayısı: {n_m15}, H1 veri sayısı: {n_h1}, "
+                    f"EMA50 için {self.ema_trend + 5} lazım — cache güncellenmedi"
                 )
                 self._h1m5_cache = None
                 return None
 
-            log.info(f"[analyze_slow/Step1] H1 trend = {h1_trend}, h1_score={h1_score:.0f}/35")
+            log.info(f"[analyze_slow/Step1] trend={h1_trend}, h1_score={h1_score:.0f}/35")
 
             self._prev_tf_scores["H1"] = h1_score
 
@@ -686,57 +687,51 @@ class GoldStrategy:
 
         rsi_valid = not np.isnan(m1_rsi)
 
+        rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+
         # --- Tetik koşulları ---
         if trend == "BUY":
             cond_a = last_close > prev_high
-            cond_b = (
-                last_close > prev_close
-                and rsi_valid and m1_rsi > 50
-                and m1_hist > 0
-            )
+            # RSI koşulu kaldırıldı — sadece close > prev_close yeterli
+            cond_b = last_close > prev_close and m1_hist > 0
             triggered = cond_a or cond_b
             if triggered:
                 if cond_a and cond_b:
                     trigger_label = (
                         f"A+B: close({last_close:.2f})>prev_high({prev_high:.2f}) "
-                        f"& momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                        f"& close>prev_close MACD_hist={m1_hist:.5f}>0 (RSI={rsi_str})"
                     )
                 elif cond_a:
                     trigger_label = f"A: close({last_close:.2f})>prev_high({prev_high:.2f})"
                 else:
                     trigger_label = (
                         f"B: close({last_close:.2f})>prev_close({prev_close:.2f}), "
-                        f"RSI={m1_rsi:.1f}>50, MACD_hist={m1_hist:.5f}>0"
+                        f"MACD_hist={m1_hist:.5f}>0 (RSI={rsi_str})"
                     )
             else:
-                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
                 trigger_label = (
                     f"MISS — close({last_close:.2f}) prev_high({prev_high:.2f}) "
                     f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
                 )
         else:  # SELL
             cond_a = last_close < prev_low
-            cond_b = (
-                last_close < prev_close
-                and rsi_valid and m1_rsi < 50
-                and m1_hist < 0
-            )
+            # RSI koşulu kaldırıldı — sadece close < prev_close yeterli
+            cond_b = last_close < prev_close and m1_hist < 0
             triggered = cond_a or cond_b
             if triggered:
                 if cond_a and cond_b:
                     trigger_label = (
                         f"A+B: close({last_close:.2f})<prev_low({prev_low:.2f}) "
-                        f"& momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                        f"& close<prev_close MACD_hist={m1_hist:.5f}<0 (RSI={rsi_str})"
                     )
                 elif cond_a:
                     trigger_label = f"A: close({last_close:.2f})<prev_low({prev_low:.2f})"
                 else:
                     trigger_label = (
                         f"B: close({last_close:.2f})<prev_close({prev_close:.2f}), "
-                        f"RSI={m1_rsi:.1f}<50, MACD_hist={m1_hist:.5f}<0"
+                        f"MACD_hist={m1_hist:.5f}<0 (RSI={rsi_str})"
                     )
             else:
-                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
                 trigger_label = (
                     f"MISS — close({last_close:.2f}) prev_low({prev_low:.2f}) "
                     f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
@@ -931,24 +926,25 @@ class GoldStrategy:
         result.details["atr_status"] = "NORMAL"
 
         # ------------------------------------------------------------------
-        # STEP 1 — H1 Trend hard filter (EMA50 position only)
+        # STEP 1 — M15 Supertrend → ana trend (hard filter)
         # ------------------------------------------------------------------
-        h1_trend, h1_score, h1_strong = self._h1_trend(df_h1)
+        h1_trend, h1_score, h1_strong = self._h1_trend(df_h1, df_m15)
         if h1_trend is None:
-            n = len(df_h1) if df_h1 is not None else 0
+            n_h1  = len(df_h1)  if df_h1  is not None else 0
+            n_m15 = len(df_m15) if df_m15 is not None else 0
             log.info(
-                f"[Strategy] NO SIGNAL — H1 trend belirlenemedi: "
-                f"H1 veri sayısı: {n}, EMA50 için {self.ema_trend + 5} lazım, "
-                f"EMA200 için 200 lazım"
+                f"[Strategy] NO SIGNAL — Ana trend belirlenemedi: "
+                f"M15 veri sayısı: {n_m15}, H1 veri sayısı: {n_h1}, "
+                f"EMA50 için {self.ema_trend + 5} lazım"
             )
             result.details["filter_reason"] = (
-                f"H1 trend undetermined — H1 veri sayısı: {n}, "
-                f"EMA50 için {self.ema_trend + 5} lazım"
+                f"Ana trend undetermined — M15 veri sayısı: {n_m15}, "
+                f"H1 veri sayısı: {n_h1}"
             )
             result.timeframe_scores = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
             return result
 
-        log.info(f"[Step1] H1 trend = {h1_trend}, h1_score={h1_score:.0f}/35")
+        log.info(f"[Step1] trend={h1_trend}, h1_score={h1_score:.0f}/35")
 
         result.h1_score = h1_score
         self._prev_tf_scores["H1"] = h1_score
@@ -1161,134 +1157,138 @@ class GoldStrategy:
     # Step 1 helpers
     # ------------------------------------------------------------------
 
-    def _h1_trend(self, df_h1: Optional[pd.DataFrame]) -> Tuple[Optional[str], float, bool]:
+    def _h1_trend(self, df_h1: Optional[pd.DataFrame],
+                  df_m15: Optional[pd.DataFrame] = None) -> Tuple[Optional[str], float, bool]:
         """
-        H1 trend filter — Supertrend birincil yön belirleyici, EMA50 + EMA200 bonus puan.
+        Ana trend filtresi — M15 Supertrend birincil yön belirleyici, H1 EMA50 + EMA200 bonus puan.
 
-        H1 Ana Trend Skoru (maks. 35 puan):
-            Supertrend BUY veya SELL : +25 (ana yön belirleyici)
-            EMA50 aynı yönde         : +5 bonus
-            EMA200 aynı yönde        : +5 bonus
+        Ana Trend Skoru (maks. 35 puan):
+            M15 Supertrend BUY veya SELL : +25 (ana yön belirleyici)
+            H1 EMA50 aynı yönde          : +5 bonus
+            H1 EMA200 aynı yönde         : +5 bonus
 
-        BUY  koşulları: H1 Supertrend = BUY
-        SELL koşulları: H1 Supertrend = SELL
-        Fallback: Supertrend NONE veya hesaplanamadıysa EMA50'ye dön.
+        BUY  koşulları: M15 Supertrend = BUY
+        SELL koşulları: M15 Supertrend = SELL
+        Fallback: M15 Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dön.
 
         Returns:
             (trend, h1_score, h1_strong) where:
             trend    = 'BUY' | 'SELL' | None
             h1_score = 0-35 puan
-            h1_strong = True when EMA50 confirms Supertrend direction
+            h1_strong = True when H1 EMA50 confirms Supertrend direction
         """
-        if df_h1 is None or len(df_h1) == 0:
+        # --- H1 EMA50 / EMA200 (bonus için) ---
+        e50  = float("nan")
+        e200 = float("nan")
+        h1_price = float("nan")
+
+        if df_h1 is not None and len(df_h1) > 0:
+            n_h1 = len(df_h1)
+            min_ema50  = self.ema_trend + 5   # EMA50 için ~55 bar
+            min_ema200 = 200
+            h1_close   = df_h1["close"]
+            h1_price   = float(h1_close.iloc[-1])
+
+            log.info(
+                f"H1 veri sayısı: {n_h1}, EMA50 için {min_ema50} lazım, "
+                f"EMA200 için {min_ema200} lazım"
+            )
+
+            if n_h1 >= min_ema50:
+                ema50_val = float(_ema(h1_close, self.ema_trend).iloc[-1])
+                if not np.isnan(ema50_val):
+                    e50 = ema50_val
+
+            if n_h1 >= min_ema200:
+                ema200_val = float(_ema(h1_close, 200).iloc[-1])
+                if not np.isnan(ema200_val):
+                    e200 = ema200_val
+                else:
+                    log.info("[H1] EMA200 NaN — bonus atlandı")
+            else:
+                log.info(f"[H1] EMA200 atlandı — veri sayısı {n_h1} < {min_ema200}")
+        else:
             try:
                 import MetaTrader5 as _mt5_err
                 log.warning(f"H1 veri çekilemedi: {str(_mt5_err.last_error())}")
             except Exception:
                 log.warning("H1 veri çekilemedi: mt5 erişilemiyor")
-            return None, 0.0, False
 
-        n_bars = len(df_h1)
-        min_ema50  = self.ema_trend + 5   # EMA50 için ~55 bar
-        min_ema200 = 200
-        min_st     = 30                   # Supertrend(10) için ~30 bar
-
-        close = df_h1["close"]
-        price = float(close.iloc[-1])
-
-        log.info(
-            f"H1 veri sayısı: {n_bars}, EMA50 için {min_ema50} lazım, "
-            f"EMA200 için {min_ema200} lazım, Supertrend için {min_st} lazım"
-        )
-
-        # --- EMA50 hesapla (fallback + bonus için) ---
-        e50 = float("nan")
-        if n_bars >= min_ema50:
-            ema50_val = float(_ema(close, self.ema_trend).iloc[-1])
-            if not np.isnan(ema50_val):
-                e50 = ema50_val
-        e50_str = f"{e50:.2f}" if not np.isnan(e50) else "N/A"
-
-        # --- EMA200 hesapla (bonus için) ---
-        e200 = float("nan")
-        if n_bars >= min_ema200:
-            ema200_val = float(_ema(close, 200).iloc[-1])
-            if not np.isnan(ema200_val):
-                e200 = ema200_val
-            else:
-                log.info(f"[H1] EMA200 NaN — bonus atlandı")
-        else:
-            log.info(f"[H1] EMA200 atlandı — veri sayısı {n_bars} < {min_ema200}")
+        e50_str  = f"{e50:.2f}"  if not np.isnan(e50)  else "N/A"
         e200_str = f"{e200:.2f}" if not np.isnan(e200) else "N/A"
 
-        # --- Supertrend hesapla (ana yön belirleyici) ---
+        # --- M15 Supertrend hesapla (ana yön belirleyici) ---
+        min_st = 30   # Supertrend(10) için ~30 bar
         st_val = "NONE"
-        if n_bars >= min_st:
+        if df_m15 is not None and len(df_m15) >= min_st:
             try:
-                st_series = _supertrend(df_h1, period=10, multiplier=3.0)
+                st_series = _supertrend(df_m15, period=10, multiplier=3.0)
                 st_val = str(st_series.iloc[-1])   # "BUY" or "SELL"
             except Exception as exc:
-                log.warning(f"[H1] Supertrend hesaplama hatası: {exc}")
+                log.warning(f"[M15] Supertrend hesaplama hatası: {exc}")
                 st_val = "NONE"
         else:
-            log.info(f"[H1] Supertrend atlandı — veri sayısı {n_bars} < {min_st}")
+            n_m15 = len(df_m15) if df_m15 is not None else 0
+            log.info(f"[M15] Supertrend atlandı — veri sayısı {n_m15} < {min_st}")
 
         # ------------------------------------------------------------------
-        # Ana yön: Supertrend (BUY/SELL) → +25 puan
+        # Ana yön: M15 Supertrend (BUY/SELL) → +25 puan
         # ------------------------------------------------------------------
         if st_val in ("BUY", "SELL"):
             trend    = st_val
             h1_score = 25.0
             h1_strong = False
 
-            # EMA50 bonus: +5 puan (EMA50 zorunlu değil, sadece bonus)
-            if not np.isnan(e50):
-                above_ema50 = price > e50
+            # H1 EMA50 bonus: +5 puan (zorunlu değil, sadece bonus)
+            if not np.isnan(h1_price) and not np.isnan(e50):
+                above_ema50 = h1_price > e50
                 if (trend == "BUY" and above_ema50) or (trend == "SELL" and not above_ema50):
                     h1_score += 5.0
                     h1_strong = True
                     log.debug(f"[H1] EMA50 yönü uygun ({trend}) → +5 bonus")
 
-            # EMA200 bonus: +5 puan
-            if not np.isnan(e200):
-                above_ema200 = price > e200
+            # H1 EMA200 bonus: +5 puan
+            if not np.isnan(h1_price) and not np.isnan(e200):
+                above_ema200 = h1_price > e200
                 if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
                     h1_score += 5.0
                     log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus")
 
             log.info(
-                f"[H1] Supertrend={st_val} trend={trend} EMA50={e50_str} EMA200={e200_str} "
+                f"[Step1] M15 Supertrend={st_val} trend={trend} "
+                f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
                 f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong}"
             )
             return trend, h1_score, h1_strong
 
         # ------------------------------------------------------------------
-        # Fallback: Supertrend NONE → EMA50'ye dön
+        # Fallback: M15 Supertrend NONE → H1 EMA50'ye dön
         # ------------------------------------------------------------------
-        log.info(f"[H1] Supertrend={st_val} — EMA50 fallback devrede")
+        log.info(f"[Step1] M15 Supertrend={st_val} — H1 EMA50 fallback devrede")
 
         if np.isnan(e50):
             log.warning(
-                f"H1 veri sayısı: {n_bars}, EMA50 için {min_ema50} lazım — trend belirlenemiyor"
+                f"M15 Supertrend={st_val} ve H1 EMA50=N/A — trend belirlenemiyor"
             )
             return None, 0.0, False
 
-        above_ema50 = price > e50
+        above_ema50 = h1_price > e50
         trend       = "BUY" if above_ema50 else "SELL"
         h1_score    = 15.0   # EMA50 fallback puanı (Supertrend'den daha az)
         h1_strong   = False
 
-        # EMA200 bonus (fallback modunda da hesaplanır)
-        if not np.isnan(e200):
-            above_ema200 = price > e200
+        # H1 EMA200 bonus (fallback modunda da hesaplanır)
+        if not np.isnan(h1_price) and not np.isnan(e200):
+            above_ema200 = h1_price > e200
             if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
                 h1_score += 5.0
                 h1_strong = True
                 log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus (EMA50 fallback)")
 
         log.info(
-            f"[H1] Supertrend=NONE trend={trend} EMA50={e50_str} EMA200={e200_str} "
-            f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong} (EMA50 fallback)"
+            f"[Step1] M15 Supertrend=NONE trend={trend} "
+            f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
+            f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong} (H1 EMA50 fallback)"
         )
         return trend, h1_score, h1_strong
 
@@ -1590,9 +1590,10 @@ class GoldStrategy:
         Check M5 conditions for the given trend direction.
 
         Geçiş mantığı:
-          - RSI ve EMA çaprazı (core koşullar) her ikisi de geçmeli → 2/4 yeterli
+          - EMA çaprazı (core koşul) geçmeli — zorunlu filtre
+          - RSI doğru yönde ise +8 bonus puan (filtre değil, işlemi engellemez)
           - MACD ve BB bonus puan katar ama zorunlu değil
-          - H1 güçlü trend (EMA50+EMA200 aynı yön) varsa herhangi 1/4 yeterli
+          - H1 güçlü trend (EMA50+EMA200 aynı yön) varsa herhangi 1/3 yeterli
 
         Returns (all_passed, passed_labels, detail_dict).
         """
@@ -1629,22 +1630,21 @@ class GoldStrategy:
             log.debug(f"[Step2] Indicator error: {exc}")
             return False, [], {"error": str(exc)}
 
-        # Condition 1: RSI yön filtresi — BUY: RSI > 40, SELL: RSI < 60
+        # RSI bonus — filtre değil, sadece puan kaynağı (+8 doğru yönde, +0 yanlış)
         rsi_buy_threshold  = 40
         rsi_sell_threshold = 60
         if trend == "BUY":
             rsi_ok = rsi > rsi_buy_threshold
-            label = f"RSI({rsi:.1f}>{rsi_buy_threshold})"
-            (passed if rsi_ok else failed).append(label)
-            log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
         else:
             rsi_ok = rsi < rsi_sell_threshold
-            label = f"RSI({rsi:.1f}<{rsi_sell_threshold})"
-            (passed if rsi_ok else failed).append(label)
-            log.info(f"[Step2] RSI koşulu: {label} → {'PASS ✓' if rsi_ok else 'FAIL ✗'}")
+        rsi_bonus = 8.0 if rsi_ok else 0.0
+        log.info(
+            f"[Step2] RSI bonus: RSI={rsi:.1f} → "
+            f"{'RSI bonus +8' if rsi_ok else 'RSI bonus +0'} (filtre değil)"
+        )
 
-        # Condition 2: MACD histogram positive or crossing zero upward (BUY)
-        #              MACD histogram negative or crossing zero downward (SELL)
+        # Condition 1 (core): MACD histogram positive or crossing zero upward (BUY)
+        #                     MACD histogram negative or crossing zero downward (SELL)
         if trend == "BUY":
             macd_ok = hist_cur > 0 or (hist_prv < 0 and hist_cur >= 0)
             label = f"MACD_hist({hist_cur:.5f}>0 or↑cross)"
@@ -1656,7 +1656,7 @@ class GoldStrategy:
             (passed if macd_ok else failed).append(label)
             log.info(f"[Step2] MACD koşulu: {label} → {'PASS ✓' if macd_ok else 'FAIL ✗'}")
 
-        # Condition 3: Price vs BB mid band
+        # Condition 2 (core): Price vs BB mid band
         if trend == "BUY":
             bb_ok = price > mid
             label = f"BB_mid: price({price:.2f})>mid({mid:.2f})"
@@ -1668,7 +1668,7 @@ class GoldStrategy:
             (passed if bb_ok else failed).append(f"price({price:.2f})<BB_mid({mid:.2f})")
             log.info(f"[Step2] BB orta bant koşulu: {label} → {'PASS ✓' if bb_ok else 'FAIL ✗'}")
 
-        # Condition 4: EMA9 vs EMA21
+        # Condition 3 (core): EMA9 vs EMA21
         if trend == "BUY":
             ema_ok = e9 > e21
             label = f"EMA9({e9:.2f})>EMA21({e21:.2f})"
@@ -1680,16 +1680,17 @@ class GoldStrategy:
             (passed if ema_ok else failed).append(label)
             log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
 
-        # M5 momentum skoru: RSI=8, MACD=7, BB=5, EMA=5 (maks. 25 puan)
+        # M5 momentum skoru: RSI=8 (bonus), MACD=7, BB=5, EMA=5 (maks. 25 puan)
         m5_score = (
-            (8.0 if rsi_ok  else 0.0) +
+            rsi_bonus +
             (7.0 if macd_ok else 0.0) +
             (5.0 if bb_ok   else 0.0) +
             (5.0 if ema_ok  else 0.0)
         )
         details["m5_failed"] = failed
-        details["m5_main_pass_count"] = 4 - len(failed)  # 4 ana koşuldan kaç tanesi geçti
+        details["m5_main_pass_count"] = 3 - len(failed)  # 3 core koşuldan kaç tanesi geçti
         details["m5_score"] = m5_score
+        details["rsi_bonus"] = rsi_bonus
 
         # BB squeeze detection — bonus signal, not a hard requirement
         try:
@@ -1710,22 +1711,22 @@ class GoldStrategy:
             details["bb_expanding"] = False
 
         # Geçiş mantığı:
-        #   H1 güçlü trend (EMA50+EMA200 aynı yön): herhangi 1/4 yeterli
-        #   Normal: RSI ve EMA çaprazı (core koşullar) her ikisi de geçmeli
-        pass_count = 4 - len(failed)
+        #   H1 güçlü trend (EMA50+EMA200 aynı yön): herhangi 1/3 yeterli
+        #   Normal: EMA çaprazı (core koşul) geçmeli — RSI artık filtre değil
+        pass_count = 3 - len(failed)
         if h1_strong:
             all_ok = pass_count >= 1
             log.info(
-                f"[Step2] H1 güçlü trend — M5 eşik: 1/4 "
-                f"(geçen: {pass_count}/4) | passed={passed} failed={failed}"
+                f"[Step2] H1 güçlü trend — M5 eşik: 1/3 "
+                f"(geçen: {pass_count}/3) RSI bonus={rsi_bonus:.0f} | passed={passed} failed={failed}"
             )
         else:
-            # RSI ve EMA çaprazı her ikisi de geçmeli (core — 2/4 minimum)
-            all_ok = rsi_ok and ema_ok
+            # Sadece EMA çaprazı zorunlu (core) — RSI filtreden çıkarıldı
+            all_ok = ema_ok
             log.info(
                 f"[Step2] M5 {'PASS ✓' if all_ok else 'FAIL ✗'} "
-                f"({pass_count}/4, core: RSI={'✓' if rsi_ok else '✗'} EMA={'✓' if ema_ok else '✗'}) "
-                f"| passed={passed} failed={failed}"
+                f"({pass_count}/3, core: EMA={'✓' if ema_ok else '✗'}) "
+                f"RSI bonus={rsi_bonus:.0f} | passed={passed} failed={failed}"
             )
         return all_ok, passed, details
 
@@ -1772,53 +1773,55 @@ class GoldStrategy:
 
         rsi_valid = not np.isnan(m1_rsi)
 
+        rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
+
         if trend == "BUY":
             # Condition A: classic breakout
             cond_a = last_close > prev_high
-            # Condition B: momentum confirmation
-            cond_b = (
-                last_close > prev_close
-                and rsi_valid and m1_rsi > 50
-                and m1_hist > 0
-            )
+            # Condition B: close > prev_close (RSI koşulu kaldırıldı — sadece close yeterli)
+            cond_b = last_close > prev_close and m1_hist > 0
             ok = cond_a or cond_b
             if ok:
                 if cond_a and cond_b:
-                    trigger_label = f"A+B: close({last_close:.2f})>prev_high({prev_high:.2f}) & momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                    trigger_label = (
+                        f"A+B: close({last_close:.2f})>prev_high({prev_high:.2f}) "
+                        f"& close>prev_close MACD_hist={m1_hist:.5f}>0 (RSI={rsi_str})"
+                    )
                 elif cond_a:
                     trigger_label = f"A: close({last_close:.2f})>prev_high({prev_high:.2f})"
                 else:
-                    trigger_label = f"B: momentum — close({last_close:.2f})>prev_close({prev_close:.2f}), RSI={m1_rsi:.1f}>50, MACD_hist={m1_hist:.5f}>0"
+                    trigger_label = (
+                        f"B: close({last_close:.2f})>prev_close({prev_close:.2f}), "
+                        f"MACD_hist={m1_hist:.5f}>0 (RSI={rsi_str})"
+                    )
             else:
-                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
                 trigger_label = (
                     f"MISS — close({last_close:.2f}) prev_high({prev_high:.2f}) "
-                    f"prev_close({prev_close:.2f}) RSI={rsi_str} "
-                    f"MACD_hist={m1_hist:.5f}"
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
                 )
         else:
             # Condition A: classic breakdown
             cond_a = last_close < prev_low
-            # Condition B: momentum confirmation
-            cond_b = (
-                last_close < prev_close
-                and rsi_valid and m1_rsi < 50
-                and m1_hist < 0
-            )
+            # Condition B: close < prev_close (RSI koşulu kaldırıldı — sadece close yeterli)
+            cond_b = last_close < prev_close and m1_hist < 0
             ok = cond_a or cond_b
             if ok:
                 if cond_a and cond_b:
-                    trigger_label = f"A+B: close({last_close:.2f})<prev_low({prev_low:.2f}) & momentum(RSI={m1_rsi:.1f},hist={m1_hist:.5f})"
+                    trigger_label = (
+                        f"A+B: close({last_close:.2f})<prev_low({prev_low:.2f}) "
+                        f"& close<prev_close MACD_hist={m1_hist:.5f}<0 (RSI={rsi_str})"
+                    )
                 elif cond_a:
                     trigger_label = f"A: close({last_close:.2f})<prev_low({prev_low:.2f})"
                 else:
-                    trigger_label = f"B: momentum — close({last_close:.2f})<prev_close({prev_close:.2f}), RSI={m1_rsi:.1f}<50, MACD_hist={m1_hist:.5f}<0"
+                    trigger_label = (
+                        f"B: close({last_close:.2f})<prev_close({prev_close:.2f}), "
+                        f"MACD_hist={m1_hist:.5f}<0 (RSI={rsi_str})"
+                    )
             else:
-                rsi_str = f"{m1_rsi:.1f}" if rsi_valid else "N/A"
                 trigger_label = (
                     f"MISS — close({last_close:.2f}) prev_low({prev_low:.2f}) "
-                    f"prev_close({prev_close:.2f}) RSI={rsi_str} "
-                    f"MACD_hist={m1_hist:.5f}"
+                    f"prev_close({prev_close:.2f}) RSI={rsi_str} MACD_hist={m1_hist:.5f}"
                 )
 
         return ok, trigger_label

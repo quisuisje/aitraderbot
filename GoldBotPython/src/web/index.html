@@ -368,17 +368,53 @@
   }
 
   /* ── SETTINGS ── */
-  .settings-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 14px;
-    margin-bottom: 20px;
+  .settings-accordion {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 16px;
   }
-  .field {
+  .settings-card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .settings-card-header {
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: var(--text);
     padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .settings-card-header:hover { background: rgba(88,166,255,.08); }
+  .settings-card-header .chev {
+    color: var(--muted);
+    transition: transform .2s ease;
+  }
+  .settings-card.collapsed .settings-card-header .chev { transform: rotate(-90deg); }
+  .settings-card-body {
+    padding: 0 16px 16px;
+    border-top: 1px solid #21262d;
+  }
+  .settings-card.collapsed .settings-card-body { display: none; }
+  .settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .field {
+    background: #11161d;
+    border: 1px solid #242c36;
+    border-radius: 8px;
+    padding: 12px;
   }
   .field label {
     display: block;
@@ -387,6 +423,7 @@
     letter-spacing: .7px;
     color: var(--muted);
     margin-bottom: 8px;
+    font-weight: 600;
   }
   .field input, .field select {
     width: 100%;
@@ -400,34 +437,71 @@
     transition: border-color .2s;
   }
   .field input:focus, .field select:focus { border-color: var(--blue); }
-  #save-msg {
-    display: none;
-    font-weight: 600;
-    font-size: 14px;
-    margin-left: 16px;
+  .inline-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
   }
-  #save-msg.ok  { color: var(--green); }
-  #save-msg.err { color: var(--red); }
-  .settings-section-title {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: var(--blue);
-    margin: 18px 0 10px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--border);
+  .radio-row {
+    display: flex;
+    gap: 16px;
+    font-size: 13px;
+    color: var(--text);
   }
-  .settings-section-title:first-child { margin-top: 0; }
-  .field-hint {
-    display: block;
-    font-size: 10px;
+  .radio-row label {
     text-transform: none;
     letter-spacing: 0;
-    color: var(--muted);
-    margin-top: 2px;
-    font-weight: 400;
+    font-size: 13px;
+    margin: 0;
+    color: var(--text);
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 46px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: #3a4250;
+    border-radius: 999px;
+    transition: .2s;
+    cursor: pointer;
+  }
+  .slider:before {
+    content: "";
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    left: 3px;
+    top: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: .2s;
+  }
+  .switch input:checked + .slider {
+    background: rgba(0,255,136,.55);
+  }
+  .switch input:checked + .slider:before { transform: translateX(22px); }
+  #save-msg {
+    display: none;
+    font-weight: 700;
+    font-size: 13px;
+    margin-left: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+  }
+  #save-msg.ok { color: var(--green); border-color: rgba(0,255,136,.35); background: rgba(0,255,136,.09); }
+  #save-msg.err { color: var(--red); border-color: rgba(255,68,68,.35); background: rgba(255,68,68,.09); }
 
   /* ── MODAL ── */
   #modal-overlay {
@@ -863,208 +937,106 @@
 
   <!-- ─ SETTINGS ─ -->
   <div id="tab-settings" class="tab-pane">
+    <div class="settings-accordion">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">MT5 Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>login</label><input type="number" id="cfg-mt5-login" step="1"></div>
+            <div class="field"><label>server</label><input type="text" id="cfg-mt5-server"></div>
+            <div class="field"><label>symbol</label><input type="text" id="cfg-symbol"></div>
+            <div class="field"><label>magic_number</label><input type="number" id="cfg-magic_number" step="1"></div>
+          </div>
+        </div>
+      </div>
 
-    <div class="settings-section-title">Trading Ayarları</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Sembol<span class="field-hint">İşlem yapılacak finansal sembol</span></label>
-        <input type="text" id="cfg-symbol">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Strateji Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>trend_source</label><select id="cfg-trend_source"><option value="Supertrend">Supertrend</option><option value="EMA50">EMA50</option></select></div>
+            <div class="field"><label>supertrend_period</label><input type="number" id="cfg-supertrend_period" step="1"></div>
+            <div class="field"><label>supertrend_multiplier</label><input type="number" id="cfg-supertrend_multiplier" step="0.1"></div>
+            <div class="field"><div class="inline-row"><label>ema200_enabled</label><label class="switch"><input type="checkbox" id="cfg-ema200_enabled"><span class="slider"></span></label></div></div>
+            <div class="field"><label>min_score</label><input type="number" id="cfg-min_score" step="0.1"></div>
+            <div class="field"><label>rr_ratio</label><input type="number" id="cfg-rr_ratio" step="0.1"></div>
+            <div class="field"><label>atr_sl_multiplier</label><input type="number" id="cfg-atr_sl_multiplier" step="0.1"></div>
+            <div class="field"><label>min_sl_pips</label><input type="number" id="cfg-min_sl_pips" step="1"></div>
+            <div class="field"><label>max_sl_pips</label><input type="number" id="cfg-max_sl_pips" step="1"></div>
+            <div class="field"><label>cooldown_seconds</label><input type="number" id="cfg-cooldown_seconds" step="1"></div>
+            <div class="field"><label>bos_lookback</label><input type="number" id="cfg-bos_lookback" step="1"></div>
+            <div class="field"><div class="inline-row"><label>hh_hl_enabled</label><label class="switch"><input type="checkbox" id="cfg-hh_hl_enabled"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>liquidity_sweep_enabled</label><label class="switch"><input type="checkbox" id="cfg-liquidity_sweep_enabled"><span class="slider"></span></label></div></div>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>Magic Number<span class="field-hint">EA'yı tanımlayan benzersiz kimlik numarası</span></label>
-        <input type="number" id="cfg-magic_number" step="1" min="0">
-      </div>
-    </div>
 
-    <div class="settings-section-title">Strateji Ayarları</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>ATR SL Çarpanı<span class="field-hint">Stop-loss mesafesi için ATR çarpanı</span></label>
-        <input type="number" id="cfg-atr_sl_multiplier" step="0.1" min="0.1">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Risk Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>lot_mode</label><div class="radio-row"><label><input type="radio" name="cfg-lot_mode" value="fixed"> fixed</label><label><input type="radio" name="cfg-lot_mode" value="risk"> risk</label></div></div>
+            <div class="field"><label>fixed_lot</label><input type="number" id="cfg-fixed_lot" step="0.01"></div>
+            <div class="field"><label>risk_pct</label><input type="number" id="cfg-risk_pct" step="0.1"></div>
+            <div class="field"><label>max_positions</label><input type="number" id="cfg-max_positions" step="1"></div>
+            <div class="field"><label>max_lot</label><input type="number" id="cfg-max_lot" step="0.01"></div>
+            <div class="field"><label>daily_loss_limit_percent</label><input type="number" id="cfg-daily_loss_limit_percent" step="0.1"></div>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>ATR TP Çarpanı<span class="field-hint">Take-profit mesafesi için ATR çarpanı</span></label>
-        <input type="number" id="cfg-atr_tp_multiplier" step="0.1" min="0.1">
-      </div>
-      <div class="field">
-        <label>Min SL Pip<span class="field-hint">Minimum stop-loss mesafesi (pip)</span></label>
-        <input type="number" id="cfg-min_sl_pips" step="1" min="0">
-      </div>
-      <div class="field">
-        <label>Max SL Pip<span class="field-hint">Maksimum stop-loss mesafesi (pip)</span></label>
-        <input type="number" id="cfg-max_sl_pips" step="1" min="0">
-      </div>
-      <div class="field">
-        <label>RR Oranı<span class="field-hint">Risk/ödül oranı (min_rr)</span></label>
-        <input type="number" id="cfg-rr_ratio" step="0.1" min="0.1">
-      </div>
-      <div class="field">
-        <label>BOS Lookback<span class="field-hint">Break of Structure için geriye bakış periyodu (mum)</span></label>
-        <input type="number" id="cfg-bos_lookback" step="1" min="1">
-      </div>
-      <div class="field">
-        <label>FVG Lookback<span class="field-hint">Fair Value Gap tespiti için geriye bakış periyodu (mum)</span></label>
-        <input type="number" id="cfg-fvg_lookback" step="1" min="1">
-      </div>
-      <div class="field">
-        <label>FVG Min Gövde Çarpanı<span class="field-hint">Geçerli FVG için minimum mum gövdesi çarpanı</span></label>
-        <input type="number" id="cfg-fvg_min_body_multiplier" step="0.1" min="0">
-      </div>
-    </div>
 
-    <div class="settings-section-title">Supertrend Ayarları</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Supertrend Periyot<span class="field-hint">ATR hesaplama periyodu (önerilen: 10)</span></label>
-        <input type="number" id="cfg-supertrend_period" step="1" min="2" max="100">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Filtreler Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><div class="inline-row"><label>max_spread_points</label><label class="switch"><input type="checkbox" id="cfg-max_spread_points-enabled"><span class="slider"></span></label></div><input type="number" id="cfg-max_spread_points" step="1" style="margin-top:8px"></div>
+            <div class="field"><div class="inline-row"><label>volatility_filter</label><label class="switch"><input type="checkbox" id="cfg-volatility_filter_enabled"><span class="slider"></span></label></div></div>
+            <div class="field"><label>atr_max_multiplier</label><input type="number" id="cfg-atr_max_multiplier" step="0.1"></div>
+            <div class="field"><label>atr_min_multiplier</label><input type="number" id="cfg-atr_min_multiplier" step="0.1"></div>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>Supertrend Çarpan<span class="field-hint">ATR çarpanı (önerilen: 3.0)</span></label>
-        <input type="number" id="cfg-supertrend_multiplier" step="0.1" min="0.1" max="10">
-      </div>
-    </div>
 
-    <div class="settings-section-title">EMA &amp; Yapı Filtresi</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>EMA200 Filtresi<span class="field-hint">H1 EMA200 trend filtresi — fiyat üstündeyse BUY, altındaysa SELL</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-ema200_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Seans Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><div class="inline-row"><label>session_filter</label><label class="switch"><input type="checkbox" id="cfg-session_filter"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>london_filter</label><label class="switch"><input type="checkbox" id="cfg-london_filter"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>newyork_filter</label><label class="switch"><input type="checkbox" id="cfg-newyork_filter"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>news_filter</label><label class="switch"><input type="checkbox" id="cfg-news_filter"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>night_filter</label><label class="switch"><input type="checkbox" id="cfg-night_filter"><span class="slider"></span></label></div></div>
+            <div class="field"><label>night_start</label><input type="text" id="cfg-night_start" placeholder="23:00"></div>
+            <div class="field"><label>night_end</label><input type="text" id="cfg-night_end" placeholder="01:00"></div>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>HH/HL Filtresi<span class="field-hint">M15 Higher High / Higher Low yapısını onay olarak kullan</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-hh_hl_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>HH/HL Lookback<span class="field-hint">Swing high/low tespiti için geriye bakış (bar)</span></label>
-        <input type="number" id="cfg-hh_hl_lookback" step="1" min="3" max="100">
-      </div>
-      <div class="field">
-        <label>Likidite Sweep<span class="field-hint">Önceki gün/H4 seviyelerinde sweep tespiti</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-liquidity_sweep_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-    </div>
 
-    <div class="settings-section-title">ATR Volatilite Filtresi</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>ATR Maks. Çarpanı<span class="field-hint">Mevcut ATR ortalamanın bu katını aşarsa işlem yok (önerilen: 2.0)</span></label>
-        <input type="number" id="cfg-atr_max_multiplier" step="0.1" min="0.5" max="10">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Pozisyon Yönetimi Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><div class="inline-row"><label>trailing_stop</label><label class="switch"><input type="checkbox" id="cfg-trailing_stop"><span class="slider"></span></label></div></div>
+            <div class="field"><div class="inline-row"><label>breakeven</label><label class="switch"><input type="checkbox" id="cfg-breakeven"><span class="slider"></span></label></div></div>
+            <div class="field"><label>breakeven_pct</label><input type="number" id="cfg-breakeven_pct" step="0.1"></div>
+            <div class="field"><div class="inline-row"><label>partial_tp</label><label class="switch"><input type="checkbox" id="cfg-partial_tp"><span class="slider"></span></label></div></div>
+            <div class="field"><label>tp1_pct</label><input type="number" id="cfg-tp1_pct" step="0.1"></div>
+            <div class="field"><label>tp2_pct</label><input type="number" id="cfg-tp2_pct" step="0.1"></div>
+            <div class="field"><label>tp3_pct</label><input type="number" id="cfg-tp3_pct" step="0.1"></div>
+            <div class="field"><div class="inline-row"><label>time_exit</label><label class="switch"><input type="checkbox" id="cfg-time_exit"><span class="slider"></span></label></div></div>
+            <div class="field"><label>time_exit_minutes</label><input type="number" id="cfg-time_exit_minutes" step="1"></div>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label>ATR Min. Çarpanı<span class="field-hint">Mevcut ATR ortalamanın bu katının altındaysa işlem yok (önerilen: 0.5)</span></label>
-        <input type="number" id="cfg-atr_min_multiplier" step="0.1" min="0.1" max="2">
-      </div>
-    </div>
 
-    <div class="settings-section-title">Cooldown &amp; Pozisyon Limiti</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Cooldown Süresi (sn)<span class="field-hint">Son sinyal sonrası yeni işlem açılmadan önce beklenen süre (önerilen: 30)</span></label>
-        <input type="number" id="cfg-cooldown_seconds" step="1" min="0" max="3600">
-      </div>
-      <div class="field">
-        <label>Maks. Pozisyon<span class="field-hint">Aynı anda açık tutulabilecek maksimum pozisyon sayısı</span></label>
-        <input type="number" id="cfg-max_positions" step="1" min="1">
-      </div>
-    </div>
-
-    <div class="settings-section-title">Risk Ayarları</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Risk Yüzdesi<span class="field-hint">Her işlem için hesap bakiyesinin risk yüzdesi (%)</span></label>
-        <input type="number" id="cfg-risk_pct" step="0.1" min="0.01">
-      </div>
-      <div class="field">
-        <label>Max Lot<span class="field-hint">İzin verilen maksimum lot büyüklüğü</span></label>
-        <input type="number" id="cfg-max_lot" step="0.01" min="0.01">
-      </div>
-      <div class="field">
-        <label>Günlük Zarar Limiti<span class="field-hint">Günlük maksimum kayıp limiti (hesap bakiyesinin %'si)</span></label>
-        <input type="number" id="cfg-daily_loss_limit" step="0.1" min="0">
-      </div>
-    </div>
-
-    <div class="settings-section-title">Seans Açılış Filtresi  (UTC+3 Türkiye Saati)</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Seans Filtresi<span class="field-hint">Seans açılışlarından ±N dk önce/sonra yeni işlem açmaz. Mevcut pozisyonlara dokunmaz.</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-session_filter_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>Londra Filtresi<span class="field-hint">Londra açılışı (10:00 UTC+3) etrafında yasak bölge uygular.</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-london_filter_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>Londra Açılış Saati (UTC+3)<span class="field-hint">Londra borsası açılışının yerel saati (UTC+3)</span></label>
-        <input type="text" id="cfg-london_opening_time" placeholder="10:00">
-      </div>
-      <div class="field">
-        <label>New York Filtresi<span class="field-hint">New York açılışı (16:30 UTC+3) etrafında yasak bölge uygular.</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-newyork_filter_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>New York Açılış Saati (UTC+3)<span class="field-hint">New York / Londra-NY overlap başlangıcının yerel saati (UTC+3)</span></label>
-        <input type="text" id="cfg-newyork_opening_time" placeholder="16:30">
-      </div>
-      <div class="field">
-        <label>Haber Saati Filtresi<span class="field-hint">NFP, CPI gibi ekonomik haber saati (15:30 UTC+3) etrafında yasak bölge uygular.</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-news_session_filter_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>Haber Saati (UTC+3)<span class="field-hint">Ekonomik haber için sabit saat (UTC+3)</span></label>
-        <input type="text" id="cfg-news_session_time" placeholder="15:30">
-      </div>
-      <div class="field">
-        <label>Yasak Bölge Genişliği (±dk)<span class="field-hint">Açılış saatinden kaç dakika önce ve sonra işlem yasak</span></label>
-        <input type="number" id="cfg-session_filter_minutes" step="1" min="1" max="60">
-      </div>
-      <div class="field">
-        <label>Gece Filtresi<span class="field-hint">Türkiye saati ile 23:00-01:00 arası yeni işlem açmaz.</span></label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-          <input type="checkbox" id="cfg-night_filter_enabled" style="width:auto;margin:0;">
-          <span>Aktif</span>
-        </label>
-      </div>
-      <div class="field">
-        <label>Gece Başlangıç Saati (UTC+3)<span class="field-hint">Gece filtresi başlangıç saati (gece yarısını aşabilir)</span></label>
-        <input type="text" id="cfg-night_filter_start" placeholder="23:00">
-      </div>
-      <div class="field">
-        <label>Gece Bitiş Saati (UTC+3)<span class="field-hint">Gece filtresi bitiş saati (varsayılan 01:00)</span></label>
-        <input type="text" id="cfg-night_filter_end" placeholder="01:00">
-      </div>
-    </div>
-
-    <div class="settings-section-title">Web Ayarları</div>
-    <div class="settings-grid">
-      <div class="field">
-        <label>Port<span class="field-hint">Web arayüzünün dinleyeceği port numarası</span></label>
-        <input type="number" id="cfg-port" step="1" min="1" max="65535">
-      </div>
-      <div class="field">
-        <label>Şifre<span class="field-hint">Web arayüzüne erişim şifresi</span></label>
-        <input type="password" id="cfg-web_password">
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Web Bölümü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>port</label><input type="number" id="cfg-port" step="1"></div>
+            <div class="field"><label>password</label><input type="password" id="cfg-web_password"></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -2071,57 +2043,63 @@ updateHistory();
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 var CFG_MAP = {
-  // Trading
-  'cfg-symbol':                 ['trading',  'symbol'],
-  'cfg-magic_number':           ['trading',  'magic_number'],
-  // Strategy
-  'cfg-atr_sl_multiplier':      ['strategy', 'atr', 'sl_multiplier'],
-  'cfg-atr_tp_multiplier':      ['strategy', 'atr', 'tp_multiplier'],
-  'cfg-min_sl_pips':            ['strategy', 'min_sl_pips'],
-  'cfg-max_sl_pips':            ['strategy', 'max_sl_pips'],
-  'cfg-rr_ratio':               ['strategy', 'min_rr'],
-  'cfg-bos_lookback':           ['strategy', 'bos_lookback'],
-  'cfg-fvg_lookback':           ['strategy', 'fvg_lookback'],
-  'cfg-fvg_min_body_multiplier':['strategy', 'fvg_min_body_multiplier'],
-  // Supertrend
-  'cfg-supertrend_period':      ['strategy', 'supertrend_period'],
-  'cfg-supertrend_multiplier':  ['strategy', 'supertrend_multiplier'],
-  // EMA & structure filters
-  'cfg-ema200_enabled':         ['strategy', 'ema200_enabled'],
-  'cfg-hh_hl_enabled':          ['strategy', 'hh_hl_enabled'],
-  'cfg-hh_hl_lookback':         ['strategy', 'hh_hl_lookback'],
-  'cfg-liquidity_sweep_enabled':['strategy', 'liquidity_sweep_enabled'],
-  // ATR volatility filter
-  'cfg-atr_max_multiplier':     ['strategy', 'volatility_filter', 'atr_max_multiplier'],
-  'cfg-atr_min_multiplier':     ['strategy', 'volatility_filter', 'atr_min_multiplier'],
-  // Cooldown & positions
-  'cfg-cooldown_seconds':       ['strategy', 'cooldown_seconds'],
-  'cfg-max_positions':          ['risk',     'max_positions'],
-  // Risk
-  'cfg-risk_pct':               ['trading',  'risk_percent'],
-  'cfg-max_lot':                ['trading',  'max_lot'],
-  'cfg-daily_loss_limit':       ['risk',     'daily_loss_limit_percent'],
-  // Session Opening Filter
-  'cfg-session_filter_enabled':      ['filters', 'session_filter_enabled'],
-  'cfg-london_filter_enabled':       ['filters', 'london_filter_enabled'],
-  'cfg-london_opening_time':         ['filters', 'london_opening_time'],
-  'cfg-newyork_filter_enabled':      ['filters', 'newyork_filter_enabled'],
-  'cfg-newyork_opening_time':        ['filters', 'newyork_opening_time'],
-  'cfg-news_session_filter_enabled': ['filters', 'news_session_filter_enabled'],
-  'cfg-news_session_time':           ['filters', 'news_session_time'],
-  'cfg-session_filter_minutes':      ['filters', 'session_filter_minutes'],
-  'cfg-night_filter_enabled':        ['filters', 'night_filter_enabled'],
-  'cfg-night_filter_start':          ['filters', 'night_filter_start'],
-  'cfg-night_filter_end':            ['filters', 'night_filter_end'],
-  // Web
-  'cfg-port':                   ['web',      'port'],
-  'cfg-web_password':           ['web',      'password'],
+  'cfg-mt5-login': ['mt5', 'login'],
+  'cfg-mt5-server': ['mt5', 'server'],
+  'cfg-symbol': ['trading', 'symbol'],
+  'cfg-magic_number': ['trading', 'magic_number'],
+
+  'cfg-trend_source': ['strategy', 'trend_source'],
+  'cfg-supertrend_period': ['strategy', 'supertrend_period'],
+  'cfg-supertrend_multiplier': ['strategy', 'supertrend_multiplier'],
+  'cfg-ema200_enabled': ['strategy', 'ema200_enabled'],
+  'cfg-min_score': ['strategy', 'min_score'],
+  'cfg-rr_ratio': ['strategy', 'min_rr'],
+  'cfg-atr_sl_multiplier': ['strategy', 'atr', 'sl_multiplier'],
+  'cfg-min_sl_pips': ['strategy', 'min_sl_pips'],
+  'cfg-max_sl_pips': ['strategy', 'max_sl_pips'],
+  'cfg-cooldown_seconds': ['strategy', 'cooldown_seconds'],
+  'cfg-bos_lookback': ['strategy', 'bos_lookback'],
+  'cfg-hh_hl_enabled': ['strategy', 'hh_hl_enabled'],
+  'cfg-liquidity_sweep_enabled': ['strategy', 'liquidity_sweep_enabled'],
+
+  'cfg-fixed_lot': ['trading', 'fixed_lot'],
+  'cfg-risk_pct': ['trading', 'risk_percent'],
+  'cfg-max_positions': ['risk', 'max_positions'],
+  'cfg-max_lot': ['trading', 'max_lot'],
+  'cfg-daily_loss_limit_percent': ['risk', 'daily_loss_limit_percent'],
+
+  'cfg-max_spread_points-enabled': ['strategy', 'spread_filter', 'enabled'],
+  'cfg-max_spread_points': ['strategy', 'spread_filter', 'max_spread_points'],
+  'cfg-volatility_filter_enabled': ['strategy', 'volatility_filter', 'enabled'],
+  'cfg-atr_max_multiplier': ['strategy', 'volatility_filter', 'atr_max_multiplier'],
+  'cfg-atr_min_multiplier': ['strategy', 'volatility_filter', 'atr_min_multiplier'],
+
+  'cfg-session_filter': ['filters', 'session_filter_enabled'],
+  'cfg-london_filter': ['filters', 'london_filter_enabled'],
+  'cfg-newyork_filter': ['filters', 'newyork_filter_enabled'],
+  'cfg-news_filter': ['filters', 'news_session_filter_enabled'],
+  'cfg-night_filter': ['filters', 'night_filter_enabled'],
+  'cfg-night_start': ['filters', 'night_filter_start'],
+  'cfg-night_end': ['filters', 'night_filter_end'],
+
+  'cfg-trailing_stop': ['risk', 'trailing_stop_enabled'],
+  'cfg-breakeven': ['risk', 'breakeven_enabled'],
+  'cfg-breakeven_pct': ['risk', 'breakeven_trigger_percent'],
+  'cfg-partial_tp': ['risk', 'partial_close_enabled'],
+  'cfg-tp1_pct': ['risk', 'partial_tp_levels', 0],
+  'cfg-tp2_pct': ['risk', 'partial_tp_levels', 1],
+  'cfg-tp3_pct': ['risk', 'partial_tp_levels', 2],
+  'cfg-time_exit': ['risk', 'time_exit_enabled'],
+  'cfg-time_exit_minutes': ['risk', 'time_exit_minutes'],
+
+  'cfg-port': ['web', 'port'],
+  'cfg-web_password': ['web', 'password']
 };
 
 function deepGet(obj, keys) {
   var cur = obj;
   for (var i = 0; i < keys.length; i++) {
-    if (cur == null || typeof cur !== 'object') return '';
+    if (cur == null) return '';
     cur = cur[keys[i]];
   }
   return cur != null ? cur : '';
@@ -2130,71 +2108,97 @@ function deepGet(obj, keys) {
 function deepSet(obj, keys, val) {
   var cur = obj;
   for (var i = 0; i < keys.length - 1; i++) {
-    if (cur[keys[i]] == null || typeof cur[keys[i]] !== 'object') cur[keys[i]] = {};
-    cur = cur[keys[i]];
+    var key = keys[i];
+    var nextKey = keys[i + 1];
+    if (typeof nextKey === 'number') {
+      if (!Array.isArray(cur[key])) cur[key] = [];
+    } else if (cur[key] == null || typeof cur[key] !== 'object') {
+      cur[key] = {};
+    }
+    cur = cur[key];
   }
   cur[keys[keys.length - 1]] = val;
+}
+
+function toggleSettingsCard(btn) {
+  var card = btn.closest('.settings-card');
+  if (card) card.classList.toggle('collapsed');
 }
 
 var _loadedCfg = {};
 
 function loadConfig() {
-  try {
-    fetch('/config').then(function(r) { return r.json(); }).then(function(cfg) {
-      try {
-        _loadedCfg = cfg;
-        Object.keys(CFG_MAP).forEach(function(id) {
-          var el = document.getElementById(id);
-          if (!el) return;
-          if (el.type === 'checkbox') {
-            el.checked = !!deepGet(cfg, CFG_MAP[id]);
-          } else {
-            el.value = deepGet(cfg, CFG_MAP[id]);
-          }
-        });
-      } catch(e) {}
-    }).catch(function() {});
-  } catch(e) {}
+  fetch('/config').then(function(r) { return r.json(); }).then(function(cfg) {
+    _loadedCfg = cfg || {};
+    Object.keys(CFG_MAP).forEach(function(id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      var v = deepGet(_loadedCfg, CFG_MAP[id]);
+      if (el.type === 'checkbox') el.checked = !!v;
+      else el.value = v;
+    });
+
+    var lotMode = deepGet(_loadedCfg, ['trading', 'lot_mode']) || 'risk';
+    var radio = document.querySelector('input[name="cfg-lot_mode"][value="' + lotMode + '"]');
+    if (radio) radio.checked = true;
+  }).catch(function(err) {
+    console.error('[Config] load error:', err);
+  });
+}
+
+function showSaveMessage(ok, text) {
+  var msg = document.getElementById('save-msg');
+  if (!msg) return;
+  msg.textContent = text;
+  msg.className = ok ? 'ok' : 'err';
+  msg.style.display = 'inline-block';
+  setTimeout(function() { msg.style.display = 'none'; }, 3000);
 }
 
 function saveConfig() {
   askPassword(async function(pwd) {
     try {
-      var cfg = JSON.parse(JSON.stringify(_loadedCfg));
+      var cfg = JSON.parse(JSON.stringify(_loadedCfg || {}));
+
       Object.keys(CFG_MAP).forEach(function(id) {
         var el = document.getElementById(id);
         if (!el) return;
+        var val;
         if (el.type === 'checkbox') {
-          deepSet(cfg, CFG_MAP[id], el.checked);
+          val = !!el.checked;
+        } else if (el.type === 'number') {
+          var n = parseFloat(el.value);
+          val = Number.isNaN(n) ? 0 : n;
         } else {
-          var raw = el.value;
-          var num = parseFloat(raw);
-          deepSet(cfg, CFG_MAP[id], (!isNaN(num) && el.type === 'number') ? num : raw);
+          val = el.value;
         }
+        deepSet(cfg, CFG_MAP[id], val);
       });
+
+      var selectedLotMode = document.querySelector('input[name="cfg-lot_mode"]:checked');
+      deepSet(cfg, ['trading', 'lot_mode'], selectedLotMode ? selectedLotMode.value : 'risk');
+
       cfg.password = pwd;
       var r = await fetch('/config', {
-        method:  'POST',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify(cfg),
+        body: JSON.stringify(cfg)
       });
-      var msg = document.getElementById('save-msg');
-      if (r.status === 401) {
-        msg.textContent = '✗ Yanlış şifre!';
-        msg.className   = 'err';
-      } else if (r.ok) {
+
+      if (r.ok) {
         delete cfg.password;
         _loadedCfg = cfg;
-        msg.textContent = 'Kaydedildi ✓';
-        msg.className   = 'ok';
+        showSaveMessage(true, 'Kaydedildi ✓');
       } else {
-        msg.textContent = '✗ Hata: ' + r.status;
-        msg.className   = 'err';
+        var text = '✗ Hata: ' + r.status;
+        try {
+          var err = await r.json();
+          if (err && err.detail) text = '✗ ' + err.detail;
+        } catch (_e) {}
+        showSaveMessage(false, text);
       }
-      msg.style.display = 'inline';
-      setTimeout(function() { msg.style.display = 'none'; }, 3000);
-    } catch(e) {
-      alert('Bağlantı hatası!');
+    } catch (e) {
+      showSaveMessage(false, '✗ Bağlantı hatası');
     }
   });
 }

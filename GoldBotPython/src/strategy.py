@@ -8,22 +8,22 @@ Trend-Follow + Momentum Strategy for GoldBotPython.
       M15 Supertrend SELL → sadece SELL işlem açılır.
       H1 EMA50 ve EMA200 bonus puan kaynağıdır (zorunlu filtre değil).
       Supertrend NONE veya hesaplanamadıysa H1 EMA50'ye dönülür.
-      Skor: M15 Supertrend +25, H1 EMA50 aynı yönde +5, H1 EMA200 aynı yönde +5 (maks. 35).
+      Skor: M15 Supertrend +10, H1 EMA50 aynı yönde +3, H1 EMA200 aynı yönde +2 (maks. 15).
 
   Step 2 — M5 Entry Conditions:
       Core (zorunlu): EMA çaprazı geçmeli (1/3 minimum)
-      Bonus (opsiyonel): RSI +8, MACD +7, BB +5 ek puan katar, zorunlu değil
+      Bonus (opsiyonel): RSI +5, MACD +12, BB +10 ek puan katar, zorunlu değil
       H1 güçlü trend (EMA50+EMA200 aynı yön) varsa 1/4 yeterli
       BUY için:
         • EMA9 > EMA21 (core)
-        • RSI > 40 → +8 bonus puan (işlemi engellemez)
-        • MACD histogram pozitif VEYA sıfırı yukarı kesiyor (bonus +7)
-        • Fiyat BB orta bandının üzerinde (bonus +5)
+        • RSI > 40 → +5 bonus puan (işlemi engellemez)
+        • MACD histogram pozitif VEYA sıfırı yukarı kesiyor (bonus +12)
+        • Fiyat BB orta bandının üzerinde (bonus +10)
       SELL için:
         • EMA9 < EMA21 (core)
-        • RSI < 60 → +8 bonus puan (işlemi engellemez)
-        • MACD histogram negatif VEYA sıfırı aşağı kesiyor (bonus +7)
-        • Fiyat BB orta bandının altında (bonus +5)
+        • RSI < 60 → +5 bonus puan (işlemi engellemez)
+        • MACD histogram negatif VEYA sıfırı aşağı kesiyor (bonus +12)
+        • Fiyat BB orta bandının altında (bonus +10)
 
   Step 3 — M1 Trigger (dual condition — biri yeterli):
       BUY için:  close > prev_high  VEYA  (close > prev_close AND MACD hist > 0)
@@ -32,6 +32,9 @@ Trend-Follow + Momentum Strategy for GoldBotPython.
 
 SL: Swing tabanlı (ATR destekli).
 TP: SL mesafesinin 2 katı (1:2 RR).
+
+Skor dağılımı (maks):
+  H1=15, M15=35, M5=35, M1=10, bonus=15 → toplam 110 + bonuslar.
 """
 from __future__ import annotations
 
@@ -76,9 +79,9 @@ class SignalResult:
     tp2_price: float = 0.0
 
     # Per-timeframe scores for dashboard progress bars
-    h1_score: float = 0.0    # 0-40
-    m15_score: float = 0.0   # 0-30
-    m5_score: float = 0.0    # 0-20
+    h1_score: float = 0.0    # 0-15
+    m15_score: float = 0.0   # 0-35
+    m5_score: float = 0.0    # 0-35
     m1_score: float = 0.0    # 0-10
 
 
@@ -400,7 +403,7 @@ class GoldStrategy:
         self.atr_min_multiplier = float(vf.get("atr_min_multiplier", 0.5))
 
         self.liquidity_sweep_enabled = bool(strat.get("liquidity_sweep_enabled", True))
-        self.min_score = float(strat.get("min_score", 60.0))
+        self.min_score = float(strat.get("min_score", 55.0))
         self.cooldown_seconds = float(strat.get("cooldown_seconds", 30.0))
 
     def reload_config(self, config: dict):
@@ -531,7 +534,7 @@ class GoldStrategy:
                 self._h1m5_cache = None
                 return None
 
-            log.info(f"[analyze_slow/Step1] trend={h1_trend}, h1_score={h1_score:.0f}/35")
+            log.info(f"[analyze_slow/Step1] trend={h1_trend}, h1_score={h1_score:.0f}/15")
 
             self._prev_tf_scores["H1"] = h1_score
 
@@ -544,13 +547,13 @@ class GoldStrategy:
 
             # --- Step 2: M5 conditions ---
             m5_ok, _, m5_details = self._m5_conditions(df_m5, h1_trend, h1_strong)
-            m5_score = m5_details.get("m5_score", 0.0)  # maks. 25
+            m5_score = m5_details.get("m5_score", 0.0)  # maks. 35
 
             self._prev_tf_scores["M5"] = m5_score
 
             log.info(
                 f"[analyze_slow/Step2] M5 {'PASS' if m5_ok else 'FAIL'} "
-                f"score={m5_score:.1f}/25"
+                f"score={m5_score:.1f}/35"
             )
 
             # --- SL/TP (sadece m5_ok ise anlamlı) ---
@@ -944,13 +947,13 @@ class GoldStrategy:
             result.timeframe_scores = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
             return result
 
-        log.info(f"[Step1] trend={h1_trend}, h1_score={h1_score:.0f}/35")
+        log.info(f"[Step1] trend={h1_trend}, h1_score={h1_score:.0f}/15")
 
         result.h1_score = h1_score
         self._prev_tf_scores["H1"] = h1_score
         result.details["h1_trend"] = h1_trend
 
-        # M15 skoru: 0-45 puan (H1 trend yönüne göre bağımsız hesaplanır)
+        # M15 skoru: 0-35 puan (H1 trend yönüne göre bağımsız hesaplanır)
         if df_m15 is not None and len(df_m15) > 0:
             m15_score, _m15_blocked = self._m15_score(df_m15, h1_trend)
             self._prev_tf_scores["M15"] = m15_score
@@ -981,7 +984,7 @@ class GoldStrategy:
             else:
                 log.info("[Step2] M5 conditions FAIL ✗ — nedenler belirlenemedi")
 
-        m5_score = m5_details.get("m5_score", 0.0)  # maks. 25
+        m5_score = m5_details.get("m5_score", 0.0)  # maks. 35
         result.m5_score = m5_score
         self._prev_tf_scores["M5"] = m5_score
         result.timeframe_scores = {
@@ -1063,7 +1066,7 @@ class GoldStrategy:
             tp2_price = current_price - tp2_dist
 
         result.direction    = direction
-        result.total_score  = h1_score + m15_score + m5_score + m1_score  # maks. 95 + bonus
+        result.total_score  = h1_score + m15_score + m5_score + m1_score  # maks. 110 + bonus
         result.strength     = result.total_score
         result.sl_distance  = round(sl_dist, 5)
         result.tp_distance  = round(tp_dist, 5)
@@ -1162,10 +1165,10 @@ class GoldStrategy:
         """
         Ana trend filtresi — M15 Supertrend birincil yön belirleyici, H1 EMA50 + EMA200 bonus puan.
 
-        Ana Trend Skoru (maks. 35 puan):
-            M15 Supertrend BUY veya SELL : +25 (ana yön belirleyici)
-            H1 EMA50 aynı yönde          : +5 bonus
-            H1 EMA200 aynı yönde         : +5 bonus
+        Ana Trend Skoru (maks. 15 puan):
+            M15 Supertrend BUY veya SELL : +10 (ana yön belirleyici)
+            H1 EMA50 aynı yönde          : +3 bonus
+            H1 EMA200 aynı yönde         : +2 bonus
 
         BUY  koşulları: M15 Supertrend = BUY
         SELL koşulları: M15 Supertrend = SELL
@@ -1174,7 +1177,7 @@ class GoldStrategy:
         Returns:
             (trend, h1_score, h1_strong) where:
             trend    = 'BUY' | 'SELL' | None
-            h1_score = 0-35 puan
+            h1_score = 0-15 puan
             h1_strong = True when H1 EMA50 confirms Supertrend direction
         """
         # --- H1 EMA50 / EMA200 (bonus için) ---
@@ -1232,32 +1235,32 @@ class GoldStrategy:
             log.info(f"[M15] Supertrend atlandı — veri sayısı {n_m15} < {min_st}")
 
         # ------------------------------------------------------------------
-        # Ana yön: M15 Supertrend (BUY/SELL) → +25 puan
+        # Ana yön: M15 Supertrend (BUY/SELL) → +10 puan
         # ------------------------------------------------------------------
         if st_val in ("BUY", "SELL"):
             trend    = st_val
-            h1_score = 25.0
+            h1_score = 10.0
             h1_strong = False
 
-            # H1 EMA50 bonus: +5 puan (zorunlu değil, sadece bonus)
+            # H1 EMA50 bonus: +3 puan (zorunlu değil, sadece bonus)
             if not np.isnan(h1_price) and not np.isnan(e50):
                 above_ema50 = h1_price > e50
                 if (trend == "BUY" and above_ema50) or (trend == "SELL" and not above_ema50):
-                    h1_score += 5.0
+                    h1_score += 3.0
                     h1_strong = True
-                    log.debug(f"[H1] EMA50 yönü uygun ({trend}) → +5 bonus")
+                    log.debug(f"[H1] EMA50 yönü uygun ({trend}) → +3 bonus")
 
-            # H1 EMA200 bonus: +5 puan
+            # H1 EMA200 bonus: +2 puan
             if not np.isnan(h1_price) and not np.isnan(e200):
                 above_ema200 = h1_price > e200
                 if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
-                    h1_score += 5.0
-                    log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus")
+                    h1_score += 2.0
+                    log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +2 bonus")
 
             log.info(
                 f"[Step1] M15 Supertrend={st_val} trend={trend} "
                 f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
-                f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong}"
+                f"h1_score={h1_score:.0f}/15 h1_strong={h1_strong}"
             )
             return trend, h1_score, h1_strong
 
@@ -1274,31 +1277,32 @@ class GoldStrategy:
 
         above_ema50 = h1_price > e50
         trend       = "BUY" if above_ema50 else "SELL"
-        h1_score    = 15.0   # EMA50 fallback puanı (Supertrend'den daha az)
+        h1_score    = 8.0   # EMA50 fallback puanı (Supertrend'den daha az)
         h1_strong   = False
 
-        # H1 EMA200 bonus (fallback modunda da hesaplanır)
+        # H1 EMA200 bonus (fallback modunda da hesaplanır): +2
         if not np.isnan(h1_price) and not np.isnan(e200):
             above_ema200 = h1_price > e200
             if (trend == "BUY" and above_ema200) or (trend == "SELL" and not above_ema200):
-                h1_score += 5.0
+                h1_score += 2.0
                 h1_strong = True
-                log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +5 bonus (EMA50 fallback)")
+                log.debug(f"[H1] EMA200 yönü uygun ({trend}) → +2 bonus (EMA50 fallback)")
 
         log.info(
             f"[Step1] M15 Supertrend=NONE trend={trend} "
             f"H1 EMA50={e50_str} H1 EMA200={e200_str} "
-            f"h1_score={h1_score:.0f}/35 h1_strong={h1_strong} (H1 EMA50 fallback)"
+            f"h1_score={h1_score:.0f}/15 h1_strong={h1_strong} (H1 EMA50 fallback)"
         )
         return trend, h1_score, h1_strong
 
     def _m15_score(self, df_m15: pd.DataFrame, trend: str) -> Tuple[float, bool]:
         """
-        M15 Yapı Skoru (maks. 25 puan) — sadece bonus puan kaynağı, engelleyici değil:
-            HH-HL veya LH-LL yapısı H1 ile hizalı : +15 puan
+        M15 Yapı Skoru (maks. 35 puan) — sadece bonus puan kaynağı, engelleyici değil:
+            HH-HL veya LH-LL yapısı H1 ile hizalı : +12 puan
             HH-HL veya LH-LL yapısı H1 ile zıt    :  0 puan (işlem açılmaya devam eder)
             Swing yapısı tespit edilemedi           :  0 puan
-            BOS kırılımı var                        : +10 puan
+            BOS kırılımı var                        : +15 puan
+            M15 momentum (EMA/MACD)                 : +8 puan
 
         Returns:
             (score, blocked) — blocked her zaman False (artık engelleyici değil)
@@ -1314,9 +1318,9 @@ class GoldStrategy:
         swing_structure = _detect_m15_swing_structure(df_m15, lookback=50)
 
         if swing_structure == trend:
-            score += 15.0
+            score += 12.0
             label = "HH-HL (BUY)" if trend == "BUY" else "LH-LL (SELL)"
-            log.info(f"[M15] Swing yapısı {label} — H1 trend ile hizalı → +15 puan")
+            log.info(f"[M15] Swing yapısı {label} — H1 trend ile hizalı → +12 puan")
         elif swing_structure is not None and swing_structure != trend:
             opposite_label = "LH-LL (SELL)" if trend == "BUY" else "HH-HL (BUY)"
             log.info(
@@ -1333,10 +1337,10 @@ class GoldStrategy:
             if trend == "BUY":
                 last_swing_high = _swing_high(df_m15, lookback=50)
                 if current_price > last_swing_high:
-                    score += 10.0
+                    score += 15.0
                     log.info(
                         f"[M15] BOS kırılımı (BUY): price({current_price:.2f}) > "
-                        f"swing_high({last_swing_high:.2f}) → +10 puan"
+                        f"swing_high({last_swing_high:.2f}) → +15 puan"
                     )
                 else:
                     log.debug(
@@ -1346,10 +1350,10 @@ class GoldStrategy:
             else:
                 last_swing_low = _swing_low(df_m15, lookback=50)
                 if current_price < last_swing_low:
-                    score += 10.0
+                    score += 15.0
                     log.info(
                         f"[M15] BOS kırılımı (SELL): price({current_price:.2f}) < "
-                        f"swing_low({last_swing_low:.2f}) → +10 puan"
+                        f"swing_low({last_swing_low:.2f}) → +15 puan"
                     )
                 else:
                     log.debug(
@@ -1359,7 +1363,21 @@ class GoldStrategy:
         except Exception as exc:
             log.debug(f"[M15] BOS hesaplama hatası: {exc}")
 
-        log.info(f"[M15] Skor: {score:.1f}/25 (trend={trend})")
+        # --- M15 momentum (EMA/MACD) ---
+        try:
+            close = df_m15["close"]
+            ema_fast = _ema(close, 9)
+            ema_slow = _ema(close, 21)
+            _, _, hist = _macd(close, self.macd_fast, self.macd_slow, self.macd_signal)
+            ema_ok = bool(ema_fast.iloc[-1] > ema_slow.iloc[-1]) if trend == "BUY" else bool(ema_fast.iloc[-1] < ema_slow.iloc[-1])
+            macd_ok = bool(hist.iloc[-1] > 0) if trend == "BUY" else bool(hist.iloc[-1] < 0)
+            if ema_ok and macd_ok:
+                score += 8.0
+                log.info(f"[M15] Momentum (EMA/MACD) {trend} yönünde → +8 puan")
+        except Exception as exc:
+            log.debug(f"[M15] Momentum hesaplama hatası: {exc}")
+
+        log.info(f"[M15] Skor: {score:.1f}/35 (trend={trend})")
         return score, False
 
     def _check_atr_volatility_filter(self, atr_series: pd.Series,
@@ -1630,17 +1648,17 @@ class GoldStrategy:
             log.debug(f"[Step2] Indicator error: {exc}")
             return False, [], {"error": str(exc)}
 
-        # RSI bonus — filtre değil, sadece puan kaynağı (+8 doğru yönde, +0 yanlış)
+        # RSI bonus — filtre değil, sadece puan kaynağı (+5 doğru yönde, +0 yanlış)
         rsi_buy_threshold  = 40
         rsi_sell_threshold = 60
         if trend == "BUY":
             rsi_ok = rsi > rsi_buy_threshold
         else:
             rsi_ok = rsi < rsi_sell_threshold
-        rsi_bonus = 8.0 if rsi_ok else 0.0
+        rsi_bonus = 5.0 if rsi_ok else 0.0
         log.info(
             f"[Step2] RSI bonus: RSI={rsi:.1f} → "
-            f"{'RSI bonus +8' if rsi_ok else 'RSI bonus +0'} (filtre değil)"
+            f"{'RSI bonus +5' if rsi_ok else 'RSI bonus +0'} (filtre değil)"
         )
 
         # Condition 1 (core): MACD histogram positive or crossing zero upward (BUY)
@@ -1680,12 +1698,12 @@ class GoldStrategy:
             (passed if ema_ok else failed).append(label)
             log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
 
-        # M5 momentum skoru: RSI=8 (bonus), MACD=7, BB=5, EMA=5 (maks. 25 puan)
+        # M5 momentum skoru: MACD=12, BB=10, EMA=8, RSI bonus=5 (maks. 35 puan)
         m5_score = (
             rsi_bonus +
-            (7.0 if macd_ok else 0.0) +
-            (5.0 if bb_ok   else 0.0) +
-            (5.0 if ema_ok  else 0.0)
+            (12.0 if macd_ok else 0.0) +
+            (10.0 if bb_ok   else 0.0) +
+            (8.0 if ema_ok  else 0.0)
         )
         details["m5_failed"] = failed
         details["m5_main_pass_count"] = 3 - len(failed)  # 3 core koşuldan kaç tanesi geçti

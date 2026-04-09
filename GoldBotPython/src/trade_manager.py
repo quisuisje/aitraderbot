@@ -848,15 +848,25 @@ class TradeManager(QThread):
             except Exception as exc:
                 log.debug(f"Trailing stop error ticket={ticket}: {exc}")
 
-            # Breakeven
+            # Breakeven (TP %80 tetik, SL -> TP'nin %30'u)
             try:
-                be_sl = self.risk.check_breakeven(pos, current_price)
+                be_sl = self._calculate_breakeven_sl(pos, current_price)
                 if be_sl is not None:
-                    ok, _ = self.mt5.modify_position(ticket, sl=be_sl,
-                                                      tp=float(pos.get("tp", 0) or 0))
+                    ok, _ = self.mt5.modify_position(
+                        ticket,
+                        sl=be_sl,
+                        tp=float(pos.get("tp", 0) or 0)
+                    )
                     if ok:
-                        self._emit_log("INFO",
-                                       f"Breakeven set: ticket={ticket} sl={be_sl:.2f}")
+                        # RiskManager iç state'i ile uyumlu olsun diye ticket'ı işaretle
+                        try:
+                            self.risk._breakevenned_tickets.add(ticket)
+                        except Exception:
+                            pass
+                        self._emit_log(
+                            "INFO",
+                            f"Breakeven güncellendi: ticket={ticket} yeni_sl={be_sl:.5f} TP30=%"
+                        )
             except Exception as exc:
                 log.debug(f"Breakeven error ticket={ticket}: {exc}")
 
@@ -923,6 +933,56 @@ class TradeManager(QThread):
                                     )
                 except Exception as exc:
                     log.debug(f"Time exit error ticket={ticket}: {exc}")
+
+    def _calculate_breakeven_sl(self, position: Dict[str, Any], current_price: float) -> Optional[float]:
+        """
+        Breakeven güncellemesi:
+          - Tetik: fiyat TP mesafesinin %80'ine ulaşmalı
+          - Yeni SL: TP mesafesinin %30'u
+              BUY  -> entry + (tp-entry)*0.30
+              SELL -> entry - (entry-tp)*0.30
+          - Yeni SL, mevcut SL'den daha kârlı tarafta olmalı.
+        """
+        if not bool(getattr(self.risk, "breakeven_enabled", True)):
+            return None
+
+        ticket = position.get("ticket")
+        if ticket is None:
+            return None
+        if ticket in getattr(self.risk, "_breakevenned_tickets", set()):
+            return None
+
+        entry = float(position.get("price_open", 0.0) or 0.0)
+        tp = float(position.get("tp", 0.0) or 0.0)
+        current_sl = float(position.get("sl", 0.0) or 0.0)
+        pos_type = int(position.get("type", -1) or -1)  # 0=BUY, 1=SELL
+
+        if entry <= 0 or tp <= 0 or current_sl <= 0 or pos_type not in (0, 1):
+            return None
+
+        tp_dist = abs(tp - entry)
+        if tp_dist <= 0:
+            return None
+
+        trigger_dist = tp_dist * 0.80
+
+        if pos_type == 0:  # BUY
+            if current_price < entry + trigger_dist:
+                return None
+            new_sl = entry + (tp - entry) * 0.30
+            # Daha kârlı SL kontrolü: BUY'da SL yukarı taşınmalı
+            if new_sl <= current_sl:
+                return None
+            return round(new_sl, 5)
+
+        # SELL
+        if current_price > entry - trigger_dist:
+            return None
+        new_sl = entry - (entry - tp) * 0.30
+        # Daha kârlı SL kontrolü: SELL'de SL aşağı çekilmeli
+        if new_sl >= current_sl:
+            return None
+        return round(new_sl, 5)
 
     def _detect_closed_positions(self, current_positions: list):
         """

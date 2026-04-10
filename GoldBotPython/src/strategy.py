@@ -52,6 +52,12 @@ from .logger import setup_logger
 
 log = setup_logger("Strategy")
 
+# BotState — singleton erişimi (circular import olmaz: bot_state → strategy değil)
+try:
+    from .bot_state import BotState as _BotState
+except ImportError:
+    _BotState = None
+
 
 # ---------------------------------------------------------------------------
 # Data containers
@@ -686,6 +692,47 @@ class GoldStrategy:
 
             total_score = h1_score + m15_score + m5_score
 
+            # ------------------------------------------------------------------
+            # Potansiyel Tepe / Dip tespiti (HMA, RSI, BB tabanlı)
+            # ------------------------------------------------------------------
+            pot_top, pot_bottom, hma_dir, t_box, hma_val = self._detect_peak_bottom(
+                df_m5, current_atr
+            )
+
+            if pot_top:
+                log.warning(
+                    f"[analyze_slow] *** POTANSİYEL TEPE tespit edildi *** "
+                    f"(RSI yüksek, fiyat BB üst bandına yakın, HMA yavaşlıyor) — "
+                    f"BUY sinyali engellendi"
+                )
+            if pot_bottom:
+                log.warning(
+                    f"[analyze_slow] *** POTANSİYEL DİP tespit edildi *** "
+                    f"(RSI düşük, fiyat BB alt bandına yakın, HMA yavaşlıyor) — "
+                    f"SELL sinyali engellendi"
+                )
+
+            # Kutu içi HMA dokunuş sinyali
+            hma_touch = self._detect_hma_touch_signal(df_m5, current_atr, t_box)
+            if hma_touch:
+                log.info(
+                    f"[analyze_slow] Kutu içi HMA dokunuş sinyali: {hma_touch} "
+                    f"(trend_box={t_box})"
+                )
+
+            # BotState güncelle
+            if _BotState is not None:
+                try:
+                    _BotState.get().update_peak_detection({
+                        "potential_top":    pot_top,
+                        "potential_bottom": pot_bottom,
+                        "trend_box":        t_box,
+                        "hma_direction":    hma_dir,
+                        "hma_value":        hma_val,
+                    })
+                except Exception as _bs_exc:
+                    log.debug(f"[analyze_slow] BotState güncelleme hatası: {_bs_exc}")
+
             self._h1m5_cache = {
                 "trend":     h1_trend,
                 "direction": h1_trend,
@@ -705,10 +752,19 @@ class GoldStrategy:
                 "df_h4":     df_h4,
                 "df_m5":     df_m5,
                 "timestamp": datetime.now(),
+                # Peak / Bottom detection sonuçları (analyze_fast tarafından kullanılır)
+                "potential_top":    pot_top,
+                "potential_bottom": pot_bottom,
+                "trend_box":        t_box,
+                "hma_direction":    hma_dir,
+                "hma_value":        hma_val,
+                "hma_touch_signal": hma_touch,
             }
             log.info(
                 f"[analyze_slow] Cache güncellendi: trend={h1_trend}, "
-                f"m5_ok={m5_ok}, score={total_score:.1f}"
+                f"m5_ok={m5_ok}, score={total_score:.1f} "
+                f"pot_top={pot_top} pot_bottom={pot_bottom} "
+                f"trend_box={t_box} hma_dir={hma_dir}"
             )
             return self._h1m5_cache
 
@@ -759,6 +815,25 @@ class GoldStrategy:
             return result
 
         trend = cache["trend"]
+
+        # --- Potansiyel Tepe / Dip bloklaması ---
+        if trend == "BUY" and cache.get("potential_top", False):
+            log.info(
+                "[analyze_fast] POTANSİYEL TEPE aktif — BUY işlem açılmıyor"
+            )
+            result.details["filter_reason"] = "POTANSİYEL TEPE — BUY işlem açılmıyor"
+            result.total_score = cache.get("score", 0.0)
+            result.strength    = result.total_score
+            return result
+
+        if trend == "SELL" and cache.get("potential_bottom", False):
+            log.info(
+                "[analyze_fast] POTANSİYEL DİP aktif — SELL işlem açılmıyor"
+            )
+            result.details["filter_reason"] = "POTANSİYEL DİP — SELL işlem açılmıyor"
+            result.total_score = cache.get("score", 0.0)
+            result.strength    = result.total_score
+            return result
 
         # --- M1 indikatörler ---
         try:
@@ -1097,6 +1172,76 @@ class GoldStrategy:
             **m5_details,
         })
 
+        # ------------------------------------------------------------------
+        # Potansiyel Tepe / Dip tespiti — M5 koşulları değerlendirildikten sonra
+        # ------------------------------------------------------------------
+        try:
+            _pot_top, _pot_bottom, _hma_dir, _t_box, _hma_val = self._detect_peak_bottom(
+                df_m5, current_atr
+            )
+
+            if _pot_top:
+                log.warning(
+                    "[_analyze_inner] *** POTANSİYEL TEPE tespit edildi *** "
+                    "(RSI yüksek, fiyat BB üst bandına yakın, HMA yavaşlıyor)"
+                )
+            if _pot_bottom:
+                log.warning(
+                    "[_analyze_inner] *** POTANSİYEL DİP tespit edildi *** "
+                    "(RSI düşük, fiyat BB alt bandına yakın, HMA yavaşlıyor)"
+                )
+
+            # Kutu içi HMA dokunuş sinyali
+            _hma_touch = self._detect_hma_touch_signal(df_m5, current_atr, _t_box)
+            if _hma_touch:
+                log.info(
+                    f"[_analyze_inner] Kutu içi HMA dokunuş sinyali: {_hma_touch} "
+                    f"(trend_box={_t_box})"
+                )
+                result.active_signals.append(f"HMA_Touch_{_hma_touch}")
+
+            # BotState güncelle
+            if _BotState is not None:
+                try:
+                    _BotState.get().update_peak_detection({
+                        "potential_top":    _pot_top,
+                        "potential_bottom": _pot_bottom,
+                        "trend_box":        _t_box,
+                        "hma_direction":    _hma_dir,
+                        "hma_value":        _hma_val,
+                    })
+                except Exception as _bs_exc:
+                    log.debug(f"[_analyze_inner] BotState güncelleme hatası: {_bs_exc}")
+
+            result.details.update({
+                "potential_top":    _pot_top,
+                "potential_bottom": _pot_bottom,
+                "trend_box":        _t_box,
+                "hma_direction":    _hma_dir,
+                "hma_value":        round(_hma_val, 5),
+                "hma_touch_signal": _hma_touch,
+            })
+
+            # POTANSİYEL TEPE aktifken BUY, POTANSİYEL DİP aktifken SELL engelle
+            if h1_trend == "BUY" and _pot_top:
+                log.info("[_analyze_inner] POTANSİYEL TEPE — BUY işlem açılmıyor")
+                result.details["filter_reason"] = "POTANSİYEL TEPE — BUY işlem açılmıyor"
+                result.total_score = h1_score + m15_score + m5_score
+                result.strength    = result.total_score
+                result.active_signals = [f"H1_{h1_trend}"] + m5_signals
+                return result
+
+            if h1_trend == "SELL" and _pot_bottom:
+                log.info("[_analyze_inner] POTANSİYEL DİP — SELL işlem açılmıyor")
+                result.details["filter_reason"] = "POTANSİYEL DİP — SELL işlem açılmıyor"
+                result.total_score = h1_score + m15_score + m5_score
+                result.strength    = result.total_score
+                result.active_signals = [f"H1_{h1_trend}"] + m5_signals
+                return result
+
+        except Exception as _pd_exc:
+            log.debug(f"[_analyze_inner] Peak/Bottom tespit hatası: {_pd_exc}")
+
         if not m5_ok:
             reason = f"M5 conditions not met for {h1_trend}: {m5_signals}"
             result.details["filter_reason"] = reason
@@ -1252,6 +1397,189 @@ class GoldStrategy:
             f"session_boost={result.session_boost}"
         )
         return result
+
+    # ------------------------------------------------------------------
+    # Peak / Bottom detection
+    # ------------------------------------------------------------------
+
+    def _detect_peak_bottom(
+        self,
+        df: pd.DataFrame,
+        current_atr: float,
+    ) -> Tuple[bool, bool, str, str, float]:
+        """
+        Potansiyel tepe (TOP) ve dip (BOTTOM) tespiti.
+
+        POTANSİYEL TEPE koşulları (üçü birden sağlanmalı):
+          1. RSI > 72
+          2. Fiyat Bollinger üst bandına yakın: (bb_upper - close) < ATR * 0.3
+          3. HMA yavaşlıyor: son 3 ardışık HMA farkının mutlak değeri azalıyor
+
+        POTANSİYEL DİP koşulları (üçü birden sağlanmalı):
+          1. RSI < 28
+          2. Fiyat Bollinger alt bandına yakın: (close - bb_lower) < ATR * 0.3
+          3. HMA yavaşlıyor
+
+        HMA yavaşlama tespiti:
+          d1 = HMA[-1] - HMA[-2],  d2 = HMA[-2] - HMA[-3],  d3 = HMA[-3] - HMA[-4]
+          Yavaşlıyor = |d1| < |d2| ve |d2| < |d3|  (hız azalıyor)
+
+        Returns:
+            (potential_top, potential_bottom, hma_dir, trend_box, hma_value)
+            hma_dir   : "UP" | "DOWN" | "FLAT"
+            trend_box : "UP" | "DOWN" | "RANGE"
+            hma_value : float
+        """
+        potential_top    = False
+        potential_bottom = False
+        hma_dir          = "FLAT"
+        trend_box        = "RANGE"
+        hma_val          = 0.0
+
+        try:
+            if df is None or len(df) < 5:
+                return potential_top, potential_bottom, hma_dir, trend_box, hma_val
+
+            close = df["close"]
+            price = float(close.iloc[-1])
+
+            # --- RSI ---
+            rsi_series = _rsi(close, self.rsi_period)
+            rsi = float(rsi_series.iloc[-1])
+            if np.isnan(rsi):
+                return potential_top, potential_bottom, hma_dir, trend_box, hma_val
+
+            # --- Bollinger Bands ---
+            bb_upper_s, _, bb_lower_s = _bollinger(close, self.bb_period, self.bb_dev)
+            bb_up = float(bb_upper_s.iloc[-1])
+            bb_lo = float(bb_lower_s.iloc[-1])
+
+            # --- HMA (20) serisi — en az 4 değer gerekli ---
+            hma_series = _hma(close, 20)
+            if len(hma_series) < 4:
+                return potential_top, potential_bottom, hma_dir, trend_box, hma_val
+
+            hma_cur  = float(hma_series.iloc[-1])
+            hma_prev = float(hma_series.iloc[-2])
+            hma_val  = hma_cur if not np.isnan(hma_cur) else 0.0
+
+            if np.isnan(hma_cur) or np.isnan(hma_prev):
+                return potential_top, potential_bottom, hma_dir, trend_box, hma_val
+
+            if hma_cur > hma_prev:
+                hma_dir = "UP"
+            elif hma_cur < hma_prev:
+                hma_dir = "DOWN"
+            else:
+                hma_dir = "FLAT"
+
+            # --- Trend box (pivot zone: son 20 mumun high/low) ---
+            recent     = df.tail(20)
+            pivot_high = float(recent["high"].max())
+            pivot_low  = float(recent["low"].min())
+            if price > pivot_high:
+                trend_box = "UP"
+            elif price < pivot_low:
+                trend_box = "DOWN"
+            else:
+                trend_box = "RANGE"
+
+            # --- HMA yavaşlama tespiti (en az 4 değer gerekli) ---
+            hma_slowing = False
+            if len(hma_series) >= 4:
+                hv = hma_series.values
+                d1 = hv[-1] - hv[-2]
+                d2 = hv[-2] - hv[-3]
+                d3 = hv[-3] - hv[-4]
+                if not any(np.isnan(v) for v in [d1, d2, d3]):
+                    hma_slowing = (abs(d1) < abs(d2)) and (abs(d2) < abs(d3))
+
+            # --- Potansiyel TEPE ---
+            if (rsi > 72
+                    and not np.isnan(bb_up)
+                    and (bb_up - price) < current_atr * 0.3
+                    and hma_slowing):
+                potential_top = True
+
+            # --- Potansiyel DİP ---
+            if (rsi < 28
+                    and not np.isnan(bb_lo)
+                    and (price - bb_lo) < current_atr * 0.3
+                    and hma_slowing):
+                potential_bottom = True
+
+        except Exception as exc:
+            log.debug(f"[PeakDetect] Hesaplama hatası: {exc}")
+
+        return potential_top, potential_bottom, hma_dir, trend_box, hma_val
+
+    def _detect_hma_touch_signal(
+        self,
+        df: pd.DataFrame,
+        current_atr: float,
+        trend_box: str,
+    ) -> Optional[str]:
+        """
+        Kutu içi HMA dokunuş-ve-geri dönüş sinyali.
+
+        UP TREND kutusunda:
+          Son 2 mumda fiyat HMA'ya ATR*0.5 mesafede yaklaşmış VE
+          şu anki kapanış HMA'nın üzerinde → LONG sinyali.
+
+        DOWN TREND kutusunda:
+          Son 2 mumda fiyat HMA'ya ATR*0.5 mesafede yaklaşmış VE
+          şu anki kapanış HMA'nın altında → SHORT sinyali.
+
+        Returns:
+            "LONG" | "SHORT" | None
+        """
+        if trend_box not in ("UP", "DOWN"):
+            return None
+
+        try:
+            if df is None or len(df) < 3:
+                return None
+
+            close = df["close"]
+            hma_series = _hma(close, 20)
+            if len(hma_series) < 3:
+                return None
+
+            close_vals = close.values
+            hma_vals   = hma_series.values
+
+            # Son 2 mum (indeks -3 ve -2) içinde HMA dokunuşu kontrolü
+            touched = False
+            for i in (-3, -2):
+                try:
+                    c_i = float(close_vals[i])
+                    h_i = float(hma_vals[i])
+                    if np.isnan(c_i) or np.isnan(h_i):
+                        continue
+                    if abs(c_i - h_i) <= current_atr * 0.5:
+                        touched = True
+                        break
+                except (IndexError, ValueError):
+                    continue
+
+            if not touched:
+                return None
+
+            # Mevcut kapanışın HMA'ya göre konumuna bakarak geri dönüş yönünü belirle
+            cur_close = float(close_vals[-1])
+            cur_hma   = float(hma_vals[-1])
+            if np.isnan(cur_hma):
+                return None
+
+            if trend_box == "UP" and cur_close > cur_hma:
+                return "LONG"
+            if trend_box == "DOWN" and cur_close < cur_hma:
+                return "SHORT"
+
+        except Exception as exc:
+            log.debug(f"[HMATouchSignal] Hesaplama hatası: {exc}")
+
+        return None
 
     # ------------------------------------------------------------------
     # Step 1 helpers

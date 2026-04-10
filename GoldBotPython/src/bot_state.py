@@ -77,6 +77,15 @@ class BotState:
         self.chart_timeframe: str = "M5"
 
         # ------------------------------------------------------------------
+        # Peak / Bottom detection state (updated by strategy analyze_slow)
+        # ------------------------------------------------------------------
+        self.potential_top: bool = False
+        self.potential_bottom: bool = False
+        self.trend_box: str = "RANGE"       # "UP" | "DOWN" | "RANGE"
+        self.hma_direction: str = "NONE"    # "UP" | "DOWN" | "FLAT" | "NONE"
+        self.hma_value: float = 0.0
+
+        # ------------------------------------------------------------------
         # Config hot-reload flag (set by web server, consumed by trade loop)
         self.config_updated: bool = False
 
@@ -125,6 +134,15 @@ class BotState:
     def update_chart_data(self, data: Dict[str, Any]):
         with self._lock:
             self.chart_data = data
+
+    def update_peak_detection(self, data: Dict[str, Any]):
+        """Peak/bottom detection state'ini güncelle (strategy analyze_slow tarafından çağrılır)."""
+        with self._lock:
+            self.potential_top    = bool(data.get("potential_top",    self.potential_top))
+            self.potential_bottom = bool(data.get("potential_bottom", self.potential_bottom))
+            self.trend_box        = str(data.get("trend_box",        self.trend_box))
+            self.hma_direction    = str(data.get("hma_direction",    self.hma_direction))
+            self.hma_value        = float(data.get("hma_value",      self.hma_value))
 
     def update_connection(self, connected: bool):
         with self._lock:
@@ -188,6 +206,12 @@ class BotState:
                 "ask": self.ask,
                 "spread": self.spread,
                 "daily_pnl": self.daily_pnl,
+                # Peak / Bottom detection
+                "potential_top":    self.potential_top,
+                "potential_bottom": self.potential_bottom,
+                "trend_box":        self.trend_box,
+                "hma_direction":    self.hma_direction,
+                "hma_value":        self.hma_value,
             })
 
     def get_chart_data(self) -> Dict[str, Any]:

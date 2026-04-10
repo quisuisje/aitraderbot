@@ -306,10 +306,10 @@ class TradeManager(QThread):
         except Exception as exc:
             self._emit_log("ERROR", f"[Tick] Risk kontrolü hatası: {exc}")
 
-        # 3. Open positions — MT5'ten taze veri çek (symbol='GOLD' ile)
+        # 3. Open positions — MT5'ten taze veri çek (config'den okunan sembolle)
         try:
             if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
-                _raw = _mt5_lib.positions_get(symbol='GOLD')
+                _raw = _mt5_lib.positions_get(symbol=self._symbol)
                 if _raw is None:
                     _raw = []
                 positions = [p._asdict() for p in _raw]
@@ -973,7 +973,7 @@ class TradeManager(QThread):
                                     self._time_exit_applied.add(ticket)
                                     self._emit_log(
                                         "INFO",
-                                        f"TIME EXIT: ticket={ticket} 10dk doldu, "
+                                        f"TIME EXIT: ticket={ticket} {self._time_exit_minutes}dk doldu, "
                                         f"TP %50ye düşürüldü: yeni_tp={new_tp:.2f}"
                                     )
                 except Exception as exc:
@@ -982,10 +982,10 @@ class TradeManager(QThread):
     def _calculate_breakeven_sl(self, position: Dict[str, Any], current_price: float) -> Optional[float]:
         """
         Breakeven güncellemesi:
-          - Tetik: fiyat TP mesafesinin %80'ine ulaşmalı
-          - Yeni SL: TP mesafesinin %30'u
-              BUY  -> entry + (tp-entry)*0.30
-              SELL -> entry - (entry-tp)*0.30
+          - Tetik: fiyat TP mesafesinin config.risk.breakeven_trigger_percent'ine ulaşmalı
+          - Yeni SL: TP mesafesinin %30'u (kâr kilidi)
+              BUY  -> entry + (tp - entry) * 0.30
+              SELL -> entry - (entry - tp) * 0.30
           - Yeni SL, mevcut SL'den daha kârlı tarafta olmalı.
         """
         if not bool(getattr(self.risk, "breakeven_enabled", True)):
@@ -1009,7 +1009,9 @@ class TradeManager(QThread):
         if tp_dist <= 0:
             return None
 
-        trigger_dist = tp_dist * 0.80
+        # Tetik yüzdesi: config'den oku (risk.breakeven_trigger_percent, varsayılan %50)
+        be_trigger_pct = float(getattr(self.risk, "breakeven_trigger_pct", 50.0)) / 100.0
+        trigger_dist = tp_dist * be_trigger_pct
 
         if pos_type == 0:  # BUY
             if current_price < entry + trigger_dist:
@@ -1034,10 +1036,10 @@ class TradeManager(QThread):
         Her tick'te MT5'ten gerçek açık pozisyonları çeker.
         _open_positions dict'indeki ama MT5'te olmayan ticket = kapanmış demektir.
         """
-        # MT5'ten taze veri çek (symbol='GOLD')
+        # MT5'ten taze veri çek (config'den okunan sembolle)
         try:
             if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
-                _raw = _mt5_lib.positions_get(symbol='GOLD')
+                _raw = _mt5_lib.positions_get(symbol=self._symbol)
                 if _raw is None:
                     _raw = []
                 real_tickets = {p.ticket for p in _raw}

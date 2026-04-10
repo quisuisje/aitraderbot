@@ -194,7 +194,7 @@ class MT5Connector:
         sym = symbol or self.symbol
         tf = TIMEFRAME_MAP.get(timeframe, TIMEFRAME_MAP.get("M5", 5))
         try:
-            mt5.symbol_select('GOLD', True)
+            mt5.symbol_select(sym, True)
             rates = mt5.copy_rates_from_pos(sym, tf, 0, count)
             if rates is None or len(rates) == 0:
                 log.warning(f"No rates returned for {sym} {timeframe}")

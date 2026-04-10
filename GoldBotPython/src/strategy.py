@@ -35,8 +35,12 @@ SL: Swing tabanlı (ATR destekli).
 TP: SL mesafesinin 2 katı (1:2 RR).
 
 Skor dağılımı (maks):
-  H1=15, M15=35, M5=75 (temel=35, HMA=15, Pivot=15, HMA_değişim=10), M1=10, bonus=15
-  → temel toplam 135 + bonuslar (LiquiditySweep, ATR, Session).
+  H1=15 (Supertrend=10, EMA50=+3, EMA200=+2)
+  M15=35 (Swing=12, BOS=15, Momentum=8)
+  M5=83 (RSI_bonus=5, MACD=12, BB=10, EMA=8, Trendbox=8, HMA=15, Pivot=15, HMA_chg=10)
+  M1=10
+  Bonus: LiquiditySweep=+10, ATR_Normal=+5, Session_Boost=strength*1.5, BB_Squeeze=+15
+  → temel toplam: H1+M15+M5+M1 = maks. 143 puan (bonuslar hariç)
 """
 from __future__ import annotations
 
@@ -326,8 +330,11 @@ def _trendbox_dominant_signal(
 
 
 def _swing_low(df: pd.DataFrame, lookback: int = 20) -> float:
-    """Highest swing low within the last *lookback* bars."""
+    """Highest swing low within the last *lookback* bars. Returns nan if data unavailable."""
     lows = df["low"].values[-lookback:]
+    lows = lows[~np.isnan(lows)]   # NaN değerleri filtrele
+    if len(lows) < 3:
+        return float("nan")
     swings = [
         float(lows[i])
         for i in range(1, len(lows) - 1)
@@ -339,8 +346,11 @@ def _swing_low(df: pd.DataFrame, lookback: int = 20) -> float:
 
 
 def _swing_high(df: pd.DataFrame, lookback: int = 20) -> float:
-    """Lowest swing high within the last *lookback* bars."""
+    """Lowest swing high within the last *lookback* bars. Returns nan if data unavailable."""
     highs = df["high"].values[-lookback:]
+    highs = highs[~np.isnan(highs)]   # NaN değerleri filtrele
+    if len(highs) < 3:
+        return float("nan")
     swings = [
         float(highs[i])
         for i in range(1, len(highs) - 1)
@@ -581,6 +591,13 @@ class GoldStrategy:
         self.min_score = float(strat.get("min_score", 55.0))
         self.cooldown_seconds = float(strat.get("cooldown_seconds", 30.0))
 
+        # Supertrend params — config'den oku (varsayılan: period=10, multiplier=3.0)
+        self.supertrend_period = int(strat.get("supertrend_period", 10))
+        self.supertrend_multiplier = float(strat.get("supertrend_multiplier", 3.0))
+
+        # BOS ve HH-HL lookback — config'den oku
+        self.bos_lookback = int(strat.get("bos_lookback", 10))
+
     def reload_config(self, config: dict):
         """Hot-reload all strategy parameters without restarting."""
         self.config = config or {}
@@ -741,19 +758,28 @@ class GoldStrategy:
             if m5_ok:
                 if h1_trend == "BUY":
                     swing_sl = _swing_low(df_m5, self.sl_lookback)
-                    sl_dist = current_price - swing_sl
+                    # NaN koruması: swing bulunamazsa ATR tabanlı mesafeyi kullan
                     min_dist = current_atr * self.atr_sl_mult
-                    if sl_dist < min_dist:
+                    if np.isnan(swing_sl):
                         sl_dist = min_dist
                         swing_sl = current_price - sl_dist
+                    else:
+                        sl_dist = current_price - swing_sl
+                        if sl_dist < min_dist:
+                            sl_dist = min_dist
+                            swing_sl = current_price - sl_dist
                     sl_price = swing_sl
                 else:
                     swing_sl = _swing_high(df_m5, self.sl_lookback)
-                    sl_dist = swing_sl - current_price
                     min_dist = current_atr * self.atr_sl_mult
-                    if sl_dist < min_dist:
+                    if np.isnan(swing_sl):
                         sl_dist = min_dist
                         swing_sl = current_price + sl_dist
+                    else:
+                        sl_dist = swing_sl - current_price
+                        if sl_dist < min_dist:
+                            sl_dist = min_dist
+                            swing_sl = current_price + sl_dist
                     sl_price = swing_sl
 
                 tp_dist = sl_dist * self.rr_ratio
@@ -1157,9 +1183,13 @@ class GoldStrategy:
         if self.config:
             self.config["_last_atr"] = current_atr
 
-        # --- M5 Supertrend (dashboard badge) ---
+        # --- M5 Supertrend (dashboard badge — config params) ---
         try:
-            st_vals = _supertrend(df_m5)
+            st_vals = _supertrend(
+                df_m5,
+                period=self.supertrend_period,
+                multiplier=self.supertrend_multiplier,
+            )
             result.details["supertrend"] = str(st_vals.iloc[-1])
         except Exception:
             pass
@@ -1349,22 +1379,30 @@ class GoldStrategy:
         result.active_signals.append("M1_Trigger")
         direction = h1_trend
 
-        # SL: swing-based, ATR-backed minimum
+        # SL: swing-based, ATR-backed minimum — NaN koruması ile
         if direction == "BUY":
             swing_sl = _swing_low(df_m5, self.sl_lookback)
-            sl_dist  = current_price - swing_sl
             min_dist = current_atr * self.atr_sl_mult
-            if sl_dist < min_dist:
+            if np.isnan(swing_sl):
                 sl_dist  = min_dist
                 swing_sl = current_price - sl_dist
+            else:
+                sl_dist  = current_price - swing_sl
+                if sl_dist < min_dist:
+                    sl_dist  = min_dist
+                    swing_sl = current_price - sl_dist
             sl_price = swing_sl
         else:
             swing_sl = _swing_high(df_m5, self.sl_lookback)
-            sl_dist  = swing_sl - current_price
             min_dist = current_atr * self.atr_sl_mult
-            if sl_dist < min_dist:
+            if np.isnan(swing_sl):
                 sl_dist  = min_dist
                 swing_sl = current_price + sl_dist
+            else:
+                sl_dist  = swing_sl - current_price
+                if sl_dist < min_dist:
+                    sl_dist  = min_dist
+                    swing_sl = current_price + sl_dist
             sl_price = swing_sl
 
         tp_dist  = sl_dist * self.rr_ratio
@@ -1720,14 +1758,21 @@ class GoldStrategy:
         e50_str  = f"{e50:.2f}"  if not np.isnan(e50)  else "N/A"
         e200_str = f"{e200:.2f}" if not np.isnan(e200) else "N/A"
 
-        # --- M5 Supertrend hesapla (ana yön belirleyici, period=10, multiplier=2) ---
-        min_st = 30   # Supertrend(10) için ~30 bar
+        # --- M5 Supertrend hesapla (ana yön belirleyici — config: supertrend_period/multiplier) ---
+        min_st = self.supertrend_period * 3   # period'un 3 katı kadar bar gerekli
         st_val = "NONE"
         if df_m5 is not None and len(df_m5) >= min_st:
             try:
-                st_series = _supertrend(df_m5, period=10, multiplier=2.0)
+                st_series = _supertrend(
+                    df_m5,
+                    period=self.supertrend_period,
+                    multiplier=self.supertrend_multiplier,
+                )
                 st_val = str(st_series.iloc[-1])   # "BUY" or "SELL"
-                log.info(f"[Step1] M5 Supertrend={st_val}")
+                log.info(
+                    f"[Step1] M5 Supertrend={st_val} "
+                    f"(period={self.supertrend_period}, mult={self.supertrend_multiplier})"
+                )
             except Exception as exc:
                 log.warning(f"[M5] Supertrend hesaplama hatası: {exc}")
                 st_val = "NONE"
@@ -1832,12 +1877,12 @@ class GoldStrategy:
         else:
             log.debug("[M15] Swing yapısı tespit edilemedi (yeterli swing noktası yok)")
 
-        # --- BOS (Break of Structure) kırılımı ---
+        # --- BOS (Break of Structure) kırılımı — config: bos_lookback ---
         try:
             current_price = float(df_m15["close"].iloc[-1])
             if trend == "BUY":
-                last_swing_high = _swing_high(df_m15, lookback=10)
-                if current_price > last_swing_high:
+                last_swing_high = _swing_high(df_m15, lookback=self.bos_lookback)
+                if not np.isnan(last_swing_high) and current_price > last_swing_high:
                     score += 15.0
                     log.info(
                         f"[M15] BOS kırılımı (BUY): price({current_price:.2f}) > "
@@ -1849,8 +1894,8 @@ class GoldStrategy:
                         f"swing_high({last_swing_high:.2f})"
                     )
             else:
-                last_swing_low = _swing_low(df_m15, lookback=10)
-                if current_price < last_swing_low:
+                last_swing_low = _swing_low(df_m15, lookback=self.bos_lookback)
+                if not np.isnan(last_swing_low) and current_price < last_swing_low:
                     score += 15.0
                     log.info(
                         f"[M15] BOS kırılımı (SELL): price({current_price:.2f}) < "
@@ -2150,8 +2195,9 @@ class GoldStrategy:
             return False, [], {"error": str(exc)}
 
         # RSI bonus — filtre değil, sadece puan kaynağı (+5 doğru yönde, +0 yanlış)
-        rsi_buy_threshold  = 40
-        rsi_sell_threshold = 60
+        # Config'den oku: rsi.entry_low ve rsi.entry_high
+        rsi_buy_threshold  = self.rsi_low   # config: strategy.rsi.entry_low  (default 35)
+        rsi_sell_threshold = self.rsi_high  # config: strategy.rsi.entry_high (default 65)
         if trend == "BUY":
             rsi_ok = rsi > rsi_buy_threshold
         else:
@@ -2199,7 +2245,8 @@ class GoldStrategy:
             (passed if ema_ok else failed).append(label)
             log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
 
-        # M5 momentum skoru: MACD=12, BB=10, EMA=8, RSI bonus=5 (temel maks. 35 puan)
+        # M5 momentum skoru: RSI_bonus=5, MACD=12, BB=10, EMA=8 → alt toplam maks. 35
+        # + Trendbox=8, HMA=15, Pivot=15, HMA_chg=10 → genel M5 maks. 83 puan
         m5_score = (
             rsi_bonus +
             (12.0 if macd_ok else 0.0) +

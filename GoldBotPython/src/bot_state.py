@@ -218,6 +218,11 @@ class BotState:
         with self._lock:
             return sanitize(dict(self.chart_data))
 
+    def _get_symbol(self) -> str:
+        """Config'den sembol adını oku; config henüz yüklenmemişse 'GOLD' döner."""
+        with self._lock:
+            return str(self.config.get("trading", {}).get("symbol", "GOLD"))
+
     def get_positions(self) -> List[Dict[str, Any]]:
         """Her seferinde MT5'ten taze pozisyon verisi döndür."""
         if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
@@ -226,7 +231,8 @@ class BotState:
                     connected = self.is_connected
                 if not connected:
                     return []
-                positions = _mt5_lib.positions_get(symbol='GOLD')
+                sym = self._get_symbol()
+                positions = _mt5_lib.positions_get(symbol=sym)
                 if positions is None:
                     return []
                 result = [p._asdict() for p in positions]
@@ -244,7 +250,8 @@ class BotState:
                     connected = self.is_connected
                 if not connected:
                     return 0
-                positions = _mt5_lib.positions_get(symbol='GOLD')
+                sym = self._get_symbol()
+                positions = _mt5_lib.positions_get(symbol=sym)
                 return len(positions) if positions else 0
             except Exception:
                 pass

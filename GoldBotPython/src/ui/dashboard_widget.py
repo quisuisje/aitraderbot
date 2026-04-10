@@ -526,6 +526,28 @@ class DashboardWidget(QWidget):
         )
         ind_layout.addWidget(self.lbl_chart_info)
 
+        extra_grid = QGridLayout()
+        extra_grid.setHorizontalSpacing(10)
+        extra_grid.setVerticalSpacing(4)
+
+        def _make_row(row: int, title: str):
+            name = QLabel(title)
+            name.setStyleSheet("color:#8ea0c8; font-size:11px;")
+            val = QLabel("---")
+            val.setStyleSheet("color:#d8dde8; font-size:11px; font-weight:bold;")
+            extra_grid.addWidget(name, row, 0)
+            extra_grid.addWidget(val, row, 1)
+            return val
+
+        self.lbl_hma_direction = _make_row(0, "HMA Yönü")
+        self.lbl_trend_box = _make_row(1, "Trend Kutusu")
+        self.lbl_potential_top = _make_row(2, "Potansiyel Tepe")
+        self.lbl_potential_bottom = _make_row(3, "Potansiyel Dip")
+        self.lbl_pivot_high = _make_row(4, "Pivot High")
+        self.lbl_pivot_low = _make_row(5, "Pivot Low")
+
+        ind_layout.addLayout(extra_grid)
+
         root.addWidget(ind_group)
 
         # ── Open positions table ─────────────────────────────────────
@@ -665,6 +687,7 @@ class DashboardWidget(QWidget):
         details = data.get("details", {})
         if isinstance(details, dict):
             self._update_signal_panel(details)
+        self._update_indicator_status(data, details if isinstance(details, dict) else {})
 
     @pyqtSlot(bool)
     def update_connection(self, connected: bool):
@@ -739,6 +762,64 @@ class DashboardWidget(QWidget):
         has_sweep = bool(details.get("liquidity_sweep_detected") or details.get("liquidity_sweep"))
         _set("Likidite Sweep", "VAR" if has_sweep else "YOK",
              self._BADGE_WARN if has_sweep else self._BADGE_OFF)
+
+    def _update_indicator_status(self, data: dict, details: dict):
+        def _pick(key: str, alt: str = ""):
+            if key in details:
+                return details.get(key)
+            if alt and alt in details:
+                return details.get(alt)
+            if key in data:
+                return data.get(key)
+            if alt and alt in data:
+                return data.get(alt)
+            return None
+
+        hma = str(_pick("hma_direction", "hma_dir") or "NÖTR").upper()
+        if hma in ("UP", "BUY"):
+            self.lbl_hma_direction.setText("UP")
+            self.lbl_hma_direction.setStyleSheet("color:#27ae60; font-size:11px; font-weight:bold;")
+        elif hma in ("DOWN", "SELL"):
+            self.lbl_hma_direction.setText("DOWN")
+            self.lbl_hma_direction.setStyleSheet("color:#e74c3c; font-size:11px; font-weight:bold;")
+        else:
+            self.lbl_hma_direction.setText("NÖTR")
+            self.lbl_hma_direction.setStyleSheet("color:#8ea0c8; font-size:11px; font-weight:bold;")
+
+        trend_box = str(_pick("trend_box", "trend_zone") or "RANGE").upper()
+        if trend_box in ("UP TREND", "UP_TREND", "UP"):
+            self.lbl_trend_box.setText("UP TREND")
+            self.lbl_trend_box.setStyleSheet("color:#27ae60; font-size:11px; font-weight:bold;")
+        elif trend_box in ("DOWN TREND", "DOWN_TREND", "DOWN"):
+            self.lbl_trend_box.setText("DOWN TREND")
+            self.lbl_trend_box.setStyleSheet("color:#e74c3c; font-size:11px; font-weight:bold;")
+        else:
+            self.lbl_trend_box.setText("RANGE")
+            self.lbl_trend_box.setStyleSheet("color:#8ea0c8; font-size:11px; font-weight:bold;")
+
+        pot_top = bool(_pick("potential_top", "is_potential_top"))
+        self.lbl_potential_top.setText("VAR" if pot_top else "YOK")
+        self.lbl_potential_top.setStyleSheet(
+            "color:#e74c3c; font-size:11px; font-weight:bold;" if pot_top
+            else "color:#8ea0c8; font-size:11px; font-weight:bold;"
+        )
+
+        pot_bottom = bool(_pick("potential_bottom", "is_potential_bottom"))
+        self.lbl_potential_bottom.setText("VAR" if pot_bottom else "YOK")
+        self.lbl_potential_bottom.setStyleSheet(
+            "color:#27ae60; font-size:11px; font-weight:bold;" if pot_bottom
+            else "color:#8ea0c8; font-size:11px; font-weight:bold;"
+        )
+
+        def _fmt_price(v) -> str:
+            try:
+                fv = float(v)
+                return f"{fv:,.2f}"
+            except (TypeError, ValueError):
+                return "---"
+
+        self.lbl_pivot_high.setText(_fmt_price(_pick("pivot_high", "last_pivot_high")))
+        self.lbl_pivot_low.setText(_fmt_price(_pick("pivot_low", "last_pivot_low")))
 
     # ------------------------------------------------------------------
     # Chart refresh (every 3 s)

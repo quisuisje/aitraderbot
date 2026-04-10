@@ -35,7 +35,8 @@ SL: Swing tabanlı (ATR destekli).
 TP: SL mesafesinin 2 katı (1:2 RR).
 
 Skor dağılımı (maks):
-  H1=15, M15=35, M5=35, M1=10, bonus=15 → toplam 110 + bonuslar.
+  H1=15, M15=35, M5=75 (temel=35, HMA=15, Pivot=15, HMA_değişim=10), M1=10, bonus=15
+  → temel toplam 135 + bonuslar (LiquiditySweep, ATR, Session).
 """
 from __future__ import annotations
 
@@ -270,6 +271,101 @@ def _swing_high(df: pd.DataFrame, lookback: int = 20) -> float:
     if swings:
         return min(swings)
     return float(highs.max())
+
+
+# ---------------------------------------------------------------------------
+# Hull Moving Average helpers
+# ---------------------------------------------------------------------------
+
+def _wma(series: pd.Series, period: int) -> pd.Series:
+    """Weighted Moving Average."""
+    weights = np.arange(1, period + 1, dtype=float)
+    return series.rolling(period).apply(
+        lambda x: np.dot(x, weights) / weights.sum(), raw=True
+    )
+
+
+def _hma(series: pd.Series, period: int = 20) -> pd.Series:
+    """
+    Hull Moving Average (HMA).
+
+    HMA = WMA(2*WMA(n/2) − WMA(n), sqrt(n))
+    """
+    half   = max(period // 2, 1)
+    sqrt_p = max(int(period ** 0.5), 1)
+    wma_half = _wma(series, half)
+    wma_full = _wma(series, period)
+    diff = wma_half * 2.0 - wma_full
+    return _wma(diff, sqrt_p)
+
+
+def _calc_hma_pivot(
+    df: pd.DataFrame,
+    hma_period: int = 20,
+    lookback: int = 20,
+) -> Tuple[str, bool, str, float, float]:
+    """
+    HMA yönü ve Dinamik Pivot Kutu hesabı (M5 verisi üzerinde).
+
+    Returns:
+        (hma_direction, hma_changed_last3, pivot_zone, pivot_high, pivot_low)
+
+        hma_direction    : "UP" | "DOWN" | "FLAT"
+        hma_changed_last3: son 3 mumda yön değişimi olduysa True
+        pivot_zone       : "UP"   → fiyat pivot_high üzerinde
+                           "DOWN" → fiyat pivot_low altında
+                           "RANGE"→ arada
+        pivot_high       : son *lookback* mumun en yüksek high'ı
+        pivot_low        : son *lookback* mumun en düşük low'u
+    """
+    close = df["close"]
+    high  = df["high"]
+    low   = df["low"]
+
+    # --- HMA hesapla ---
+    hma_series = _hma(close, hma_period)
+    if len(hma_series) < 2 or np.isnan(hma_series.iloc[-1]) or np.isnan(hma_series.iloc[-2]):
+        return "FLAT", False, "RANGE", float("nan"), float("nan")
+
+    hma_cur  = float(hma_series.iloc[-1])
+    hma_prev = float(hma_series.iloc[-2])
+
+    if hma_cur > hma_prev:
+        hma_direction = "UP"
+    elif hma_cur < hma_prev:
+        hma_direction = "DOWN"
+    else:
+        hma_direction = "FLAT"
+
+    # --- Son 3 mumda yön değişimi (4 HMA değeri → 3 ardışık fark) ---
+    hma_changed = False
+    if len(hma_series) >= 4:
+        vals = hma_series.iloc[-4:].values
+        dirs = []
+        for i in range(1, len(vals)):
+            if np.isnan(vals[i]) or np.isnan(vals[i - 1]):
+                continue
+            if vals[i] > vals[i - 1]:
+                dirs.append("UP")
+            elif vals[i] < vals[i - 1]:
+                dirs.append("DOWN")
+        unique_dirs = set(dirs)
+        hma_changed = len(unique_dirs) > 1  # en az bir yön değişimi
+
+    # --- Pivot Box: son *lookback* mumun high/low ---
+    recent = df.tail(lookback)
+    pivot_high = float(recent["high"].max())
+    pivot_low  = float(recent["low"].min())
+
+    current_price = float(close.iloc[-1])
+    if current_price > pivot_high:
+        pivot_zone = "UP"
+    elif current_price < pivot_low:
+        pivot_zone = "DOWN"
+    else:
+        pivot_zone = "RANGE"
+
+    return hma_direction, hma_changed, pivot_zone, pivot_high, pivot_low
 
 
 def _detect_m15_swing_structure(df: pd.DataFrame,
@@ -1702,13 +1798,70 @@ class GoldStrategy:
             (passed if ema_ok else failed).append(label)
             log.info(f"[Step2] EMA çapraz koşulu: {label} → {'PASS ✓' if ema_ok else 'FAIL ✗'}")
 
-        # M5 momentum skoru: MACD=12, BB=10, EMA=8, RSI bonus=5 (maks. 35 puan)
+        # M5 momentum skoru: MACD=12, BB=10, EMA=8, RSI bonus=5 (temel maks. 35 puan)
         m5_score = (
             rsi_bonus +
             (12.0 if macd_ok else 0.0) +
             (10.0 if bb_ok   else 0.0) +
-            (8.0 if ema_ok  else 0.0)
+            (8.0  if ema_ok  else 0.0)
         )
+
+        # ------------------------------------------------------------------
+        # HMA (20) + Dinamik Pivot Kutu bonusları
+        #   HMA yönü trend ile uyumlu       : +15 puan
+        #   Pivot kutu yönü trend ile uyumlu: +15 puan
+        #   Son 3 mumda HMA yön değişimi     : +10 puan (sadece HMA uyumluysa)
+        # ------------------------------------------------------------------
+        hma_dir           = "FLAT"
+        pivot_zone        = "RANGE"
+        hma_pivot_conflict = False
+        try:
+            hma_dir, hma_changed_3, pivot_zone, piv_high, piv_low = _calc_hma_pivot(df)
+
+            hma_matches   = (trend == "BUY"  and hma_dir    == "UP")   or \
+                            (trend == "SELL" and hma_dir    == "DOWN")
+            pivot_matches = (trend == "BUY"  and pivot_zone == "UP")   or \
+                            (trend == "SELL" and pivot_zone == "DOWN")
+
+            hma_bonus     = 15.0 if hma_matches else 0.0
+            pivot_bonus   = 15.0 if pivot_matches else 0.0
+            hma_chg_bonus = 10.0 if (hma_changed_3 and hma_matches) else 0.0
+
+            m5_score += hma_bonus + pivot_bonus + hma_chg_bonus
+
+            if hma_matches:
+                passed.append(f"HMA_{hma_dir}")
+            if pivot_matches:
+                passed.append(f"Pivot_{pivot_zone}")
+            if hma_changed_3 and hma_matches:
+                passed.append("HMA_Dir_Change")
+
+            # Çelişki: HMA ve Pivot zıt yönleri gösteriyor mu?
+            hma_pivot_conflict = (
+                (hma_dir == "UP"   and pivot_zone == "DOWN") or
+                (hma_dir == "DOWN" and pivot_zone == "UP")
+            )
+
+            details.update({
+                "hma_direction":     hma_dir,
+                "hma_changed_3":     hma_changed_3,
+                "pivot_zone":        pivot_zone,
+                "pivot_high":        round(piv_high, 5),
+                "pivot_low":         round(piv_low, 5),
+                "hma_bonus":         hma_bonus,
+                "pivot_bonus":       pivot_bonus,
+                "hma_change_bonus":  hma_chg_bonus,
+                "hma_pivot_conflict": hma_pivot_conflict,
+            })
+            log.info(
+                f"[Step2] HMA={hma_dir} changed3={hma_changed_3} "
+                f"PivotZone={pivot_zone}(H={piv_high:.2f}/L={piv_low:.2f}) "
+                f"hma_bonus={hma_bonus:.0f} pivot_bonus={pivot_bonus:.0f} "
+                f"hma_chg={hma_chg_bonus:.0f} conflict={hma_pivot_conflict}"
+            )
+        except Exception as exc:
+            log.debug(f"[Step2] HMA/Pivot hesaplama hatası: {exc}")
+
         details["m5_failed"] = failed
         details["m5_main_pass_count"] = 3 - len(failed)  # 3 core koşuldan kaç tanesi geçti
         details["m5_score"] = m5_score
@@ -1731,6 +1884,19 @@ class GoldStrategy:
             log.debug(f"[Step2] BB squeeze hatası: {exc}")
             details["bb_squeeze"]   = False
             details["bb_expanding"] = False
+
+        # ------------------------------------------------------------------
+        # HMA-Pivot çelişki filtresi
+        # HMA ve Pivot zıt yönleri gösteriyorsa = RANGE sinyali → işlem açma
+        # ------------------------------------------------------------------
+        if hma_pivot_conflict:
+            log.info(
+                f"[Step2] HMA({hma_dir}) ↔ Pivot({pivot_zone}) çelişiyor — "
+                f"RANGE sinyali, işlem açılmıyor"
+            )
+            details["m5_failed"] = details.get("m5_failed", failed) + ["HMA_Pivot_Conflict"]
+            details["filter_reason"] = f"HMA({hma_dir}) ↔ Pivot({pivot_zone}) çelişiyor — RANGE"
+            return False, passed, details
 
         # Geçiş mantığı:
         #   H1 güçlü trend (EMA50+EMA200 aynı yön): herhangi 1/3 yeterli

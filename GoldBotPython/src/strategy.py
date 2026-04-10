@@ -253,6 +253,78 @@ def _bb_squeeze(series: pd.Series, period: int = 20,
     return in_squeeze, expanding
 
 
+def _trendbox_dominant_signal(
+    df: pd.DataFrame,
+    ema_period: int = 34,
+    atr_period: int = 14,
+    atr_mult: float = 1.6,
+    rsi_period: int = 14,
+) -> Tuple[str, float, Dict[str, float]]:
+    """
+    Trendbox-style dominant direction estimator.
+
+    NOTE:
+    "Dominant Strategy - Star Of The Market - TRENDBOX" is a proprietary script.
+    This function provides an in-house approximation with similar intent:
+      - Trend basis: EMA
+      - Volatility envelope: ATR channel
+      - Momentum confirmation: RSI
+    """
+    close = df["close"]
+    ema = _ema(close, ema_period)
+    atr = _atr(df, atr_period)
+    rsi = _rsi(close, rsi_period)
+
+    price = float(close.iloc[-1])
+    ema_last = float(ema.iloc[-1])
+    atr_last = float(atr.iloc[-1]) if not np.isnan(atr.iloc[-1]) else 0.0
+    rsi_last = float(rsi.iloc[-1]) if not np.isnan(rsi.iloc[-1]) else 50.0
+
+    upper = ema_last + (atr_last * atr_mult)
+    lower = ema_last - (atr_last * atr_mult)
+
+    bullish_votes = 0
+    bearish_votes = 0
+
+    # 1) Price location vs EMA
+    if price > ema_last:
+        bullish_votes += 1
+    elif price < ema_last:
+        bearish_votes += 1
+
+    # 2) Channel breakout bias
+    if price >= upper:
+        bullish_votes += 1
+    elif price <= lower:
+        bearish_votes += 1
+
+    # 3) Momentum (RSI)
+    if rsi_last >= 55:
+        bullish_votes += 1
+    elif rsi_last <= 45:
+        bearish_votes += 1
+
+    if bullish_votes > bearish_votes:
+        direction = "BUY"
+    elif bearish_votes > bullish_votes:
+        direction = "SELL"
+    else:
+        direction = "NONE"
+
+    confidence = abs(bullish_votes - bearish_votes) / 3.0 * 100.0
+    meta = {
+        "price": round(price, 5),
+        "ema": round(ema_last, 5),
+        "atr": round(atr_last, 5),
+        "upper": round(upper, 5),
+        "lower": round(lower, 5),
+        "rsi": round(rsi_last, 2),
+        "bullish_votes": float(bullish_votes),
+        "bearish_votes": float(bearish_votes),
+    }
+    return direction, confidence, meta
+
+
 def _swing_low(df: pd.DataFrame, lookback: int = 20) -> float:
     """Highest swing low within the last *lookback* bars."""
     lows = df["low"].values[-lookback:]
@@ -1046,6 +1118,7 @@ class GoldStrategy:
             "m15_structure":          "NONE",
             "atr_status":             "NORMAL",
             "supertrend":             "NONE",
+            "trendbox_dominant":      "NONE",
             "liquidity_sweep_detected": False,
         })
 
@@ -2133,6 +2206,40 @@ class GoldStrategy:
             (10.0 if bb_ok   else 0.0) +
             (8.0  if ema_ok  else 0.0)
         )
+
+        # Trendbox Dominant (yaklaşım): yön uyumu varsa +8 bonus
+        try:
+            tb_dir, tb_conf, tb_meta = _trendbox_dominant_signal(
+                df=df,
+                ema_period=34,
+                atr_period=self.atr_period,
+                atr_mult=1.6,
+                rsi_period=self.rsi_period,
+            )
+            tb_match = tb_dir == trend
+            tb_bonus = 8.0 if tb_match else 0.0
+            m5_score += tb_bonus
+
+            details.update({
+                "trendbox_dominant": tb_dir,
+                "trendbox_confidence": round(tb_conf, 2),
+                "trendbox_bonus": tb_bonus,
+                "trendbox_meta": tb_meta,
+            })
+            if tb_match:
+                passed.append(f"Trendbox_{tb_dir}")
+
+            log.info(
+                f"[Step2] Trendbox dominant={tb_dir} conf={tb_conf:.1f}% "
+                f"trend={trend} bonus={tb_bonus:.0f}"
+            )
+        except Exception as exc:
+            log.debug(f"[Step2] Trendbox hesaplama hatası: {exc}")
+            details.update({
+                "trendbox_dominant": "NONE",
+                "trendbox_confidence": 0.0,
+                "trendbox_bonus": 0.0,
+            })
 
         # ------------------------------------------------------------------
         # HMA (20) + Dinamik Pivot Kutu bonusları

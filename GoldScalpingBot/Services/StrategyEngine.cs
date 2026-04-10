@@ -40,13 +40,6 @@ public class StrategyEngine
     {
         var price = md.MidPrice;
 
-        // If MT5 sends indicator values directly, use them
-        if (md.ATR > 0)
-        {
-            // Trust MT5 calculated values when available
-            return;
-        }
-
         _bb.Update(price);
         _prevEma9  = _ema9.Value;
         _prevEma21 = _ema21.Value;

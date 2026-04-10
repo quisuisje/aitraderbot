@@ -65,8 +65,17 @@ public class SupportResistance
         Resistances.Sort();
     }
 
-    public double? NearestSupport   (double price) => Supports.LastOrDefault(s => s < price);
-    public double? NearestResistance(double price) => Resistances.FirstOrDefault(r => r > price);
+    public double? NearestSupport(double price)
+    {
+        var candidates = Supports.Where(s => s < price).ToArray();
+        return candidates.Length > 0 ? candidates[^1] : null;
+    }
+
+    public double? NearestResistance(double price)
+    {
+        var candidates = Resistances.Where(r => r > price).ToArray();
+        return candidates.Length > 0 ? candidates[0] : null;
+    }
 
     public bool IsNearLevel(double price, double tolerance = 0)
     {

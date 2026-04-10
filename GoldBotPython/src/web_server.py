@@ -499,6 +499,11 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 "session_active":       ext.get("session_active", False),
                 "cooldown_active":      ext.get("cooldown_active", False),
                 "signal_history":       ext.get("signal_history", []),
+                # Peak / Bottom detection (strategy analyze_slow tarafından güncellenir)
+                "potential_top":        st.get("potential_top",    False),
+                "potential_bottom":     st.get("potential_bottom", False),
+                "trend_box":            st.get("trend_box",        "RANGE"),
+                "hma_direction":        st.get("hma_direction",    "NONE"),
             })
         except Exception as exc:
             log.error(f"GET /status error: {exc}")
@@ -515,6 +520,8 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 "atr_current": None, "atr_average": None,
                 "liquidity_sweep": {"detected": False, "direction": None, "level": None},
                 "session_active": False, "cooldown_active": False, "signal_history": [],
+                "potential_top": False, "potential_bottom": False,
+                "trend_box": "RANGE", "hma_direction": "NONE",
             }
 
     # ── GET /positions ────────────────────────────────────────────────────────

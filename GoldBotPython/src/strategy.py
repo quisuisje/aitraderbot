@@ -72,15 +72,11 @@ class SignalResult:
 
 
 # ---------------------------------------------------------------------------
-# Indicator helpers — trade_manager.py chart görselleştirmesi için korunur
+# Indicator helpers — sadece Trendbox bileşenleri
 # ---------------------------------------------------------------------------
 
 def _ema(series: pd.Series, period: int) -> pd.Series:
     return series.ewm(span=period, adjust=False).mean()
-
-
-def _sma(series: pd.Series, period: int) -> pd.Series:
-    return series.rolling(period).mean()
 
 
 def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
@@ -93,16 +89,6 @@ def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return 100 - (100 / (1 + rs))
 
 
-def _macd(series: pd.Series, fast: int = 12, slow: int = 26,
-          signal: int = 9) -> Tuple[pd.Series, pd.Series, pd.Series]:
-    ema_fast = _ema(series, fast)
-    ema_slow = _ema(series, slow)
-    macd_line = ema_fast - ema_slow
-    signal_line = _ema(macd_line, signal)
-    histogram = macd_line - signal_line
-    return macd_line, signal_line, histogram
-
-
 def _atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     high = df["high"]
     low = df["low"]
@@ -113,36 +99,6 @@ def _atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         (low - prev_close).abs(),
     ], axis=1).max(axis=1)
     return tr.ewm(alpha=1 / period, adjust=False).mean()
-
-
-def _bollinger(series: pd.Series, period: int = 20,
-               dev: float = 2.0) -> Tuple[pd.Series, pd.Series, pd.Series]:
-    mid = _sma(series, period)
-    std = series.rolling(period).std()
-    return mid + dev * std, mid, mid - dev * std
-
-
-def _stochastic(df: pd.DataFrame, k_period: int = 14,
-                d_period: int = 3,
-                slowing: int = 3) -> Tuple[pd.Series, pd.Series]:
-    """Stochastic oscillator: returns (%K, %D)."""
-    low_min  = df["low"].rolling(k_period).min()
-    high_max = df["high"].rolling(k_period).max()
-    denom = high_max - low_min
-    denom = denom.replace(0, np.nan)
-    raw_k = (df["close"] - low_min) / denom * 100
-    k = raw_k.rolling(slowing).mean()
-    d = k.rolling(d_period).mean()
-    return k, d
-
-
-def _cci(df: pd.DataFrame, period: int = 20) -> pd.Series:
-    """Commodity Channel Index."""
-    tp  = (df["high"] + df["low"] + df["close"]) / 3
-    sma = tp.rolling(period).mean()
-    mad = tp.rolling(period).apply(lambda x: np.mean(np.abs(x - x.mean())), raw=True)
-    mad = mad.replace(0, np.nan)
-    return (tp - sma) / (0.015 * mad)
 
 
 # ---------------------------------------------------------------------------

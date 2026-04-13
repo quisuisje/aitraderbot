@@ -886,24 +886,14 @@
     <div class="section-title">Sinyal Skorları</div>
     <div class="signal-grid">
       <div class="signal-card">
-        <div class="tf">H1 Trend</div>
-        <div class="bar-track"><div class="bar-fill" id="bar-H1"></div></div>
-        <div class="score-text" id="score-H1">0 / 40</div>
-        <div class="score-text" style="margin-top:6px">
-          EMA50: <span id="dash-h1-ema50" style="color:var(--text)">--</span> &nbsp;
-          EMA200: <span id="dash-h1-ema200" style="color:var(--text)">--</span> &nbsp;
-          ST: <span id="dash-h1-st" style="color:var(--muted)">--</span>
-        </div>
-      </div>
-      <div class="signal-card">
-        <div class="tf">M15</div>
-        <div class="bar-track"><div class="bar-fill" id="bar-M15"></div></div>
-        <div class="score-text" id="score-M15">0 / 30</div>
-      </div>
-      <div class="signal-card">
-        <div class="tf">M5 Giriş</div>
+        <div class="tf">Trendbox M5</div>
         <div class="bar-track"><div class="bar-fill" id="bar-M5"></div></div>
-        <div class="score-text" id="score-M5">0 / 20</div>
+        <div class="score-text" id="score-M5">0 / 100</div>
+      </div>
+      <div class="signal-card">
+        <div class="tf">ATR Durumu</div>
+        <div class="bar-track"><div class="bar-fill" id="bar-H1"></div></div>
+        <div class="score-text" id="score-H1">NORMAL</div>
       </div>
       <div class="signal-card">
         <div class="tf">M1 Tetik</div>
@@ -990,7 +980,6 @@
       <canvas id="cvMain"></canvas>
       <canvas id="cvVolume"></canvas>
       <canvas id="cvRsi"></canvas>
-      <canvas id="cvMacd"></canvas>
       <div id="chart-tooltip"></div>
       <div id="chart-error"></div>
     </div>
@@ -1029,22 +1018,17 @@
       </div>
 
       <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Strateji Bölümü <span class="chev">▾</span></button>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Trendbox Strateji Bölümü <span class="chev">▾</span></button>
         <div class="settings-card-body">
           <div class="settings-grid">
-            <div class="field"><label>trend_source</label><select id="cfg-trend_source"><option value="Supertrend">Supertrend</option><option value="EMA50">EMA50</option></select></div>
-            <div class="field"><label>supertrend_period</label><input type="number" id="cfg-supertrend_period" step="1"></div>
-            <div class="field"><label>supertrend_multiplier</label><input type="number" id="cfg-supertrend_multiplier" step="0.1"></div>
-            <div class="field"><div class="inline-row"><label>ema200_enabled</label><label class="switch"><input type="checkbox" id="cfg-ema200_enabled"><span class="slider"></span></label></div></div>
-            <div class="field"><label>min_score</label><input type="number" id="cfg-min_score" step="0.1"></div>
-            <div class="field"><label>rr_ratio</label><input type="number" id="cfg-rr_ratio" step="0.1"></div>
+            <div class="field"><label>ema_period (EMA34)</label><input type="number" id="cfg-tb-ema_period" step="1"></div>
+            <div class="field"><label>atr_period</label><input type="number" id="cfg-tb-atr_period" step="1"></div>
+            <div class="field"><label>atr_mult (kanal çarpanı)</label><input type="number" id="cfg-tb-atr_mult" step="0.1"></div>
+            <div class="field"><label>rsi_period</label><input type="number" id="cfg-tb-rsi_period" step="1"></div>
+            <div class="field"><label>min_score (güven eşiği %)</label><input type="number" id="cfg-min_score" step="0.1"></div>
+            <div class="field"><label>rr_ratio (TP/SL)</label><input type="number" id="cfg-rr_ratio" step="0.1"></div>
             <div class="field"><label>atr_sl_multiplier</label><input type="number" id="cfg-atr_sl_multiplier" step="0.1"></div>
-            <div class="field"><label>min_sl_pips</label><input type="number" id="cfg-min_sl_pips" step="1"></div>
-            <div class="field"><label>max_sl_pips</label><input type="number" id="cfg-max_sl_pips" step="1"></div>
             <div class="field"><label>cooldown_seconds</label><input type="number" id="cfg-cooldown_seconds" step="1"></div>
-            <div class="field"><label>bos_lookback</label><input type="number" id="cfg-bos_lookback" step="1"></div>
-            <div class="field"><div class="inline-row"><label>hh_hl_enabled</label><label class="switch"><input type="checkbox" id="cfg-hh_hl_enabled"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>liquidity_sweep_enabled</label><label class="switch"><input type="checkbox" id="cfg-liquidity_sweep_enabled"><span class="slider"></span></label></div></div>
           </div>
         </div>
       </div>
@@ -1152,33 +1136,19 @@
     <!-- Bottom: status cards (left) + signal history (right) -->
     <div class="sv-bottom">
 
-      <!-- Left: status cards -->
+      <!-- Left: Trendbox status cards -->
       <div class="sv-cards">
 
-        <!-- H1 Trend -->
+        <!-- Trendbox Sinyali -->
         <div class="sv-card">
-          <div class="sv-card-title">H1 Trend</div>
+          <div class="sv-card-title">Trendbox Sinyali</div>
           <div id="sv-h1-trend" class="sv-dir-big sv-none">NONE</div>
           <div class="sv-meta">
-            <div class="sv-meta-item">EMA50: <span id="sv-h1-ema50">--</span></div>
-            <div class="sv-meta-item">EMA200: <span id="sv-h1-ema200">--</span></div>
-            <div class="sv-meta-item">Supertrend: <span id="sv-h1-st">--</span></div>
-            <div class="sv-meta-item">Uyum: <span id="sv-h1-agree">--</span></div>
+            <div class="sv-meta-item">Güven: <span id="sv-h1-agree">--</span>%</div>
           </div>
         </div>
 
-        <!-- M15 Structure -->
-        <div class="sv-card">
-          <div class="sv-card-title">M15 Yapısı</div>
-          <div id="sv-m15-struct" class="sv-dir-big sv-none">NONE</div>
-          <div class="sv-meta">
-            <div class="sv-meta-item">Son SH: <span id="sv-m15-sh">--</span></div>
-            <div class="sv-meta-item">Son SL: <span id="sv-m15-sl">--</span></div>
-            <div class="sv-meta-item">Yapı Skoru: <span id="sv-m15-score">0</span></div>
-          </div>
-        </div>
-
-        <!-- ATR Status -->
+        <!-- ATR Durumu (Trendbox volatilite filtresi) -->
         <div class="sv-card">
           <div class="sv-card-title">ATR Durumu</div>
           <div class="sv-meta">
@@ -1191,26 +1161,13 @@
           </div>
         </div>
 
-        <!-- Liquidity Sweep -->
+        <!-- Trendbox Toplam Skoru -->
         <div class="sv-card">
-          <div class="sv-card-title">Likidite Sweep</div>
-          <div class="sv-meta">
-            <div class="sv-meta-item">Tespit: <span id="sv-sweep-det">✗</span></div>
-            <div class="sv-meta-item">Yön: <span id="sv-sweep-dir">--</span></div>
-            <div class="sv-meta-item">Seviye: <span id="sv-sweep-lvl">--</span></div>
-            <div class="sv-meta-item">Skor Katkısı: <span id="sv-sweep-score">0</span></div>
-          </div>
-        </div>
-
-        <!-- Total Score -->
-        <div class="sv-card">
-          <div class="sv-card-title">Toplam Skor</div>
+          <div class="sv-card-title">Trendbox Skoru</div>
           <div class="sv-score-wrap">
             <div id="sv-total-circle" class="sv-score-circle sv-score-red">0</div>
             <div class="sv-score-items">
-              <div class="sv-score-row">H1 Katkısı <span id="sv-sc-h1">0</span></div>
-              <div class="sv-score-row">M15 Katkısı <span id="sv-sc-m15">0</span></div>
-              <div class="sv-score-row">Sweep Katkısı <span id="sv-sc-sw">0</span></div>
+              <div class="sv-score-row">M5 Güven <span id="sv-sc-h1">0</span>%</div>
             </div>
           </div>
         </div>
@@ -1445,25 +1402,7 @@ function updateStatus() {
           if (alt && s[alt] != null) return s[alt];
           return null;
         };
-        // H1 card extras
-        var ema50El  = document.getElementById('dash-h1-ema50');
-        var ema200El = document.getElementById('dash-h1-ema200');
-        var stEl     = document.getElementById('dash-h1-st');
-        if (ema50El)  ema50El.textContent  = s.h1_ema50  != null ? (+s.h1_ema50).toFixed(2)  : '--';
-        if (ema200El) ema200El.textContent = s.ema200     != null ? (+s.ema200).toFixed(2)     : '--';
-        if (stEl) {
-          var stDir = s.supertrend_direction || '--';
-          stEl.textContent = stDir;
-          stEl.style.color = stDir === 'BUY' ? 'var(--green)' : stDir === 'SELL' ? 'var(--red)' : 'var(--muted)';
-        }
-        // M15 structure
-        var m15El = document.getElementById('dash-m15-struct');
-        if (m15El) {
-          var m15 = s.m15_structure || '--';
-          m15El.textContent = m15;
-          m15El.style.color = m15 === 'HH_HL' ? 'var(--green)' : m15 === 'LH_LL' ? 'var(--red)' : 'var(--muted)';
-        }
-        // ATR status
+        // ATR status — Trendbox volatilite filtresi
         var atrEl  = document.getElementById('dash-atr-status');
         var atrCur = document.getElementById('dash-atr-cur');
         var atrAvg = document.getElementById('dash-atr-avg');
@@ -1474,17 +1413,6 @@ function updateStatus() {
         }
         if (atrCur) atrCur.textContent = s.atr_current != null ? (+s.atr_current).toFixed(4) : '--';
         if (atrAvg) atrAvg.textContent = s.atr_average != null ? (+s.atr_average).toFixed(4) : '--';
-        // Liquidity sweep
-        var swEl  = document.getElementById('dash-sweep-det');
-        var swDir = document.getElementById('dash-sweep-dir');
-        var swLvl = document.getElementById('dash-sweep-lvl');
-        var sweep = s.liquidity_sweep || {};
-        if (swEl) {
-          swEl.textContent = sweep.detected ? 'TESPİT EDİLDİ' : 'Yok';
-          swEl.style.color = sweep.detected ? 'var(--yellow)' : 'var(--muted)';
-        }
-        if (swDir) swDir.textContent = sweep.direction || '--';
-        if (swLvl) swLvl.textContent = sweep.level != null ? (+sweep.level).toFixed(2) : '--';
         // Session / cooldown
         var sessEl = document.getElementById('dash-session-active');
         var cdEl   = document.getElementById('dash-cooldown');
@@ -1660,8 +1588,8 @@ var _mouseX    = -1, _mouseY = -1;
 var _dragging  = false, _dragX0 = 0, _dragV0 = 0;
 var _raf       = false;
 
-// Panel height ratios: main 55%, vol 15%, rsi 15%, macd 15%
-var _PR = [55, 15, 15, 15];
+// Panel height ratios: main 60%, vol 15%, rsi 25%
+var _PR = [60, 15, 25];
 var _PL = 8, _PR2 = 72; // left pad, right pad (for axis labels)
 
 var C = {
@@ -1786,7 +1714,6 @@ function render() {
   drawMain(W, pH[0], vis, n, hovIdx);
   drawVol (W, pH[1], vis, n, hovIdx);
   drawRsi (W, pH[2], vis, n, hovIdx);
-  drawMacd(W, pH[3], vis, n, hovIdx);
   updateTooltip(vis, hovIdx, W, H);
 }
 
@@ -1822,7 +1749,7 @@ function _lineOf(ctx, vis, key, color, lw, n, W, Y) {
   ctx.stroke();
 }
 
-// ── MAIN PANEL ───────────────────────────────────────────────────────────────
+// ── MAIN PANEL — Dominant Strategy TRENDBOX ──────────────────────────────────
 function drawMain(W, H, vis, n, hovIdx) {
   var ctx = setupCv('cvMain', W, H); if (!ctx) return;
   var pt = 10, pb = 4;
@@ -1831,8 +1758,8 @@ function drawMain(W, H, vis, n, hovIdx) {
   vis.forEach(function(c) {
     if(c.low  < mn) mn = c.low;
     if(c.high > mx) mx = c.high;
-    if(c.bb_upper && c.bb_upper > mx) mx = c.bb_upper;
-    if(c.bb_lower && c.bb_lower < mn) mn = c.bb_lower;
+    if(c.atr_upper && c.atr_upper > mx) mx = c.atr_upper;
+    if(c.atr_lower && c.atr_lower < mn) mn = c.atr_lower;
   });
   var p5 = (mx - mn) * 0.06 || 1;
   mn -= p5; mx += p5;
@@ -1842,16 +1769,26 @@ function drawMain(W, H, vis, n, hovIdx) {
 
   _hGrid(ctx, W, H, pt, pb, mn, mx, 5);
 
-  // BB upper / lower dashed
-  ['bb_upper','bb_lower'].forEach(function(key) {
+  // ATR kanalı (üst/alt) — dolgu
+  ctx.save();
+  ctx.beginPath();
+  var goU = false;
+  vis.forEach(function(c,i){var v=c.atr_upper;if(v==null)return;if(!goU){ctx.moveTo(X(i),Y(v));goU=true;}else ctx.lineTo(X(i),Y(v));});
+  var goL = false;
+  for(var ki=n-1;ki>=0;ki--){var v=vis[ki].atr_lower;if(v==null)continue;if(!goL){ctx.lineTo(X(ki),Y(v));goL=true;}else ctx.lineTo(X(ki),Y(v));}
+  ctx.closePath();
+  ctx.fillStyle='rgba(189,147,249,0.07)';
+  ctx.fill();
+  ctx.restore();
+
+  // ATR kanalı çizgileri
+  ['atr_upper','atr_lower'].forEach(function(key) {
     ctx.strokeStyle = C.purple; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
     ctx.beginPath(); var go = false;
     vis.forEach(function(c,i){var v=c[key];if(v==null)return;if(!go){ctx.moveTo(X(i),Y(v));go=true;}else ctx.lineTo(X(i),Y(v));});
     ctx.stroke();
   });
-  // BB mid
   ctx.setLineDash([]);
-  _lineOf(ctx, vis, 'bb_mid', 'rgba(255,255,255,0.2)', 1, n, W, Y);
 
   // Candles
   var cw = Math.max(1, (W - _PL - _PR2) / n - 1);
@@ -1867,10 +1804,8 @@ function drawMain(W, H, vis, n, hovIdx) {
     ctx.fillRect(x - bw/2, y1, bw, Math.max(1, y2 - y1));
   });
 
-  // EMA lines
-  _lineOf(ctx, vis, 'ema9',  C.blue,   1.5, n, W, Y);
-  _lineOf(ctx, vis, 'ema21', C.orange, 1.5, n, W, Y);
-  _lineOf(ctx, vis, 'ema50', C.yellow, 1.5, n, W, Y);
+  // EMA(34) — Trendbox trend temeli
+  _lineOf(ctx, vis, 'ema34', C.yellow, 2, n, W, Y);
 
   // Last close dashed line
   var last = vis[n-1];
@@ -1953,18 +1888,18 @@ function drawVol(W, H, vis, n, hovIdx) {
   _rightBorder(ctx, W, H);
 }
 
-// ── RSI PANEL ────────────────────────────────────────────────────────────────
+// ── RSI PANEL — Trendbox momentum (RSI 14) ───────────────────────────────────
 function drawRsi(W, H, vis, n, hovIdx) {
   var ctx = setupCv('cvRsi', W, H); if (!ctx) return;
-  var pt = 4, pb = 4, ch = H - pt - pb;
+  var pt = 4, pb = 22, ch = H - pt - pb;
 
   function Y(v) { return pt + ch*(1 - v/100); }
 
-  // 30-70 band
+  // 45/55 eşik çizgileri (Trendbox oy sınırları)
   ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  ctx.fillRect(_PL, Y(70), W-_PL-_PR2, Y(30)-Y(70));
+  ctx.fillRect(_PL, Y(55), W-_PL-_PR2, Y(45)-Y(55));
 
-  [[70, C.red],[50, C.grid],[30, C.green]].forEach(function(l){
+  [[55, C.green],[50, C.grid],[45, C.red]].forEach(function(l){
     ctx.strokeStyle = l[1]; ctx.lineWidth = 1; ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(_PL, Y(l[0])); ctx.lineTo(W-_PR2, Y(l[0])); ctx.stroke();
     ctx.fillStyle = C.text; ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
@@ -1982,69 +1917,29 @@ function drawRsi(W, H, vis, n, hovIdx) {
   var lastRsi = null;
   for (var i=n-1;i>=0;i--){if(vis[i].rsi!=null){lastRsi=vis[i].rsi;break;}}
   ctx.fillStyle = C.text; ctx.font = '9px sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText('RSI', _PL+2, pt+10);
-  if (lastRsi!=null){ctx.fillStyle=C.purple; ctx.fillText(lastRsi.toFixed(1), _PL+26, pt+10);}
-
-  _vCross(ctx, W, H, hovIdx, n);
-  _rightBorder(ctx, W, H);
-}
-
-// ── MACD PANEL ───────────────────────────────────────────────────────────────
-function drawMacd(W, H, vis, n, hovIdx) {
-  var ctx = setupCv('cvMacd', W, H); if (!ctx) return;
-  var pt = 4, pb = 26;
-
-  var allV = [];
-  vis.forEach(function(c){
-    [c.macd,c.macd_signal,c.macd_hist].forEach(function(v){if(v!=null)allV.push(v);});
-  });
-  if (!allV.length) { _rightBorder(ctx,W,H); return; }
-  var ext = Math.max(Math.abs(Math.min.apply(null,allV)), Math.abs(Math.max.apply(null,allV)))*1.15||1;
-  var mn2=-ext, mx2=ext;
-  function Y(v){return _yc(v,mn2,mx2,H,pt,pb);}
-
-  ctx.strokeStyle=C.grid; ctx.lineWidth=1;
-  ctx.beginPath(); ctx.moveTo(_PL,pt); ctx.lineTo(W-_PR2,pt); ctx.stroke();
-
-  var zy = Y(0);
-  ctx.strokeStyle='rgba(255,255,255,0.25)'; ctx.lineWidth=1; ctx.setLineDash([4,3]);
-  ctx.beginPath(); ctx.moveTo(_PL,zy); ctx.lineTo(W-_PR2,zy); ctx.stroke();
-  ctx.setLineDash([]);
-
-  var cw=Math.max(1,(W-_PL-_PR2)/n-1);
-  var bw=Math.max(1,cw*0.7);
-  vis.forEach(function(c,i){
-    if(c.macd_hist==null) return;
-    ctx.fillStyle = c.macd_hist>=0?'rgba(0,255,136,0.55)':'rgba(255,68,68,0.55)';
-    var y0=zy, y1=Y(c.macd_hist);
-    ctx.fillRect(_xc(i,n,W)-bw/2, Math.min(y0,y1), bw, Math.max(1,Math.abs(y1-y0)));
-  });
-
-  _lineOf(ctx, vis, 'macd',        C.blue,   1.5, n, W, Y);
-  _lineOf(ctx, vis, 'macd_signal', C.orange, 1.5, n, W, Y);
-
-  var lastM=null;
-  for(var k=n-1;k>=0;k--){if(vis[k].macd!=null){lastM=vis[k];break;}}
-  ctx.fillStyle=C.text; ctx.font='9px sans-serif'; ctx.textAlign='left';
-  ctx.fillText('MACD', _PL+2, pt+10);
-  if(lastM){
-    ctx.fillStyle=C.blue;   ctx.fillText((lastM.macd||0).toFixed(3), _PL+38, pt+10);
-    ctx.fillStyle=C.orange; ctx.fillText((lastM.macd_signal||0).toFixed(3), _PL+90, pt+10);
+  ctx.fillText('RSI(14)', _PL+2, pt+10);
+  if (lastRsi!=null){
+    ctx.fillStyle = lastRsi>=55 ? C.green : lastRsi<=45 ? C.red : C.purple;
+    ctx.fillText(lastRsi.toFixed(1), _PL+50, pt+10);
   }
 
-  // X-axis labels
+  // X-axis zaman etiketleri
   ctx.fillStyle=C.text; ctx.font='9px sans-serif'; ctx.textAlign='center';
   var step=Math.max(1,Math.floor(n/7));
   vis.forEach(function(c,i){
     if(i%step!==0 && i!==n-1) return;
-    var t=c.time||'';
-    var lbl = t.includes('T') ? t.slice(11,16) : t.slice(-5);
+    var t=c.time||0;
+    var dt = new Date(t*1000);
+    var lbl = dt.getHours().toString().padStart(2,'0')+':'+dt.getMinutes().toString().padStart(2,'0');
     ctx.fillText(lbl, _xc(i,n,W), H-8);
   });
 
   _vCross(ctx, W, H, hovIdx, n);
   _rightBorder(ctx, W, H);
 }
+
+// ── RSI PANEL (alt etiketlerle genişletilmiş) ─────────────────────────────────
+// NOT: MACD paneli kaldırıldı — sadece Trendbox RSI(14) gösterilir
 
 // ── TOOLTIP ──────────────────────────────────────────────────────────────────
 function updateTooltip(vis, hovIdx, W, H) {
@@ -2058,8 +1953,8 @@ function updateTooltip(vis, hovIdx, W, H) {
     + 'H: <span style="color:#00ff88">' + (+c.high).toFixed(2)  + '</span> '
     + 'L: <span style="color:#ff4444">' + (+c.low).toFixed(2)   + '</span> '
     + 'C: <span style="color:#58a6ff">' + (+c.close).toFixed(2) + '</span><br>'
-    + 'Vol: ' + (+(c.volume||0)).toFixed(0);
-  if (c.rsi!=null) html += '  RSI: <span style="color:#bd93f9">'+c.rsi.toFixed(1)+'</span>';
+    + 'EMA34: <span style="color:#ffd700">' + (c.ema34 ? (+c.ema34).toFixed(2) : '--') + '</span> '
+    + 'RSI: <span style="color:#bd93f9">' + (c.rsi!=null ? c.rsi.toFixed(1) : '--') + '</span>';
   tip.innerHTML = html;
   tip.style.display = 'block';
   var outer = document.getElementById('chart-outer');
@@ -2176,19 +2071,14 @@ var CFG_MAP = {
   'cfg-symbol': ['trading', 'symbol'],
   'cfg-magic_number': ['trading', 'magic_number'],
 
-  'cfg-trend_source': ['strategy', 'trend_source'],
-  'cfg-supertrend_period': ['strategy', 'supertrend_period'],
-  'cfg-supertrend_multiplier': ['strategy', 'supertrend_multiplier'],
-  'cfg-ema200_enabled': ['strategy', 'ema200_enabled'],
+  'cfg-tb-ema_period': ['strategy', 'trendbox', 'ema_period'],
+  'cfg-tb-atr_period': ['strategy', 'trendbox', 'atr_period'],
+  'cfg-tb-atr_mult':   ['strategy', 'trendbox', 'atr_mult'],
+  'cfg-tb-rsi_period': ['strategy', 'trendbox', 'rsi_period'],
   'cfg-min_score': ['strategy', 'min_score'],
   'cfg-rr_ratio': ['strategy', 'min_rr'],
   'cfg-atr_sl_multiplier': ['strategy', 'atr', 'sl_multiplier'],
-  'cfg-min_sl_pips': ['strategy', 'min_sl_pips'],
-  'cfg-max_sl_pips': ['strategy', 'max_sl_pips'],
   'cfg-cooldown_seconds': ['strategy', 'cooldown_seconds'],
-  'cfg-bos_lookback': ['strategy', 'bos_lookback'],
-  'cfg-hh_hl_enabled': ['strategy', 'hh_hl_enabled'],
-  'cfg-liquidity_sweep_enabled': ['strategy', 'liquidity_sweep_enabled'],
 
   'cfg-fixed_lot': ['trading', 'fixed_lot'],
   'cfg-risk_pct': ['trading', 'risk_percent'],
@@ -2413,24 +2303,20 @@ function renderSvCanvas() {
   var chartH = H - PT - PB;
   var cw     = chartW / n;
 
-  // ── Price range ──
+  // ── Price range — Trendbox kanalını dahil et ──
   var minP = Infinity, maxP = -Infinity;
   candles.forEach(function(c) {
-    minP = Math.min(minP, c.low,  c.ema9, c.ema21, c.ema50, c.ema200);
-    maxP = Math.max(maxP, c.high, c.ema9, c.ema21, c.ema50, c.ema200);
-    if (c.bb_upper != null) maxP = Math.max(maxP, c.bb_upper);
-    if (c.bb_lower != null) minP = Math.min(minP, c.bb_lower);
+    minP = Math.min(minP, c.low);
+    maxP = Math.max(maxP, c.high);
+    if (c.ema34)      { minP = Math.min(minP, c.ema34);      maxP = Math.max(maxP, c.ema34); }
+    if (c.atr_upper != null) maxP = Math.max(maxP, c.atr_upper);
+    if (c.atr_lower != null) minP = Math.min(minP, c.atr_lower);
   });
   positions.forEach(function(p) {
     if (p.entry_price) { maxP = Math.max(maxP, p.entry_price); minP = Math.min(minP, p.entry_price); }
     if (p.sl) { maxP = Math.max(maxP, p.sl); minP = Math.min(minP, p.sl); }
     if (p.tp) { maxP = Math.max(maxP, p.tp); minP = Math.min(minP, p.tp); }
   });
-  var sweep = strat.liquidity_sweep || {};
-  if (sweep.detected && sweep.level) {
-    maxP = Math.max(maxP, sweep.level);
-    minP = Math.min(minP, sweep.level);
-  }
   var pad = (maxP - minP) * 0.05 || 1;
   maxP += pad; minP -= pad;
 
@@ -2449,11 +2335,30 @@ function renderSvCanvas() {
     ctx.fillText((maxP - (maxP - minP) * gi / 5).toFixed(2), W - PR + 4, gy + 4);
   }
 
-  // ── BB bands (purple dashed) ──
+  // ── ATR kanalı (Trendbox: EMA34 ± ATR×1.6) ──
+  ctx.save();
+  ctx.beginPath();
+  var goU = false;
+  candles.forEach(function(c, i) {
+    if (c.atr_upper == null) return;
+    var x = toX(i), y = toY(c.atr_upper);
+    if (!goU) { ctx.moveTo(x, y); goU = true; } else ctx.lineTo(x, y);
+  });
+  var goL = false;
+  for (var ri = candles.length - 1; ri >= 0; ri--) {
+    if (candles[ri].atr_lower == null) continue;
+    var x = toX(ri), y = toY(candles[ri].atr_lower);
+    if (!goL) { ctx.lineTo(x, y); goL = true; } else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(189,147,249,0.07)';
+  ctx.fill();
+  ctx.restore();
+
   ctx.setLineDash([4 * dpr, 4 * dpr]);
   ctx.strokeStyle = '#9b59b6';
   ctx.lineWidth   = 1;
-  ['bb_upper', 'bb_lower'].forEach(function(key) {
+  ['atr_upper', 'atr_lower'].forEach(function(key) {
     ctx.beginPath();
     var started = false;
     candles.forEach(function(c, i) {
@@ -2465,38 +2370,17 @@ function renderSvCanvas() {
   });
   ctx.setLineDash([]);
 
-  // ── EMAs ──
-  var emas = [
-    { key: 'ema9',   color: '#58a6ff' },
-    { key: 'ema21',  color: '#ff8c00' },
-    { key: 'ema50',  color: '#ffaa00' },
-    { key: 'ema200', color: '#ffffff' },
-  ];
-  emas.forEach(function(ema) {
-    ctx.strokeStyle = ema.color;
-    ctx.lineWidth   = 1.5 * dpr;
-    ctx.beginPath();
-    var started = false;
-    candles.forEach(function(c, i) {
-      if (!c[ema.key]) return;
-      var x = toX(i), y = toY(c[ema.key]);
-      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-  });
-
-  // ── Supertrend ──
-  ctx.lineWidth = 2 * dpr;
-  var prevSX = null, prevSY = null, prevSD = null;
+  // ── EMA(34) — Trendbox trend temeli ──
+  ctx.strokeStyle = '#ffd700';
+  ctx.lineWidth   = 2 * dpr;
+  ctx.beginPath();
+  var started34 = false;
   candles.forEach(function(c, i) {
-    if (!c.supertrend_val) return;
-    var x = toX(i), y = toY(c.supertrend_val);
-    if (prevSX !== null && prevSD === c.supertrend_dir) {
-      ctx.strokeStyle = c.supertrend_dir === 'BUY' ? '#00ff88' : '#ff4444';
-      ctx.beginPath(); ctx.moveTo(prevSX, prevSY); ctx.lineTo(x, y); ctx.stroke();
-    }
-    prevSX = x; prevSY = y; prevSD = c.supertrend_dir;
+    if (!c.ema34) return;
+    var x = toX(i), y = toY(c.ema34);
+    if (!started34) { ctx.moveTo(x, y); started34 = true; } else ctx.lineTo(x, y);
   });
+  ctx.stroke();
 
   // ── Candlesticks ──
   var bodyW = Math.max(1 * dpr, cw * 0.6 - 1);
@@ -2512,79 +2396,6 @@ function renderSvCanvas() {
     var bH   = Math.max(1 * dpr, Math.abs(oY - cY));
     ctx.fillRect(x - bodyW / 2, bTop, bodyW, bH);
   });
-
-  // ── Swing points ──
-  var cTimes = candles.map(function(c) { return c.time; });
-  function closestIdx(t) {
-    var best = 0, bd = Infinity;
-    for (var i = 0; i < cTimes.length; i++) {
-      var d = Math.abs(cTimes[i] - t);
-      if (d < bd) { bd = d; best = i; }
-    }
-    return best;
-  }
-
-  var shs = strat.m15_swing_highs || [];
-  var sls = strat.m15_swing_lows  || [];
-
-  // HH-HL / LH-LL dashed lines between swing points
-  if (strat.m15_structure === 'HH_HL' || strat.m15_structure === 'LH_LL') {
-    var lineClr = strat.m15_structure === 'HH_HL' ? '#00ff88' : '#ff4444';
-    ctx.strokeStyle = lineClr; ctx.lineWidth = 1 * dpr;
-    ctx.setLineDash([5 * dpr, 5 * dpr]);
-    if (shs.length >= 2) {
-      ctx.beginPath();
-      shs.forEach(function(sh, j) {
-        var x = toX(closestIdx(sh.time)), y = toY(sh.price);
-        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-    }
-    if (sls.length >= 2) {
-      ctx.beginPath();
-      sls.forEach(function(sl, j) {
-        var x = toX(closestIdx(sl.time)), y = toY(sl.price);
-        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
-
-  // Swing high markers (red downward triangle)
-  shs.forEach(function(sh) {
-    var x = toX(closestIdx(sh.time)), y = toY(sh.price) - 12 * dpr;
-    ctx.fillStyle = '#ff4444';
-    ctx.beginPath();
-    ctx.moveTo(x, y + 8 * dpr);
-    ctx.lineTo(x - 5 * dpr, y);
-    ctx.lineTo(x + 5 * dpr, y);
-    ctx.closePath(); ctx.fill();
-  });
-
-  // Swing low markers (green upward triangle)
-  sls.forEach(function(sl) {
-    var x = toX(closestIdx(sl.time)), y = toY(sl.price) + 12 * dpr;
-    ctx.fillStyle = '#00ff88';
-    ctx.beginPath();
-    ctx.moveTo(x, y - 8 * dpr);
-    ctx.lineTo(x - 5 * dpr, y);
-    ctx.lineTo(x + 5 * dpr, y);
-    ctx.closePath(); ctx.fill();
-  });
-
-  // ── Liquidity sweep line ──
-  if (sweep.detected && sweep.level) {
-    var swY = toY(sweep.level);
-    ctx.strokeStyle = '#ffaa00'; ctx.lineWidth = 1.5 * dpr;
-    ctx.setLineDash([6 * dpr, 3 * dpr]);
-    ctx.beginPath(); ctx.moveTo(PL, swY); ctx.lineTo(W - PR, swY); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#ffaa00';
-    ctx.font = 'bold ' + (10 * dpr) + 'px sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText('SWEEP', W - PR - 4, swY - 3);
-  }
 
   // ── Open positions ──
   positions.forEach(function(p) {
@@ -2679,35 +2490,18 @@ function _svSetText(id, val) {
 function updateStrategyCards(s) {
   if (!s) return;
 
-  // H1 Trend
-  var h1Dir = s.h1_trend || 'NONE';
-  var h1El  = document.getElementById('sv-h1-trend');
+  // Trendbox sinyali
+  var sigDir = s.signal || 'NONE';
+  var h1El   = document.getElementById('sv-h1-trend');
   if (h1El) {
-    h1El.textContent = h1Dir;
-    h1El.className   = 'sv-dir-big ' + (h1Dir === 'BUY' ? 'sv-buy' : h1Dir === 'SELL' ? 'sv-sell' : 'sv-none');
+    h1El.textContent = sigDir;
+    h1El.className   = 'sv-dir-big ' + (sigDir === 'BUY' ? 'sv-buy' : sigDir === 'SELL' ? 'sv-sell' : 'sv-none');
   }
-  _svSetText('sv-h1-ema50',  s.h1_ema50  != null ? (+s.h1_ema50).toFixed(2)  : '--');
-  _svSetText('sv-h1-ema200', s.h1_ema200 != null ? (+s.h1_ema200).toFixed(2) : '--');
-  _svSetText('sv-h1-st',     s.h1_supertrend_dir || '--');
-  var agree  = h1Dir !== 'NONE' && (s.h1_supertrend_dir === h1Dir);
+  var total  = Math.round(+(s.current_score || 0));
   var agEl   = document.getElementById('sv-h1-agree');
-  if (agEl) { agEl.textContent = agree ? '✓' : '✗'; agEl.className = agree ? 'sv-check' : 'sv-cross'; }
+  if (agEl) { agEl.textContent = total; }
 
-  // M15 Structure
-  var m15s  = s.m15_structure || 'NONE';
-  var m15El = document.getElementById('sv-m15-struct');
-  if (m15El) {
-    var m15Lbl = m15s === 'HH_HL' ? 'HH-HL' : m15s === 'LH_LL' ? 'LH-LL' : 'NONE';
-    m15El.textContent = m15Lbl;
-    m15El.className   = 'sv-dir-big ' + (m15s === 'HH_HL' ? 'sv-buy' : m15s === 'LH_LL' ? 'sv-sell' : 'sv-none');
-  }
-  var shs2 = s.m15_swing_highs || [];
-  var sls2 = s.m15_swing_lows  || [];
-  _svSetText('sv-m15-sh',    shs2.length ? (+shs2[shs2.length - 1].price).toFixed(2) : '--');
-  _svSetText('sv-m15-sl',    sls2.length ? (+sls2[sls2.length - 1].price).toFixed(2) : '--');
-  _svSetText('sv-m15-score', m15s !== 'NONE' ? '+15' : '0');
-
-  // ATR Status
+  // ATR Durumu — Trendbox volatilite filtresi
   var atrSt  = s.atr_status || 'NORMAL';
   var atrEl  = document.getElementById('sv-atr-status');
   var atrLbl = atrSt === 'HIGH' ? 'YÜKSEK-HABER' : atrSt === 'LOW' ? 'DÜŞÜK-SIKIŞ' : 'NORMAL';
@@ -2727,28 +2521,14 @@ function updateStrategyCards(s) {
     atrBar.style.background = atrSt === 'HIGH' ? 'var(--red)' : atrSt === 'LOW' ? 'var(--yellow)' : 'var(--green)';
   }
 
-  // Liquidity Sweep
-  var sw    = s.liquidity_sweep || {};
-  var swDet = document.getElementById('sv-sweep-det');
-  if (swDet) { swDet.textContent = sw.detected ? '✓' : '✗'; swDet.className = sw.detected ? 'sv-check' : 'sv-cross'; }
-  _svSetText('sv-sweep-dir',   sw.direction ? (sw.direction === 'BULL' ? 'BULLISH' : 'BEARISH') : '--');
-  _svSetText('sv-sweep-lvl',   sw.level != null ? (+sw.level).toFixed(2) : '--');
-  _svSetText('sv-sweep-score', sw.detected ? '+20' : '0');
-
-  // Total Score
-  var total     = Math.round(+(s.current_score || 0));
-  var h1Contrib = h1Dir !== 'NONE' ? 40 : 0;
-  var m15Cont   = m15s  !== 'NONE' ? 15 : 0;
-  var swCont    = sw.detected      ? 20 : 0;
-  var circEl    = document.getElementById('sv-total-circle');
+  // Trendbox toplam skoru
+  var circEl = document.getElementById('sv-total-circle');
   if (circEl) {
     circEl.textContent = total;
     circEl.className   = 'sv-score-circle '
-      + (total >= 71 ? 'sv-score-green' : total >= 41 ? 'sv-score-yellow' : 'sv-score-red');
+      + (total >= 67 ? 'sv-score-green' : total >= 34 ? 'sv-score-yellow' : 'sv-score-red');
   }
-  _svSetText('sv-sc-h1',  h1Contrib);
-  _svSetText('sv-sc-m15', m15Cont);
-  _svSetText('sv-sc-sw',  swCont);
+  _svSetText('sv-sc-h1', total);
 }
 
 // ── Signal history table ──────────────────────────────────────────────────────

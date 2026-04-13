@@ -16,72 +16,30 @@
   },
   "strategy": {
     "timeframe": "M5",
-    "trend_timeframe": "H1",
-    "min_signals_required": 2,
-    "signal_score_threshold": 35,
-    "min_score": 55,
-    "scalping_mode": true,
-    "max_sl_pips": 30,
-    "min_rr": 2.0,
     "strategy_interval_seconds": 5,
-    "bollinger": {
-      "period": 20,
-      "deviation": 2.0
-    },
-    "ema": {
-      "fast": 9,
-      "medium": 21,
-      "slow": 50
-    },
-    "rsi": {
-      "period": 14,
-      "overbought": 65,
-      "oversold": 35,
-      "entry_low": 35,
-      "entry_high": 65
-    },
-    "macd": {
-      "fast": 12,
-      "slow": 26,
-      "signal": 9
-    },
-    "stochastic": {
-      "k_period": 14,
-      "d_period": 3,
-      "slowing": 3,
-      "overbought": 80,
-      "oversold": 20
+    "trendbox": {
+      "ema_period": 34,
+      "atr_period": 14,
+      "atr_mult": 1.6,
+      "rsi_period": 14
     },
     "atr": {
       "period": 14,
-      "sl_multiplier": 2.2,
-      "tp_multiplier": 4.4
+      "sl_multiplier": 2.2
     },
-    "cci": {
-      "period": 20,
-      "overbought": 100,
-      "oversold": -100
-    },
-    "volatility_filter": {
-      "min_atr": 0.0,
-      "atr_max_multiplier": 2.0,
-      "atr_min_multiplier": 0.5
-    },
-    "spread_filter": {
-      "max_spread_points": 80
-    },
+    "min_rr": 2.0,
+    "min_score": 33.0,
     "smart_sl": {
       "enabled": true,
       "lookback": 20
     },
-    "volume_spike_multiplier": 1.5,
-    "liquidity_sweep_enabled": true,
-    "supertrend_period": 10,
-    "supertrend_multiplier": 3.0,
-    "ema200_enabled": true,
-    "hh_hl_enabled": true,
-    "hh_hl_lookback": 10,
-    "bos_lookback": 10,
+    "spread_filter": {
+      "max_spread_points": 80
+    },
+    "volatility_filter": {
+      "atr_max_multiplier": 2.0,
+      "atr_min_multiplier": 0.5
+    },
     "cooldown_seconds": 180
   },
   "risk": {

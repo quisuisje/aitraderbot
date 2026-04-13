@@ -132,43 +132,32 @@ class SettingsWidget(QWidget):
         return self._wrap_tab(box)
 
     def _build_strategy_tab(self) -> QWidget:
-        box, form = self._make_group("Strateji")
+        box, form = self._make_group("Dominant Strategy - TRENDBOX")
 
-        self.trend_supertrend = QRadioButton("Supertrend")
-        self.trend_ema50 = QRadioButton("EMA50")
-        trend_row = QWidget()
-        trend_lay = QHBoxLayout(trend_row)
-        trend_lay.setContentsMargins(0, 0, 0, 0)
-        trend_lay.addWidget(self.trend_supertrend)
-        trend_lay.addWidget(self.trend_ema50)
-        trend_lay.addStretch()
+        # Trendbox parametreleri
+        self.tb_ema_period  = self._make_spin(1, 500)
+        self.tb_atr_period  = self._make_spin(1, 500)
+        self.tb_atr_mult    = self._make_dspin(0.1, 20.0, 0.1)
+        self.tb_rsi_period  = self._make_spin(1, 200)
 
-        self.strategy_supertrend_period = self._make_spin(1, 500)
-        self.strategy_supertrend_multiplier = self._make_dspin(0.1, 20.0, 0.1)
-        self.strategy_ema200_enabled = QCheckBox("EMA200 Enabled")
-        self.strategy_min_score = self._make_spin(0, 100)
-        self.strategy_rr_ratio = self._make_dspin(0.1, 20.0, 0.1)
+        # SL / TP / Genel
+        self.strategy_min_score         = self._make_dspin(0.0, 100.0, 0.1)
+        self.strategy_rr_ratio          = self._make_dspin(0.1, 20.0, 0.1)
         self.strategy_atr_sl_multiplier = self._make_dspin(0.1, 20.0, 0.1)
-        self.strategy_min_sl_pips = self._make_dspin(0.1, 1000.0, 0.1)
-        self.strategy_max_sl_pips = self._make_dspin(0.1, 1000.0, 0.1)
-        self.strategy_cooldown_seconds = self._make_spin(0, 86400)
-        self.strategy_bos_lookback = self._make_spin(1, 1000)
-        self.strategy_hh_hl_enabled = QCheckBox("HH/HL Enabled")
-        self.strategy_liquidity_sweep_enabled = QCheckBox("Liquidity Sweep Enabled")
+        self.strategy_sl_lookback       = self._make_spin(1, 500)
+        self.strategy_cooldown_seconds  = self._make_spin(0, 86400)
 
-        form.addRow("Trend Source", trend_row)
-        form.addRow("Supertrend Period", self.strategy_supertrend_period)
-        form.addRow("Supertrend Multiplier", self.strategy_supertrend_multiplier)
-        form.addRow("EMA200", self.strategy_ema200_enabled)
-        form.addRow("Min Score", self.strategy_min_score)
-        form.addRow("RR Ratio", self.strategy_rr_ratio)
-        form.addRow("ATR SL Multiplier", self.strategy_atr_sl_multiplier)
-        form.addRow("Min SL (pips)", self.strategy_min_sl_pips)
-        form.addRow("Max SL (pips)", self.strategy_max_sl_pips)
-        form.addRow("Cooldown (seconds)", self.strategy_cooldown_seconds)
-        form.addRow("BoS Lookback", self.strategy_bos_lookback)
-        form.addRow("HH/HL", self.strategy_hh_hl_enabled)
-        form.addRow("Liquidity Sweep", self.strategy_liquidity_sweep_enabled)
+        form.addRow("── TRENDBOX Parametreleri ──", QLabel(""))
+        form.addRow("EMA Period",        self.tb_ema_period)
+        form.addRow("ATR Period",        self.tb_atr_period)
+        form.addRow("ATR Multiplier",    self.tb_atr_mult)
+        form.addRow("RSI Period",        self.tb_rsi_period)
+        form.addRow("── SL / TP ──",    QLabel(""))
+        form.addRow("Min Güven (%)",     self.strategy_min_score)
+        form.addRow("RR Oranı",          self.strategy_rr_ratio)
+        form.addRow("ATR SL Çarpanı",    self.strategy_atr_sl_multiplier)
+        form.addRow("SL Lookback",       self.strategy_sl_lookback)
+        form.addRow("Cooldown (saniye)", self.strategy_cooldown_seconds)
 
         return self._wrap_tab(box)
 
@@ -272,24 +261,16 @@ class SettingsWidget(QWidget):
         self.mt5_symbol.setText(str(self._ensure_path("trading", "symbol", default="GOLD")))
         self.mt5_magic.setValue(int(self._ensure_path("trading", "magic_number", default=20240101)))
 
-        trend_source = str(self._ensure_path("strategy", "trend_source", default="supertrend")).lower()
-        if trend_source == "ema50":
-            self.trend_ema50.setChecked(True)
-        else:
-            self.trend_supertrend.setChecked(True)
-
-        self.strategy_supertrend_period.setValue(int(self._ensure_path("strategy", "supertrend_period", default=10)))
-        self.strategy_supertrend_multiplier.setValue(float(self._ensure_path("strategy", "supertrend_multiplier", default=3.0)))
-        self.strategy_ema200_enabled.setChecked(bool(self._ensure_path("strategy", "ema200_enabled", default=True)))
-        self.strategy_min_score.setValue(int(self._ensure_path("strategy", "min_score", default=55)))
+        # Trendbox parametreleri
+        self.tb_ema_period.setValue(int(self._ensure_path("strategy", "trendbox", "ema_period", default=34)))
+        self.tb_atr_period.setValue(int(self._ensure_path("strategy", "trendbox", "atr_period", default=14)))
+        self.tb_atr_mult.setValue(float(self._ensure_path("strategy", "trendbox", "atr_mult", default=1.6)))
+        self.tb_rsi_period.setValue(int(self._ensure_path("strategy", "trendbox", "rsi_period", default=14)))
+        self.strategy_min_score.setValue(float(self._ensure_path("strategy", "min_score", default=33.0)))
         self.strategy_rr_ratio.setValue(float(self._ensure_path("strategy", "min_rr", default=2.0)))
         self.strategy_atr_sl_multiplier.setValue(float(self._ensure_path("strategy", "atr", "sl_multiplier", default=2.2)))
-        self.strategy_min_sl_pips.setValue(float(self._ensure_path("strategy", "min_sl_pips", default=5.0)))
-        self.strategy_max_sl_pips.setValue(float(self._ensure_path("strategy", "max_sl_pips", default=30.0)))
+        self.strategy_sl_lookback.setValue(int(self._ensure_path("strategy", "smart_sl", "lookback", default=20)))
         self.strategy_cooldown_seconds.setValue(int(self._ensure_path("strategy", "cooldown_seconds", default=180)))
-        self.strategy_bos_lookback.setValue(int(self._ensure_path("strategy", "hh_hl_lookback", default=10)))
-        self.strategy_hh_hl_enabled.setChecked(bool(self._ensure_path("strategy", "hh_hl_enabled", default=True)))
-        self.strategy_liquidity_sweep_enabled.setChecked(bool(self._ensure_path("strategy", "liquidity_sweep_enabled", default=True)))
 
         lot_mode = str(self._ensure_path("trading", "lot_mode", default="risk")).lower()
         if lot_mode == "fixed":
@@ -340,19 +321,22 @@ class SettingsWidget(QWidget):
         cfg["trading"]["symbol"] = self.mt5_symbol.text().strip() or "GOLD"
         cfg["trading"]["magic_number"] = self.mt5_magic.value()
 
-        cfg["strategy"]["trend_source"] = "ema50" if self.trend_ema50.isChecked() else "supertrend"
-        cfg["strategy"]["supertrend_period"] = self.strategy_supertrend_period.value()
-        cfg["strategy"]["supertrend_multiplier"] = self.strategy_supertrend_multiplier.value()
-        cfg["strategy"]["ema200_enabled"] = self.strategy_ema200_enabled.isChecked()
-        cfg["strategy"]["min_score"] = self.strategy_min_score.value()
-        cfg["strategy"]["min_rr"] = self.strategy_rr_ratio.value()
-        cfg["strategy"]["atr"]["sl_multiplier"] = self.strategy_atr_sl_multiplier.value()
-        cfg["strategy"]["min_sl_pips"] = self.strategy_min_sl_pips.value()
-        cfg["strategy"]["max_sl_pips"] = self.strategy_max_sl_pips.value()
-        cfg["strategy"]["cooldown_seconds"] = self.strategy_cooldown_seconds.value()
-        cfg["strategy"]["hh_hl_lookback"] = self.strategy_bos_lookback.value()
-        cfg["strategy"]["hh_hl_enabled"] = self.strategy_hh_hl_enabled.isChecked()
-        cfg["strategy"]["liquidity_sweep_enabled"] = self.strategy_liquidity_sweep_enabled.isChecked()
+        # Trendbox parametreleri
+        if "trendbox" not in cfg["strategy"]:
+            cfg["strategy"]["trendbox"] = {}
+        cfg["strategy"]["trendbox"]["ema_period"] = self.tb_ema_period.value()
+        cfg["strategy"]["trendbox"]["atr_period"] = self.tb_atr_period.value()
+        cfg["strategy"]["trendbox"]["atr_mult"]   = self.tb_atr_mult.value()
+        cfg["strategy"]["trendbox"]["rsi_period"] = self.tb_rsi_period.value()
+        cfg["strategy"]["min_score"]              = self.strategy_min_score.value()
+        cfg["strategy"]["min_rr"]                 = self.strategy_rr_ratio.value()
+        if "atr" not in cfg["strategy"]:
+            cfg["strategy"]["atr"] = {}
+        cfg["strategy"]["atr"]["sl_multiplier"]   = self.strategy_atr_sl_multiplier.value()
+        if "smart_sl" not in cfg["strategy"]:
+            cfg["strategy"]["smart_sl"] = {}
+        cfg["strategy"]["smart_sl"]["lookback"]   = self.strategy_sl_lookback.value()
+        cfg["strategy"]["cooldown_seconds"]       = self.strategy_cooldown_seconds.value()
 
         cfg["trading"]["lot_mode"] = "fixed" if self.risk_lot_fixed.isChecked() else "risk"
         cfg["trading"]["fixed_lot"] = self.risk_fixed_lot.value()

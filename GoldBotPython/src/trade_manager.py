@@ -39,7 +39,7 @@ except ImportError:
     _MT5_LIB_AVAILABLE = False
 
 from .mt5_connector import MT5Connector
-from .strategy import GoldStrategy, SignalResult, _bollinger, _ema, _rsi, _macd, _atr, _stochastic, _cci
+from .strategy import GoldStrategy, SignalResult, _ema, _rsi, _atr
 from .risk_manager import RiskManager
 from .database import Database
 from .bot_state import BotState
@@ -1243,64 +1243,33 @@ class TradeManager(QThread):
     # ------------------------------------------------------------------
 
     def _compute_chart_data(self, df: "pd.DataFrame") -> dict:
-        """Compute last-100-bar OHLCV + indicators for the chart."""
+        """Compute last-100-bar OHLCV + Trendbox indicators for the chart.
+
+        Trendbox bileşenleri: EMA(34) trend temeli, ATR kanalı (üst/alt), RSI(14).
+        """
         if df is None or len(df) < 50:
             return {}
         try:
-            strat = self.config.get("strategy", {})
-            bb_cfg    = strat.get("bollinger", {})
-            ema_cfg   = strat.get("ema", {})
-            rsi_cfg   = strat.get("rsi", {})
-            macd_cfg  = strat.get("macd", {})
-            stoch_cfg = strat.get("stochastic", {})
-            cci_cfg   = strat.get("cci", {})
-            atr_cfg   = strat.get("atr", {})
+            tb = self.config.get("strategy", {}).get("trendbox", {})
+            ema_period = int(tb.get("ema_period", 34))
+            atr_period = int(tb.get("atr_period", 14))
+            atr_mult   = float(tb.get("atr_mult", 1.6))
+            rsi_period = int(tb.get("rsi_period", 14))
 
-            # ── Önce tüm df üzerinden indikatörleri hesapla ──────────────
-            close_full = df["close"]
+            # ── Tüm df üzerinden hesapla, sonra son 100 barı al ──────────
+            ema_f = _ema(df["close"], ema_period)
+            atr_f = _atr(df, atr_period)
+            rsi_f = _rsi(df["close"], rsi_period)
 
-            bb_upper_f, bb_mid_f, bb_lower_f = _bollinger(
-                close_full,
-                int(bb_cfg.get("period", 20)),
-                float(bb_cfg.get("deviation", 2.0)),
-            )
-            ema9_f   = _ema(close_full, int(ema_cfg.get("fast", 9)))
-            ema21_f  = _ema(close_full, int(ema_cfg.get("medium", 21)))
-            ema50_f  = _ema(close_full, int(ema_cfg.get("slow", 50)))
-            rsi_f    = _rsi(close_full, int(rsi_cfg.get("period", 14)))
-            ml_f, ms_f, mh_f = _macd(
-                close_full,
-                int(macd_cfg.get("fast", 12)),
-                int(macd_cfg.get("slow", 26)),
-                int(macd_cfg.get("signal", 9)),
-            )
-            stoch_k_f, stoch_d_f = _stochastic(
-                df,
-                int(stoch_cfg.get("k_period", 14)),
-                int(stoch_cfg.get("d_period", 3)),
-                int(stoch_cfg.get("slowing", 3)),
-            )
-            cci_f = _cci(df, int(cci_cfg.get("period", 20)))
-            atr_f = _atr(df, int(atr_cfg.get("period", 14)))
-
-            # ── Son adımda son 100 mumu al ────────────────────────────────
             n = min(100, len(df))
-            df100 = df.iloc[-n:].copy()
+            df100  = df.iloc[-n:].copy()
+            ema_s  = ema_f.iloc[-n:]
+            atr_s  = atr_f.iloc[-n:]
+            rsi_s  = rsi_f.iloc[-n:]
 
-            bb_upper  = bb_upper_f.iloc[-n:]
-            bb_mid    = bb_mid_f.iloc[-n:]
-            bb_lower  = bb_lower_f.iloc[-n:]
-            ema9_s    = ema9_f.iloc[-n:]
-            ema21_s   = ema21_f.iloc[-n:]
-            ema50_s   = ema50_f.iloc[-n:]
-            rsi_s     = rsi_f.iloc[-n:]
-            ml        = ml_f.iloc[-n:]
-            ms        = ms_f.iloc[-n:]
-            mh        = mh_f.iloc[-n:]
-            stoch_k_s = stoch_k_f.iloc[-n:]
-            stoch_d_s = stoch_d_f.iloc[-n:]
-            cci_s     = cci_f.iloc[-n:]
-            atr_s     = atr_f.iloc[-n:]
+            # ATR kanalı
+            upper_s = ema_s + atr_s * atr_mult
+            lower_s = ema_s - atr_s * atr_mult
 
             def to_list(series):
                 return [
@@ -1321,21 +1290,12 @@ class TradeManager(QThread):
                 ])
 
             return {
-                "candles":     candles,
-                "bb_upper":    to_list(bb_upper),
-                "bb_mid":      to_list(bb_mid),
-                "bb_lower":    to_list(bb_lower),
-                "ema9":        to_list(ema9_s),
-                "ema21":       to_list(ema21_s),
-                "ema50":       to_list(ema50_s),
-                "rsi":         to_list(rsi_s),
-                "macd_line":   to_list(ml),
-                "macd_signal": to_list(ms),
-                "macd_hist":   to_list(mh),
-                "stoch_k":     to_list(stoch_k_s),
-                "stoch_d":     to_list(stoch_d_s),
-                "cci":         to_list(cci_s),
-                "atr":         to_list(atr_s),
+                "candles":       candles,
+                "ema34":         to_list(ema_s),
+                "atr_upper":     to_list(upper_s),
+                "atr_lower":     to_list(lower_s),
+                "rsi":           to_list(rsi_s),
+                "atr":           to_list(atr_s),
             }
         except Exception as exc:
             log.debug(f"Chart data error: {exc}")

@@ -2,7 +2,7 @@
 
 Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzerinden emir gönderebilecek bir trader botunun ana şablonudur.
 
-> Bu sürümde strateji tarafı hâlâ şablondur; **hacim (tick volume) indikatörü** korunmuş, ek olarak **EMA50 (M15)** ve **HH/LL (M5)** indikatör çıktıları eklenmiştir.
+> Bu sürümde strateji aktiftir: **M15 EMA50 trend filtresi + M5 HH/HL - LL/LH yapı onayı + M1 tetik mumu** ile işlem sinyali üretir.
 
 ## Özellikler (Şablon)
 
@@ -10,7 +10,7 @@ Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzeri
 - `.env` ile yapılandırma (hesap/sunucu/işlem parametreleri)
 - MetaTrader 5 bağlantı ve login akışı
 - Temel bot döngüsü + hacim indikatörü (M1, M5, M15)
-- Ek olarak EMA50 (M15) ve HH/LL (M5) indikatörleri
+- EMA50 (M15) trend filtresi + HH/LL (M5) yapı kontrolü + M1 tetikleyici
 - ATR tabanlı dinamik lot önerisi (min 0.02, max 0.07)
 - Zaman bazlı işlem yönetimi: 5 dk üstünde BE + TP'nin %10 seviyesinde otomatik kapama
 - Emir gönderim için servis katmanı (isteğe bağlı kullanılacak)
@@ -41,6 +41,13 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
+
+## Strateji Mantığı
+
+- **M15 trend filtresi**: Fiyat EMA50 üstündeyse sadece LONG, altındaysa sadece SHORT kabul edilir.
+- **M5 yapı onayı**: Son 5 kapalı mum içinde son 3 mumda HH+HL (LONG) veya LL+LH (SHORT) dizilimi aranır.
+- **M1 giriş tetiği**: Yapı onayından sonra son 2 kapalı mumda ters-renk mum + yön mumu görülürse piyasadan emir gönderilir.
+- Aynı M1 mumunda sinyal tekrar etse bile bot tek emir gönderir (duplicate koruması).
 
 ## Strateji Ayarları (.env)
 

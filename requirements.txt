@@ -1,6 +1,0 @@
-MetaTrader5==5.0.4874
-numpy==1.26.4
-pandas==2.2.2
-PyYAML==6.0.2
-rich==13.7.1
-certifi>=2024.2.2

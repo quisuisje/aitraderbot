@@ -16,9 +16,22 @@ class MT5Client:
         self._logged_in = False
 
     def connect(self) -> None:
-        initialized = mt5.initialize(path=self.config.mt5_terminal_path)
+        initialized = mt5.initialize(
+            path=self.config.mt5_terminal_path,
+            login=self.config.mt5_login,
+            password=self.config.mt5_password,
+            server=self.config.mt5_server,
+        )
         if not initialized:
-            raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
+            error = mt5.last_error()
+            if self.config.dry_run:
+                logger.warning(
+                    "MT5 initialize failed in dry-run mode. Bot will continue in offline simulation mode. "
+                    "Check MT5_TERMINAL_PATH/MT5_LOGIN/MT5_PASSWORD/MT5_SERVER. error=%s",
+                    error,
+                )
+                return
+            raise RuntimeError(f"MT5 initialize failed: {error}")
         self._initialized = True
 
         logged_in = mt5.login(
@@ -62,7 +75,10 @@ class MT5Client:
         return mt5.symbol_info_tick(symbol)
 
     def positions_total(self) -> int:
-        return mt5.positions_total()
+        total = mt5.positions_total()
+        if total is None:
+            return 0
+        return int(total)
 
     def rates_from_pos(self, symbol: str, timeframe: int, start_pos: int, count: int):
         rates = mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)

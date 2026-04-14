@@ -79,6 +79,19 @@ Zaman bazlı işlem yönetimi ayarları:
 python -m bot.main
 ```
 
+### Sık görülen MT5 bağlantı hatası
+
+`RuntimeError: MT5 initialize failed: (-6, 'Terminal: Authorization failed')` hatası genellikle
+yanlış hesap bilgisi/sunucu adı veya terminalde açık olan hesabın doğrulama başarısızlığı nedeniyle oluşur.
+
+Kontrol listesi:
+- `MT5_TERMINAL_PATH` doğrudan `terminal64.exe` dosyasını göstermeli.
+- `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER` değerleri broker hesabınızla birebir aynı olmalı.
+- MT5 terminalini manuel açıp aynı bilgilerle giriş yapabildiğinizi doğrulayın.
+
+Not: Bot artık `BOT_DRY_RUN=true` modunda initialize/login hatası alsa bile kapanmaz; canlı veri yerine
+offline simülasyon modunda çalışmaya devam eder ve log üzerinde uyarı bırakır.
+
 ## Web UI (Flask)
 
 ```bash

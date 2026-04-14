@@ -2,7 +2,7 @@
 
 Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzerinden emir gönderebilecek bir trader botunun ana şablonudur.
 
-> Bu sürümde strateji tarafı hâlâ şablondur; başlangıç olarak sadece **hacim (tick volume) indikatörü** (M1/M5/M15) eklenmiştir.
+> Bu sürümde strateji tarafı hâlâ şablondur; **hacim (tick volume) indikatörü** korunmuş, ek olarak **EMA50 (M15)** ve **HH/LL (M5)** indikatör çıktıları eklenmiştir.
 
 ## Özellikler (Şablon)
 
@@ -10,9 +10,13 @@ Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzeri
 - `.env` ile yapılandırma (hesap/sunucu/işlem parametreleri)
 - MetaTrader 5 bağlantı ve login akışı
 - Temel bot döngüsü + hacim indikatörü (M1, M5, M15)
+- Ek olarak EMA50 (M15) ve HH/LL (M5) indikatörleri
+- ATR tabanlı dinamik lot önerisi (min 0.02, max 0.07)
+- Zaman bazlı işlem yönetimi: 5 dk üstünde BE + TP'nin %10 seviyesinde otomatik kapama
 - Emir gönderim için servis katmanı (isteğe bağlı kullanılacak)
 - Risk kontrolü için boş/genel kontrol noktaları
 - Dosya + console loglama
+- Streamlit tabanlı Professional Control Center (ayarlar, grafik, canlı durum, pozisyon takibi)
 
 ## Kurulum
 
@@ -36,11 +40,46 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
+
+## Strateji Ayarları (.env)
+
+Aşağıdaki indikatör ayarlarının tamamı `.env` üzerinden yönetilir:
+
+- `IND_VOLUME_TIMEFRAMES` (örn: `M1,M5,M15`)
+- `IND_EMA_PERIOD` (örn: `50`)
+- `IND_EMA_TIMEFRAME` (örn: `M15`)
+- `IND_STRUCTURE_LOOKBACK` (örn: `20`)
+- `IND_STRUCTURE_TIMEFRAME` (örn: `M5`)
+
+Dinamik lot ayarları:
+
+- `LOT_ATR_PERIOD` (örn: `14`)
+- `LOT_ATR_TIMEFRAME` (örn: `M15`)
+- `LOT_RISK_FRACTION` (örn: `0.003`)
+- Not: Bot lot değerini **0.02 ile 0.07** arasında sınırlar.
+
+Zaman bazlı işlem yönetimi ayarları:
+
+- `TIMED_MAX_MINUTES` (varsayılan: `5`)
+- `TIMED_TP_RATIO` (varsayılan: `0.10`, yani TP'nin %10 seviyesi)
+
 ## Çalıştırma
 
 ```bash
 python -m bot.main
 ```
+
+## Dashboard (Arayüz Uygulaması)
+
+```bash
+streamlit run bot/dashboard.py
+```
+
+Dashboard içinde:
+- Tüm bot ayarları sidebar üzerinden görüntülenir/değiştirilir.
+- Ayarlar `.env` dosyasına kaydedilebilir.
+- Canlı mum grafiği + EMA + HH/LL seviyeleri gösterilir.
+- Bot durumu, risk uygunluğu, dinamik lot, açık pozisyonlar ve karar özeti tek ekrandan izlenir.
 
 ## VDS Notları (ilerisi için)
 

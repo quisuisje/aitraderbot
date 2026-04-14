@@ -2,14 +2,14 @@
 
 Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzerinden emir gönderebilecek bir trader botunun ana şablonudur.
 
-> Bu sürümde **indikatör/strateji yoktur**; sadece genel mimari, bağlantı, doğrulama, loglama ve çalıştırma iskeleti vardır.
+> Bu sürümde strateji tarafı hâlâ şablondur; başlangıç olarak sadece **hacim (tick volume) indikatörü** (M1/M5/M15) eklenmiştir.
 
 ## Özellikler (Şablon)
 
 - Python 3.11 uyumlu proje yapısı
 - `.env` ile yapılandırma (hesap/sunucu/işlem parametreleri)
 - MetaTrader 5 bağlantı ve login akışı
-- Sadece temel bot döngüsü (strateji yok)
+- Temel bot döngüsü + hacim indikatörü (M1, M5, M15)
 - Emir gönderim için servis katmanı (isteğe bağlı kullanılacak)
 - Risk kontrolü için boş/genel kontrol noktaları
 - Dosya + console loglama

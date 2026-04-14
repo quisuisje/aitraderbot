@@ -5,6 +5,7 @@ import time
 
 from bot.config import BotConfig
 from bot.execution import ExecutionService
+from bot.indicators import VolumeIndicator
 from bot.mt5_client import MT5Client
 from bot.risk_manager import RiskManager
 
@@ -17,6 +18,7 @@ class TraderBot:
         self.mt5 = MT5Client(config)
         self.risk = RiskManager(config, self.mt5)
         self.execution = ExecutionService(config)
+        self.volume_indicator = VolumeIndicator(self.mt5)
         self._running = True
 
     def run(self) -> None:
@@ -37,6 +39,11 @@ class TraderBot:
         if not self.risk.can_trade():
             logger.info("Risk checks blocked trading this cycle.")
             return
+
+        volumes = self.volume_indicator.read(symbol=self.config.symbol)
+        if volumes:
+            volume_text = ", ".join(f"{item.timeframe}={item.tick_volume}" for item in volumes)
+            logger.info("Volume indicator (%s): %s", self.config.symbol, volume_text)
 
         # Strategy placeholder:
         # - Burada sinyal üretimi olacak.

@@ -30,6 +30,9 @@ class BotConfig:
     lot_risk_fraction: float
     timed_max_minutes: int
     timed_tp_ratio: float
+    web_host: str
+    web_port: int
+    web_public_url: str
 
 
 def _to_bool(value: str) -> bool:
@@ -66,4 +69,7 @@ def load_config() -> BotConfig:
         lot_risk_fraction=float(os.getenv("LOT_RISK_FRACTION", "0.003")),
         timed_max_minutes=int(os.getenv("TIMED_MAX_MINUTES", "5")),
         timed_tp_ratio=float(os.getenv("TIMED_TP_RATIO", "0.10")),
+        web_host=os.getenv("WEB_HOST", "0.0.0.0"),
+        web_port=int(os.getenv("WEB_PORT", "8085")),
+        web_public_url=os.getenv("WEB_PUBLIC_URL", "http://91.124.63.205:8085"),
     )

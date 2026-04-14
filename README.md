@@ -17,6 +17,7 @@ Bu repo, **Python 3.11.x** ile çalışacak ve **MetaTrader 5** terminali üzeri
 - Risk kontrolü için boş/genel kontrol noktaları
 - Dosya + console loglama
 - Streamlit tabanlı Professional Control Center (ayarlar, grafik, canlı durum, pozisyon takibi)
+- Flask tabanlı profesyonel Web UI (http://91.124.63.205:8085)
 
 ## Kurulum
 
@@ -68,6 +69,22 @@ Zaman bazlı işlem yönetimi ayarları:
 ```bash
 python -m bot.main
 ```
+
+## Web UI (Flask)
+
+```bash
+python -m bot.webapp
+```
+
+Varsayılan yayın ayarları:
+- `WEB_HOST=0.0.0.0`
+- `WEB_PORT=8085`
+- `WEB_PUBLIC_URL=http://91.124.63.205:8085`
+
+Web UI içinde:
+- Tüm bot ayarları tek panelden görülür ve `.env`'ye kaydedilir.
+- Bot durumu, risk, dinamik lot, açık pozisyonlar canlı izlenir.
+- Mum grafiği + EMA + HH/LL seviyeleri görsel olarak sunulur.
 
 ## Dashboard (Arayüz Uygulaması)
 

@@ -5,7 +5,7 @@ import time
 
 from bot.config import BotConfig
 from bot.execution import ExecutionService
-from bot.indicators import StrategyIndicator, VolumeIndicator
+from bot.indicators import StrategyDecision, StrategyIndicator, VolumeIndicator
 from bot.mt5_client import MT5Client
 from bot.risk_manager import RiskManager
 
@@ -21,6 +21,7 @@ class TraderBot:
         self.volume_indicator = VolumeIndicator(self.mt5, self.config.volume_timeframes)
         self.strategy_indicator = StrategyIndicator(self.mt5, self.config)
         self._running = True
+        self._last_entry_bar_time: int | None = None
 
     def run(self) -> None:
         self.mt5.connect()
@@ -66,8 +67,23 @@ class TraderBot:
                 snapshot.ll,
             )
 
-        # Strategy placeholder:
-        # - EMA filtresi sadece M15 EMA50 üzerinden yapılır.
-        # - HH/LL yapısı sadece M5 üzerinden takip edilir.
-        # - Bu template sürümünde bilinçli olarak emir üretilmez.
-        logger.info("Loop tick completed. No strategy attached yet.")
+        decision = self.strategy_indicator.decision(symbol=self.config.symbol)
+        if decision is None:
+            logger.info("No entry trigger this cycle.")
+            return
+
+        self._execute_decision(decision, suggested_lot)
+
+    def _execute_decision(self, decision: StrategyDecision, suggested_lot: float) -> None:
+        if self._last_entry_bar_time == decision.entry_bar_time:
+            logger.info("Signal already processed for entry_bar_time=%s", decision.entry_bar_time)
+            return
+
+        side = "buy" if decision.side == "buy" else "sell"
+        result = self.execution.place_market_order(
+            symbol=self.config.symbol,
+            side=side,
+            lot=suggested_lot,
+        )
+        self._last_entry_bar_time = decision.entry_bar_time
+        logger.info("Order sent side=%s lot=%.2f reason=%s result=%s", side, suggested_lot, decision.reason, result)

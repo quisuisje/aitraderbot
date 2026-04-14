@@ -231,6 +231,7 @@ class ExecutionService:
         sl: float = 0.0,
         tp: float = 0.0,
     ) -> dict:
+        mt5.symbol_select(symbol, True)
         tick = mt5.symbol_info_tick(symbol)
         if tick is None:
             raise RuntimeError("tick data unavailable")

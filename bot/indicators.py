@@ -95,11 +95,12 @@ class StrategyIndicator:
 
     def read(self, symbol: str) -> StrategySnapshot | None:
         ema_tf_value = _timeframe_to_mt5(self.ema_timeframe)
+        ema_fetch_count = max(self.ema_period * 2, self.ema_period + 20)
         ema_bars = self.mt5_client.rates_from_pos(
             symbol=symbol,
             timeframe=ema_tf_value,
             start_pos=1,
-            count=self.ema_period,
+            count=ema_fetch_count,
         )
         if ema_bars is None or len(ema_bars) < self.ema_period:
             logger.warning("EMA data unavailable for symbol=%s timeframe=%s", symbol, self.ema_timeframe)

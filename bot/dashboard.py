@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -35,7 +36,7 @@ def _tf_to_mt5(tf: str) -> int:
         "H4": mt5.TIMEFRAME_H4,
         "D1": mt5.TIMEFRAME_D1,
     }
-    return mapping[tf]
+    return mapping.get(tf.upper(), mt5.TIMEFRAME_M15)
 
 
 def _apply_theme() -> None:
@@ -98,7 +99,7 @@ def _positions_df(symbol: str, magic: int) -> pd.DataFrame:
                 "sl": p.sl,
                 "tp": p.tp,
                 "profit": p.profit,
-                "minutes_open": round((pd.Timestamp.utcnow().timestamp() - float(p.time)) / 60, 2),
+                "minutes_open": round((pd.Timestamp.now(tz="UTC").timestamp() - float(p.time)) / 60, 2),
             }
         )
     return pd.DataFrame(rows)
@@ -256,7 +257,9 @@ def main() -> None:
     else:
         st.dataframe(positions, use_container_width=True)
 
-    st.caption("Tema: Dark Pro • Data source: MetaTrader5 • Panel refresh için Streamlit Rerun kullanabilirsiniz.")
+    st.caption("Tema: Dark Pro • Data source: MetaTrader5 • Otomatik yenileme: 5 saniye")
+    time.sleep(5)
+    st.rerun()
 
 
 if __name__ == "__main__":

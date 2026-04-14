@@ -108,6 +108,47 @@ Web UI içinde:
 - Bot durumu, risk, dinamik lot, açık pozisyonlar canlı izlenir.
 - Mum grafiği + EMA + HH/LL seviyeleri görsel olarak sunulur.
 
+### Arayüz nasıl çalışıyor? (kısa mimari)
+
+- `GET /`:
+  - HTML + JS panelini döner (tek sayfa arayüz).
+- `GET /api/status`:
+  - MT5'e bağlanır, bot ayarları + canlı durum + pozisyonlar + grafik mum verisini JSON olarak döner.
+- `POST /api/settings`:
+  - Panelde yapılan ayar değişikliklerini alır ve `.env` dosyasına yazar.
+
+Özet akış:
+1. Tarayıcı `GET /` ile paneli açar.
+2. Panel belirli aralıklarla `GET /api/status` çağırır.
+3. Kullanıcı ayar kaydederse `POST /api/settings` ile backend'e gönderilir.
+4. Backend ayarları `.env`'ye yazar; sonraki status çağrılarında yeni değerler görünür.
+
+### Web UI açılmıyorsa (hızlı kontrol)
+
+1. Sanal ortamın aktif olduğunu doğrula:
+```bash
+source .venv/bin/activate
+python --version
+```
+2. Bağımlılıkların kurulu olduğunu doğrula:
+```bash
+pip install -r requirements.txt
+```
+3. Sunucuyu local'de başlat:
+```bash
+python -m bot.webapp
+```
+4. Tarayıcıdan doğru adrese git:
+   - Aynı makineden: `http://127.0.0.1:8085`
+   - Sunucu/VPS dışından: `.env` içindeki `WEB_PUBLIC_URL`
+5. Port gerçekten dinleniyor mu kontrol et:
+```bash
+ss -ltnp | rg 8085
+```
+6. UFW/Firewall/NAT kontrolü yap (VPS ise 8085/TCP açık olmalı).
+
+> Not: `WEB_PUBLIC_URL` sadece arayüzde gösterilen adrestir; Flask hangi adreste/portta yayın yapacağını `WEB_HOST` ve `WEB_PORT` ile belirler.
+
 ## Dashboard (Arayüz Uygulaması)
 
 ```bash

@@ -22,6 +22,8 @@ class TraderBot:
         self.strategy_indicator = StrategyIndicator(self.mt5, self.config)
         self._running = True
         self._last_entry_bar_time: int | None = None
+        self._last_risk_block_reason: str | None = None
+        self._risk_block_count = 0
 
     def run(self) -> None:
         self.mt5.connect()
@@ -40,9 +42,24 @@ class TraderBot:
     def _loop_once(self) -> None:
         self.execution.manage_open_positions(self.config.symbol)
 
-        if not self.risk.can_trade():
-            logger.info("Risk checks blocked trading this cycle.")
+        risk_result = self.risk.check_trade_permission()
+        if not risk_result.allowed:
+            self._risk_block_count += 1
+            should_log = (
+                risk_result.reason != self._last_risk_block_reason
+                or self._risk_block_count == 1
+                or self._risk_block_count % 12 == 0
+            )
+            if should_log:
+                logger.info(
+                    "Risk checks blocked trading this cycle. reason=%s blocked_cycles=%s",
+                    risk_result.reason,
+                    self._risk_block_count,
+                )
+            self._last_risk_block_reason = risk_result.reason
             return
+        self._risk_block_count = 0
+        self._last_risk_block_reason = None
 
         volumes = self.volume_indicator.read(symbol=self.config.symbol)
         if volumes:

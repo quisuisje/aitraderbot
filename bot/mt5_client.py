@@ -47,8 +47,14 @@ class MT5Client:
     def positions_total(self) -> int:
         return mt5.positions_total()
 
-    def last_bar(self, symbol: str, timeframe: int):
-        rates = mt5.copy_rates_from_pos(symbol, timeframe, 0, 1)
+    def rates_from_pos(self, symbol: str, timeframe: int, start_pos: int, count: int):
+        rates = mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)
         if rates is None or len(rates) == 0:
+            return None
+        return rates
+
+    def last_bar(self, symbol: str, timeframe: int):
+        rates = self.rates_from_pos(symbol=symbol, timeframe=timeframe, start_pos=0, count=1)
+        if rates is None:
             return None
         return rates[0]

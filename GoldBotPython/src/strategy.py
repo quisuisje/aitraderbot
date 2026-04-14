@@ -145,21 +145,30 @@ def _trendbox_dominant_signal(
     df: pd.DataFrame,
     ema_period: int = 34,
     atr_period: int = 14,
-    atr_mult: float = 1.6,
+    atr_mult: float = 2.5,
     rsi_period: int = 14,
 ) -> Tuple[str, float, Dict[str, float]]:
     """
     Dominant Strategy - Star Of The Market - TRENDBOX yaklaşımı.
 
-    3 oy sistemi:
-      1. Fiyat vs EMA    → price > ema  →  BUY;  price < ema  →  SELL
-      2. Kanal kırılımı  → price ≥ üst  →  BUY;  price ≤ alt  →  SELL
-      3. RSI momentumu   → RSI ≥ 55     →  BUY;  RSI ≤ 45     →  SELL
+    Temel kural: Fiyat ATR kanalını MUTLAKA kırmalı (zorunlu koşul).
+    Kanal içi hareketler sinyal üretmez — bu botun terste kalmasının ana nedenidir.
+
+    Ana koşul  (zorunlu):
+      BUY  → close >= EMA + (ATR × atr_mult)   [üst bant kırılımı]
+      SELL → close <= EMA - (ATR × atr_mult)   [alt bant kırılımı]
+
+    Teyit oyları (ikisinden en az biri gerekli):
+      EMA yönü : BUY → price > EMA  |  SELL → price < EMA
+      RSI      : BUY → RSI > 50     |  SELL → RSI < 50
+
+    Güven skoru (confidence):
+      Kanal kırılımı (1) + EMA teyidi (1) + RSI teyidi (1) = 3 oy üzerinden %
 
     Döndürür:
-        direction    : "BUY" | "SELL" | "NONE"
-        confidence   : 0.0 | 33.3 | 66.7 | 100.0  (oy çoğunluğu %)
-        meta         : dict (fiyat, ema, atr, kanallar, rsi, oy sayıları)
+        direction  : "BUY" | "SELL" | "NONE"
+        confidence : 33.3 | 66.7 | 100.0
+        meta       : dict
     """
     close = df["close"]
     ema   = _ema(close, ema_period)
@@ -174,35 +183,34 @@ def _trendbox_dominant_signal(
     upper = ema_last + (atr_last * atr_mult)
     lower = ema_last - (atr_last * atr_mult)
 
-    bullish_votes = 0
-    bearish_votes = 0
+    # --- Zorunlu koşul: Kanal kırılımı ---
+    channel_bull = price >= upper   # Üst bant kırıldı → yükseliş sinyali
+    channel_bear = price <= lower   # Alt bant kırıldı → düşüş sinyali
 
-    # Oy 1: Fiyat vs EMA
-    if price > ema_last:
-        bullish_votes += 1
-    elif price < ema_last:
-        bearish_votes += 1
+    # --- Teyit koşulları ---
+    ema_bull = price > ema_last
+    ema_bear = price < ema_last
+    rsi_bull = rsi_last > 50.0
+    rsi_bear = rsi_last < 50.0
 
-    # Oy 2: Kanal kırılımı
-    if price >= upper:
-        bullish_votes += 1
-    elif price <= lower:
-        bearish_votes += 1
-
-    # Oy 3: RSI momentumu
-    if rsi_last >= 55:
-        bullish_votes += 1
-    elif rsi_last <= 45:
-        bearish_votes += 1
-
-    if bullish_votes > bearish_votes:
-        direction = "BUY"
-    elif bearish_votes > bullish_votes:
-        direction = "SELL"
+    # Kanal kırılımı zorunlu; en az bir teyit de gerekli
+    if channel_bull and (ema_bull or rsi_bull):
+        direction  = "BUY"
+        conf_votes = 1 + (1 if ema_bull else 0) + (1 if rsi_bull else 0)
+        bullish_v  = conf_votes
+        bearish_v  = 0
+    elif channel_bear and (ema_bear or rsi_bear):
+        direction  = "SELL"
+        conf_votes = 1 + (1 if ema_bear else 0) + (1 if rsi_bear else 0)
+        bullish_v  = 0
+        bearish_v  = conf_votes
     else:
-        direction = "NONE"
+        direction  = "NONE"
+        conf_votes = 0
+        bullish_v  = 0
+        bearish_v  = 0
 
-    confidence = abs(bullish_votes - bearish_votes) / 3.0 * 100.0
+    confidence = conf_votes / 3.0 * 100.0
     meta = {
         "price":          round(price, 5),
         "ema":            round(ema_last, 5),
@@ -210,8 +218,10 @@ def _trendbox_dominant_signal(
         "upper":          round(upper, 5),
         "lower":          round(lower, 5),
         "rsi":            round(rsi_last, 2),
-        "bullish_votes":  float(bullish_votes),
-        "bearish_votes":  float(bearish_votes),
+        "channel_bull":   float(channel_bull),
+        "channel_bear":   float(channel_bear),
+        "bullish_votes":  float(bullish_v),
+        "bearish_votes":  float(bearish_v),
     }
     return direction, confidence, meta
 

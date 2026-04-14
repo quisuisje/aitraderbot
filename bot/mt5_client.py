@@ -82,6 +82,15 @@ class MT5Client:
                 logger.warning("MT5 symbol_select failed for symbol=%s error=%s", symbol, mt5.last_error())
         return mt5.symbol_info_tick(symbol)
 
+    def symbol_info(self, symbol: str):
+        if symbol not in self._selected_symbols:
+            selected = mt5.symbol_select(symbol, True)
+            if selected:
+                self._selected_symbols.add(symbol)
+            else:
+                logger.warning("MT5 symbol_select failed for symbol=%s error=%s", symbol, mt5.last_error())
+        return mt5.symbol_info(symbol)
+
     def last_error(self):
         return mt5.last_error()
 

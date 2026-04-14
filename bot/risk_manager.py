@@ -33,14 +33,19 @@ class RiskManager:
                 ),
             )
 
-        spread_points = int((tick.ask - tick.bid) / 0.00001)
+        symbol_info = self.mt5_client.symbol_info(self.config.symbol)
+        point = float(getattr(symbol_info, "point", 0.0) or 0.0)
+        if point <= 0:
+            point = 0.00001
+
+        spread_points = int((tick.ask - tick.bid) / point)
         if spread_points > self.config.max_spread_points:
             return RiskCheckResult(
                 False,
                 f"spread_too_high(spread_points={spread_points}, limit={self.config.max_spread_points})",
                 (
                     f"symbol={self.config.symbol} bid={tick.bid} ask={tick.ask} "
-                    f"spread_points={spread_points} max_spread_points={self.config.max_spread_points}"
+                    f"point={point} spread_points={spread_points} max_spread_points={self.config.max_spread_points}"
                 ),
             )
 

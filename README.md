@@ -35,6 +35,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+> Not: `MetaTrader5==5.0.45` paketi için NumPy 2.x uyumsuzluğu görülebilir. Bu nedenle requirements içinde `numpy<2` sabitlenmiştir.
+
 4. `.env.example` dosyasını `.env` olarak kopyala ve doldur:
 
 ```bash

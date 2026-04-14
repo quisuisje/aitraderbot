@@ -36,7 +36,7 @@ def load_config() -> BotConfig:
         mt5_login=int(os.getenv("MT5_LOGIN", "0")),
         mt5_password=os.getenv("MT5_PASSWORD", ""),
         mt5_server=os.getenv("MT5_SERVER", ""),
-        symbol=os.getenv("BOT_SYMBOL", "EURUSD"),
+        symbol=os.getenv("BOT_SYMBOL", "GOLD"),
         timeframe=os.getenv("BOT_TIMEFRAME", "M1"),
         magic_number=int(os.getenv("BOT_MAGIC_NUMBER", "20260414")),
         loop_seconds=int(os.getenv("BOT_LOOP_SECONDS", "5")),

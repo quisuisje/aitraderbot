@@ -14,6 +14,7 @@ class MT5Client:
         self.config = config
         self._initialized = False
         self._logged_in = False
+        self._selected_symbols: set[str] = set()
 
     def connect(self) -> None:
         initialized = mt5.initialize(
@@ -69,10 +70,20 @@ class MT5Client:
         mt5.shutdown()
         self._initialized = False
         self._logged_in = False
+        self._selected_symbols.clear()
         logger.info("MT5 shutdown completed.")
 
     def symbol_info_tick(self, symbol: str):
+        if symbol not in self._selected_symbols:
+            selected = mt5.symbol_select(symbol, True)
+            if selected:
+                self._selected_symbols.add(symbol)
+            else:
+                logger.warning("MT5 symbol_select failed for symbol=%s error=%s", symbol, mt5.last_error())
         return mt5.symbol_info_tick(symbol)
+
+    def last_error(self):
+        return mt5.last_error()
 
     def positions_total(self) -> int:
         total = mt5.positions_total()

@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+import logging
+
+import MetaTrader5 as mt5
+
+from bot.config import BotConfig
+
+logger = logging.getLogger(__name__)
+
+
+class MT5Client:
+    def __init__(self, config: BotConfig) -> None:
+        self.config = config
+
+    def connect(self) -> None:
+        initialized = mt5.initialize(path=self.config.mt5_terminal_path)
+        if not initialized:
+            raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
+
+        logged_in = mt5.login(
+            login=self.config.mt5_login,
+            password=self.config.mt5_password,
+            server=self.config.mt5_server,
+        )
+        if not logged_in:
+            raise RuntimeError(f"MT5 login failed: {mt5.last_error()}")
+
+        account = mt5.account_info()
+        if account is None:
+            raise RuntimeError(f"MT5 account_info unavailable: {mt5.last_error()}")
+
+        logger.info(
+            "Connected to MT5 account=%s server=%s balance=%s",
+            account.login,
+            account.server,
+            account.balance,
+        )
+
+    def shutdown(self) -> None:
+        mt5.shutdown()
+        logger.info("MT5 shutdown completed.")
+
+    def symbol_info_tick(self, symbol: str):
+        return mt5.symbol_info_tick(symbol)
+
+    def positions_total(self) -> int:
+        return mt5.positions_total()

@@ -20,15 +20,15 @@
     "trendbox": {
       "ema_period": 34,
       "atr_period": 14,
-      "atr_mult": 1.6,
+      "atr_mult": 2.5,
       "rsi_period": 14
     },
     "atr": {
       "period": 14,
-      "sl_multiplier": 2.2
+      "sl_multiplier": 1.5
     },
     "min_rr": 2.0,
-    "min_score": 33.0,
+    "min_score": 66.0,
     "smart_sl": {
       "enabled": true,
       "lookback": 20
@@ -37,10 +37,10 @@
       "max_spread_points": 80
     },
     "volatility_filter": {
-      "atr_max_multiplier": 2.0,
-      "atr_min_multiplier": 0.5
+      "atr_max_multiplier": 3.0,
+      "atr_min_multiplier": 0.3
     },
-    "cooldown_seconds": 180
+    "cooldown_seconds": 300
   },
   "risk": {
     "max_positions": 1,

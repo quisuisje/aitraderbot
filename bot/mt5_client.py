@@ -12,11 +12,14 @@ logger = logging.getLogger(__name__)
 class MT5Client:
     def __init__(self, config: BotConfig) -> None:
         self.config = config
+        self._initialized = False
+        self._logged_in = False
 
     def connect(self) -> None:
         initialized = mt5.initialize(path=self.config.mt5_terminal_path)
         if not initialized:
             raise RuntimeError(f"MT5 initialize failed: {mt5.last_error()}")
+        self._initialized = True
 
         logged_in = mt5.login(
             login=self.config.mt5_login,
@@ -24,7 +27,17 @@ class MT5Client:
             server=self.config.mt5_server,
         )
         if not logged_in:
-            raise RuntimeError(f"MT5 login failed: {mt5.last_error()}")
+            error = mt5.last_error()
+            if self.config.dry_run:
+                logger.warning(
+                    "MT5 login failed in dry-run mode. Continuing without authenticated session. "
+                    "Check MT5_LOGIN/MT5_PASSWORD/MT5_SERVER if live market data is required. error=%s",
+                    error,
+                )
+                return
+            raise RuntimeError(f"MT5 login failed: {error}")
+
+        self._logged_in = True
 
         account = mt5.account_info()
         if account is None:
@@ -38,7 +51,11 @@ class MT5Client:
         )
 
     def shutdown(self) -> None:
+        if not self._initialized:
+            return
         mt5.shutdown()
+        self._initialized = False
+        self._logged_in = False
         logger.info("MT5 shutdown completed.")
 
     def symbol_info_tick(self, symbol: str):

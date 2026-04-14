@@ -101,55 +101,58 @@ def _snapshot() -> dict:
     except Exception as exc:
         return {"connected": False, "error": str(exc)}
 
-    risk = RiskManager(cfg, mt5_client)
-    execution = ExecutionService(cfg)
-    volume = VolumeIndicator(mt5_client, cfg.volume_timeframes)
-    strategy = StrategyIndicator(mt5_client, cfg)
+    try:
+        risk = RiskManager(cfg, mt5_client)
+        execution = ExecutionService(cfg)
+        volume = VolumeIndicator(mt5_client, cfg.volume_timeframes)
+        strategy = StrategyIndicator(mt5_client, cfg)
 
-    risk_ok = risk.can_trade()
-    volumes = volume.read(cfg.symbol)
-    stg = strategy.read(cfg.symbol)
-    suggested_lot = execution.suggest_lot(cfg.symbol)
+        risk_ok = risk.can_trade()
+        volumes = volume.read(cfg.symbol)
+        stg = strategy.read(cfg.symbol)
+        suggested_lot = execution.suggest_lot(cfg.symbol)
 
-    data = {
-        "connected": True,
-        "settings": {
-            "symbol": cfg.symbol,
-            "timeframe": cfg.timeframe,
-            "loop_seconds": cfg.loop_seconds,
-            "dry_run": cfg.dry_run,
-            "volume_timeframes": cfg.volume_timeframes,
-            "ema_period": cfg.ema_period,
-            "ema_timeframe": cfg.ema_timeframe,
-            "structure_lookback": cfg.structure_lookback,
-            "structure_timeframe": cfg.structure_timeframe,
-            "lot_atr_period": cfg.lot_atr_period,
-            "lot_atr_timeframe": cfg.lot_atr_timeframe,
-            "lot_risk_fraction": cfg.lot_risk_fraction,
-            "timed_max_minutes": cfg.timed_max_minutes,
-            "timed_tp_ratio": cfg.timed_tp_ratio,
-            "max_spread_points": cfg.max_spread_points,
-            "max_open_trades": cfg.max_open_trades,
-        },
-        "status": {
-            "risk_ok": risk_ok,
-            "suggested_lot": suggested_lot,
-            "volume": [{"timeframe": v.timeframe, "tick_volume": v.tick_volume} for v in volumes],
-            "strategy": {
-                "ema50_timeframe": stg.ema50_timeframe,
-                "ema50": stg.ema50,
-                "structure_timeframe": stg.structure_timeframe,
-                "hh": stg.hh,
-                "ll": stg.ll,
-            }
-            if stg
-            else None,
-            "positions": _positions(cfg.symbol, cfg.magic_number),
-        },
-        "chart": _candles(cfg.symbol, cfg.ema_timeframe),
-    }
-    mt5.shutdown()
-    return data
+        return {
+            "connected": True,
+            "settings": {
+                "symbol": cfg.symbol,
+                "timeframe": cfg.timeframe,
+                "loop_seconds": cfg.loop_seconds,
+                "dry_run": cfg.dry_run,
+                "volume_timeframes": cfg.volume_timeframes,
+                "ema_period": cfg.ema_period,
+                "ema_timeframe": cfg.ema_timeframe,
+                "structure_lookback": cfg.structure_lookback,
+                "structure_timeframe": cfg.structure_timeframe,
+                "lot_atr_period": cfg.lot_atr_period,
+                "lot_atr_timeframe": cfg.lot_atr_timeframe,
+                "lot_risk_fraction": cfg.lot_risk_fraction,
+                "timed_max_minutes": cfg.timed_max_minutes,
+                "timed_tp_ratio": cfg.timed_tp_ratio,
+                "max_spread_points": cfg.max_spread_points,
+                "max_open_trades": cfg.max_open_trades,
+            },
+            "status": {
+                "risk_ok": risk_ok,
+                "suggested_lot": suggested_lot,
+                "volume": [{"timeframe": v.timeframe, "tick_volume": v.tick_volume} for v in volumes],
+                "strategy": {
+                    "ema50_timeframe": stg.ema50_timeframe,
+                    "ema50": stg.ema50,
+                    "structure_timeframe": stg.structure_timeframe,
+                    "hh": stg.hh,
+                    "ll": stg.ll,
+                }
+                if stg
+                else None,
+                "positions": _positions(cfg.symbol, cfg.magic_number),
+            },
+            "chart": _candles(cfg.symbol, cfg.ema_timeframe),
+        }
+    except Exception as exc:
+        return {"connected": False, "error": str(exc)}
+    finally:
+        mt5_client.shutdown()
 
 
 @app.get("/api/status")
@@ -157,38 +160,54 @@ def api_status():
     return jsonify(_snapshot())
 
 
+def _parse_bool(value, default: bool) -> bool:
+    """Parse boolean from JSON payload — handles both native bool and string values."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return default
+
+
 @app.post("/api/settings")
 def api_settings():
-    payload = request.get_json(force=True)
+    payload = request.get_json(force=True) or {}
     cfg = load_config()
 
-    updated = BotConfig(
-        mt5_terminal_path=cfg.mt5_terminal_path,
-        mt5_login=cfg.mt5_login,
-        mt5_password=cfg.mt5_password,
-        mt5_server=cfg.mt5_server,
-        symbol=str(payload.get("symbol", cfg.symbol)).upper(),
-        timeframe=str(payload.get("timeframe", cfg.timeframe)).upper(),
-        magic_number=cfg.magic_number,
-        loop_seconds=int(payload.get("loop_seconds", cfg.loop_seconds)),
-        dry_run=bool(payload.get("dry_run", cfg.dry_run)),
-        max_spread_points=int(payload.get("max_spread_points", cfg.max_spread_points)),
-        max_open_trades=int(payload.get("max_open_trades", cfg.max_open_trades)),
-        max_daily_loss=cfg.max_daily_loss,
-        volume_timeframes=[x.strip().upper() for x in str(payload.get("volume_timeframes", ",".join(cfg.volume_timeframes))).split(",") if x.strip()],
-        ema_period=int(payload.get("ema_period", cfg.ema_period)),
-        ema_timeframe=str(payload.get("ema_timeframe", cfg.ema_timeframe)).upper(),
-        structure_lookback=int(payload.get("structure_lookback", cfg.structure_lookback)),
-        structure_timeframe=str(payload.get("structure_timeframe", cfg.structure_timeframe)).upper(),
-        lot_atr_period=int(payload.get("lot_atr_period", cfg.lot_atr_period)),
-        lot_atr_timeframe=str(payload.get("lot_atr_timeframe", cfg.lot_atr_timeframe)).upper(),
-        lot_risk_fraction=float(payload.get("lot_risk_fraction", cfg.lot_risk_fraction)),
-        timed_max_minutes=int(payload.get("timed_max_minutes", cfg.timed_max_minutes)),
-        timed_tp_ratio=float(payload.get("timed_tp_ratio", cfg.timed_tp_ratio)),
-        web_host=cfg.web_host,
-        web_port=cfg.web_port,
-        web_public_url=cfg.web_public_url,
-    )
+    try:
+        updated = BotConfig(
+            mt5_terminal_path=cfg.mt5_terminal_path,
+            mt5_login=cfg.mt5_login,
+            mt5_password=cfg.mt5_password,
+            mt5_server=cfg.mt5_server,
+            symbol=str(payload.get("symbol", cfg.symbol)).upper(),
+            timeframe=str(payload.get("timeframe", cfg.timeframe)).upper(),
+            magic_number=cfg.magic_number,
+            loop_seconds=int(payload.get("loop_seconds") or cfg.loop_seconds),
+            dry_run=_parse_bool(payload.get("dry_run"), cfg.dry_run),
+            max_spread_points=int(payload.get("max_spread_points") or cfg.max_spread_points),
+            max_open_trades=int(payload.get("max_open_trades") or cfg.max_open_trades),
+            max_daily_loss=cfg.max_daily_loss,
+            volume_timeframes=[
+                x.strip().upper()
+                for x in str(payload.get("volume_timeframes") or ",".join(cfg.volume_timeframes)).split(",")
+                if x.strip()
+            ],
+            ema_period=int(payload.get("ema_period") or cfg.ema_period),
+            ema_timeframe=str(payload.get("ema_timeframe") or cfg.ema_timeframe).upper(),
+            structure_lookback=int(payload.get("structure_lookback") or cfg.structure_lookback),
+            structure_timeframe=str(payload.get("structure_timeframe") or cfg.structure_timeframe).upper(),
+            lot_atr_period=int(payload.get("lot_atr_period") or cfg.lot_atr_period),
+            lot_atr_timeframe=str(payload.get("lot_atr_timeframe") or cfg.lot_atr_timeframe).upper(),
+            lot_risk_fraction=float(payload.get("lot_risk_fraction") or cfg.lot_risk_fraction),
+            timed_max_minutes=int(payload.get("timed_max_minutes") or cfg.timed_max_minutes),
+            timed_tp_ratio=float(payload.get("timed_tp_ratio") or cfg.timed_tp_ratio),
+            web_host=cfg.web_host,
+            web_port=cfg.web_port,
+            web_public_url=cfg.web_public_url,
+        )
+    except (ValueError, TypeError) as exc:
+        return jsonify({"ok": False, "error": f"Invalid setting value: {exc}"}), 400
 
     _save_settings(updated)
     return jsonify({"ok": True})
@@ -287,8 +306,12 @@ HTML_PAGE = """
       <input id="max_spread_points" type="number" placeholder="Max spread" />
       <input id="max_open_trades" type="number" placeholder="Max open trades" />
     </div>
-    <div style="margin-top:10px; display:flex; gap:10px; align-items:center;">
+    <div style="margin-top:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;">
+        <input id="dry_run" type="checkbox" /> Dry Run (Simülasyon)
+      </label>
       <button onclick="saveSettings()">Ayarları Kaydet (.env)</button>
+      <span id="saveMsg" class="muted"></span>
       <span class="muted">Host: {{ web_host }} | Port: {{ web_port }}</span>
     </div>
   </div>
@@ -303,79 +326,115 @@ HTML_PAGE = """
 </div>
 
 <script>
-async function refreshData() {
-  const res = await fetch('/api/status');
-  const data = await res.json();
-
-  if (!data.connected) {
-    document.getElementById('mConn').innerText = 'BAĞLI DEĞİL';
-    document.getElementById('summary').textContent = data.error || 'MT5 bağlantı hatası';
-    return;
+function computeEMA(closes, period) {
+  const k = 2 / (period + 1);
+  const result = new Array(closes.length).fill(null);
+  let emaVal = null;
+  for (let i = 0; i < closes.length; i++) {
+    if (i < period - 1) continue;
+    if (i === period - 1) {
+      let sum = 0;
+      for (let j = 0; j < period; j++) sum += closes[j];
+      emaVal = sum / period;
+    } else {
+      emaVal = closes[i] * k + emaVal * (1 - k);
+    }
+    result[i] = emaVal;
   }
+  return result;
+}
 
-  document.getElementById('mConn').innerText = 'AKTİF';
-  document.getElementById('mRisk').innerText = data.status.risk_ok ? 'UYGUN' : 'ENGELLİ';
-  document.getElementById('mLot').innerText = Number(data.status.suggested_lot).toFixed(2);
-  document.getElementById('mPos').innerText = data.status.positions.length;
+async function refreshData() {
+  try {
+    const res = await fetch('/api/status');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
 
-  const s = data.settings;
-  Object.keys(s).forEach(k => {
-    const el = document.getElementById(k);
-    if (el) el.value = Array.isArray(s[k]) ? s[k].join(',') : s[k];
-  });
+    if (!data.connected) {
+      document.getElementById('mConn').innerText = 'BAĞLI DEĞİL';
+      document.getElementById('summary').textContent = data.error || 'MT5 bağlantı hatası';
+      return;
+    }
 
-  document.getElementById('summary').textContent = JSON.stringify(data.status, null, 2);
+    document.getElementById('mConn').innerText = 'AKTİF';
+    document.getElementById('mRisk').innerText = data.status.risk_ok ? 'UYGUN' : 'ENGELLİ';
+    document.getElementById('mLot').innerText = Number(data.status.suggested_lot).toFixed(2);
+    document.getElementById('mPos').innerText = data.status.positions.length;
 
-  const rows = data.status.positions.map(p => `<tr><td>${p.ticket}</td><td>${p.type}</td><td>${p.volume}</td><td>${p.open}</td><td>${p.sl}</td><td>${p.tp}</td><td>${p.profit}</td></tr>`).join('');
-  document.querySelector('#posTable tbody').innerHTML = rows || '<tr><td colspan="7">Pozisyon yok</td></tr>';
+    const s = data.settings;
+    Object.keys(s).forEach(k => {
+      const el = document.getElementById(k);
+      if (!el) return;
+      if (el.type === 'checkbox') { el.checked = Boolean(s[k]); }
+      else { el.value = Array.isArray(s[k]) ? s[k].join(',') : s[k]; }
+    });
 
-  const candles = [...data.chart].reverse();
-  const x = candles.map(c => new Date(c.time * 1000));
-  const open = candles.map(c => c.open);
-  const high = candles.map(c => c.high);
-  const low = candles.map(c => c.low);
-  const close = candles.map(c => c.close);
+    document.getElementById('summary').textContent = JSON.stringify(data.status, null, 2);
 
-  const emaPeriod = Number(s.ema_period || 50);
-  const ema = close.map((_, i, arr) => {
-    if (i < emaPeriod - 1) return null;
-    const w = arr.slice(i - emaPeriod + 1, i + 1);
-    return w.reduce((a, b) => a + b, 0) / emaPeriod;
-  });
+    const rows = data.status.positions.map(p =>
+      `<tr><td>${p.ticket}</td><td>${p.type}</td><td>${p.volume}</td><td>${p.open}</td><td>${p.sl}</td><td>${p.tp}</td><td>${p.profit}</td></tr>`
+    ).join('');
+    document.querySelector('#posTable tbody').innerHTML = rows || '<tr><td colspan="7">Pozisyon yok</td></tr>';
 
-  const hhLookback = Number(s.structure_lookback || 20);
-  const hh = Math.max(...high.slice(-hhLookback));
-  const ll = Math.min(...low.slice(-hhLookback));
+    const candles = [...data.chart].reverse();
+    const x = candles.map(c => new Date(c.time * 1000));
+    const open = candles.map(c => c.open);
+    const high = candles.map(c => c.high);
+    const low  = candles.map(c => c.low);
+    const close = candles.map(c => c.close);
 
-  Plotly.newPlot('chart', [
-    {type:'candlestick', x, open, high, low, close, name:'Price'},
-    {type:'scatter', x, y:ema, mode:'lines', name:`EMA${emaPeriod}`, line:{color:'#f0c419'}}
-  ], {
-    template:'plotly_dark',
-    paper_bgcolor:'rgba(0,0,0,0)',
-    plot_bgcolor:'rgba(0,0,0,0)',
-    margin:{l:25,r:20,t:20,b:30},
-    shapes:[
-      {type:'line', xref:'paper', x0:0, x1:1, y0:hh, y1:hh, line:{color:'#2ecc71', dash:'dash'}},
-      {type:'line', xref:'paper', x0:0, x1:1, y0:ll, y1:ll, line:{color:'#e74c3c', dash:'dash'}}
-    ]
-  }, {responsive:true});
+    const emaPeriod = Number(s.ema_period || 50);
+    const ema = computeEMA(close, emaPeriod);
+
+    const hhLookback = Number(s.structure_lookback || 20);
+    const hh = Math.max(...high.slice(-hhLookback));
+    const ll = Math.min(...low.slice(-hhLookback));
+
+    Plotly.react('chart', [
+      {type:'candlestick', x, open, high, low, close, name:'Price'},
+      {type:'scatter', x, y:ema, mode:'lines', name:`EMA${emaPeriod}`, line:{color:'#f0c419'}}
+    ], {
+      template:'plotly_dark',
+      paper_bgcolor:'rgba(0,0,0,0)',
+      plot_bgcolor:'rgba(0,0,0,0)',
+      margin:{l:25,r:20,t:20,b:30},
+      shapes:[
+        {type:'line', xref:'paper', x0:0, x1:1, y0:hh, y1:hh, line:{color:'#2ecc71', dash:'dash'}},
+        {type:'line', xref:'paper', x0:0, x1:1, y0:ll, y1:ll, line:{color:'#e74c3c', dash:'dash'}}
+      ]
+    }, {responsive:true});
+  } catch (err) {
+    document.getElementById('mConn').innerText = 'HATA';
+    document.getElementById('summary').textContent = 'Veri alınamadı: ' + err.message;
+  }
 }
 
 async function saveSettings() {
-  const payload = {};
-  [
-    'symbol','timeframe','loop_seconds','ema_period','ema_timeframe','structure_lookback','structure_timeframe',
-    'volume_timeframes','lot_atr_period','lot_atr_timeframe','lot_risk_fraction','timed_max_minutes',
-    'timed_tp_ratio','max_spread_points','max_open_trades'
-  ].forEach(id => payload[id] = document.getElementById(id).value);
+  const msgEl = document.getElementById('saveMsg');
+  msgEl.textContent = 'Kaydediliyor…';
+  try {
+    const payload = {};
+    [
+      'symbol','timeframe','loop_seconds','ema_period','ema_timeframe','structure_lookback','structure_timeframe',
+      'volume_timeframes','lot_atr_period','lot_atr_timeframe','lot_risk_fraction','timed_max_minutes',
+      'timed_tp_ratio','max_spread_points','max_open_trades'
+    ].forEach(id => { const v = document.getElementById(id).value; if (v !== '') payload[id] = v; });
+    payload['dry_run'] = document.getElementById('dry_run').checked;
 
-  const res = await fetch('/api/settings', {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
-  });
-  const out = await res.json();
-  alert(out.ok ? 'Ayarlar kaydedildi.' : 'Kaydetme başarısız.');
-  refreshData();
+    const res = await fetch('/api/settings', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+    });
+    const out = await res.json();
+    if (out.ok) {
+      msgEl.textContent = 'Kaydedildi.';
+      refreshData();
+    } else {
+      msgEl.textContent = 'Hata: ' + (out.error || 'Kaydetme başarısız.');
+    }
+  } catch (err) {
+    msgEl.textContent = 'Ağ hatası: ' + err.message;
+  }
+  setTimeout(() => { msgEl.textContent = ''; }, 4000);
 }
 
 refreshData();

@@ -40,6 +40,12 @@ class TraderBot:
         self._running = False
 
     def _loop_once(self) -> None:
+        try:
+            self._loop_body()
+        except Exception:
+            logger.exception("Unhandled exception in trading loop — skipping this cycle.")
+
+    def _loop_body(self) -> None:
         self.execution.manage_open_positions(self.config.symbol)
 
         risk_result = self.risk.check_trade_permission()

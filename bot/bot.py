@@ -52,12 +52,15 @@ class TraderBot:
             )
             if should_log:
                 logger.info(
-                    "Risk checks blocked trading this cycle. reason=%s blocked_cycles=%s",
+                    "Risk checks blocked trading this cycle. reason=%s detail=%s blocked_cycles=%s",
                     risk_result.reason,
+                    risk_result.detail,
                     self._risk_block_count,
                 )
             self._last_risk_block_reason = risk_result.reason
             return
+        if self._risk_block_count > 0:
+            logger.info("Risk checks passed again after %s blocked cycle(s).", self._risk_block_count)
         self._risk_block_count = 0
         self._last_risk_block_reason = None
 

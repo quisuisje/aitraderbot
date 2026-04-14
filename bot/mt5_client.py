@@ -82,6 +82,9 @@ class MT5Client:
                 logger.warning("MT5 symbol_select failed for symbol=%s error=%s", symbol, mt5.last_error())
         return mt5.symbol_info_tick(symbol)
 
+    def last_error(self):
+        return mt5.last_error()
+
     def positions_total(self) -> int:
         total = mt5.positions_total()
         if total is None:

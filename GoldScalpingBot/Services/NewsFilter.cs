@@ -14,19 +14,10 @@ public class NewsFilter
 {
     private List<NewsEvent> _upcomingNews = new();
 
-    // Kritik GOLD haberleri
-    private static readonly string[] HighImpactEvents =
-        ["NFP", "CPI", "FED", "FOMC", "GDP", "PPI", "PCE", "Unemployment",
-         "Interest Rate", "Inflation", "Gold Reserves", "ECB", "BOE"];
-
     public bool IsNewsTime(BotSettings settings)
     {
-        if (!settings.UseNewsFilter) return false;
-
-        var now = DateTime.UtcNow;
-
-        return _upcomingNews.Any(n =>
-            Math.Abs((n.Time - now).TotalMinutes) <= settings.NewsFilterMinutes);
+        // Template mode: news filter setting removed.
+        return false;
     }
 
     public NewsEvent? GetNextNews()
@@ -39,15 +30,6 @@ public class NewsFilter
 
     public string GetNewsWarning(BotSettings settings)
     {
-        if (!settings.UseNewsFilter) return "";
-        var next = GetNextNews();
-        if (next == null) return "";
-
-        var diff = (next.Time - DateTime.UtcNow).TotalMinutes;
-        if (diff > 0 && diff <= settings.NewsFilterMinutes)
-            return $"HABER UYARISI: {next.Name} — {diff:F0} dk sonra";
-        if (diff < 0 && Math.Abs(diff) <= settings.NewsFilterMinutes)
-            return $"HABER SONRASI: {next.Name} — {Math.Abs(diff):F0} dk önce";
         return "";
     }
 

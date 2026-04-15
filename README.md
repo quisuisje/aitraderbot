@@ -203,7 +203,15 @@ python build_exe.py
 Çıktı:
 - `dist/TraderBotSuite.exe`
 
-Bu EXE, `python -m bot.launcher --mode all` ile aynı davranışı sağlar.
+Bu EXE artık varsayılan olarak **sadece trading botu** (`--mode bot`) çalıştırır; böylece web sitesi otomatik açılmaz.
+
+İsterseniz EXE'ye argüman vererek diğer modları da çalıştırabilirsiniz:
+
+```bash
+TraderBotSuite.exe --mode all
+TraderBotSuite.exe --mode web
+TraderBotSuite.exe --mode dashboard
+```
 
 ## Sorumluluk Reddi
 

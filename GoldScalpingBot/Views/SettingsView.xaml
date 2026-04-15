@@ -16,17 +16,6 @@
             <Setter Property="Padding"      Value="6,4"/>
             <Setter Property="FontSize"     Value="12"/>
         </Style>
-        <Style TargetType="ComboBox">
-            <Setter Property="Background"   Value="#0F3460"/>
-            <Setter Property="Foreground"   Value="White"/>
-            <Setter Property="BorderBrush"  Value="#2A2A4A"/>
-            <Setter Property="Padding"      Value="6,4"/>
-            <Setter Property="FontSize"     Value="12"/>
-        </Style>
-        <Style TargetType="CheckBox">
-            <Setter Property="Foreground"   Value="White"/>
-            <Setter Property="FontSize"     Value="12"/>
-        </Style>
         <Style TargetType="GroupBox">
             <Setter Property="Foreground"   Value="#FFD700"/>
             <Setter Property="FontWeight"   Value="Bold"/>
@@ -40,7 +29,11 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="16">
 
-            <TextBlock Text="BOT AYARLARI (ŞABLON MOD)" Foreground="#FFD700" FontSize="18" FontWeight="Bold" Margin="0,0,0,16"/>
+            <TextBlock Text="BOT AYARLARI (TEMEL ŞABLON)"
+                       Foreground="#FFD700"
+                       FontSize="18"
+                       FontWeight="Bold"
+                       Margin="0,0,0,16"/>
 
             <GroupBox Header="TCP Bağlantı (MT5 Köprü)">
                 <Grid>
@@ -58,95 +51,10 @@
                 </Grid>
             </GroupBox>
 
-            <GroupBox Header="Temel İşlem Parametreleri">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="150"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="150"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <Label  Grid.Row="0" Grid.Column="0" Content="Sembol:"/>
-                    <TextBox Grid.Row="0" Grid.Column="1" Text="XAUUSD" IsReadOnly="True"
-                             Background="#2A2A4A" Foreground="#888"/>
-
-                    <Label  Grid.Row="0" Grid.Column="3" Content="Timeframe:"/>
-                    <ComboBox Grid.Row="0" Grid.Column="4"
-                              ItemsSource="{Binding Timeframes}"
-                              SelectedItem="{Binding PrimaryTimeframe}"/>
-
-                    <Label  Grid.Row="2" Grid.Column="0" Content="Lot Modu:"/>
-                    <ComboBox Grid.Row="2" Grid.Column="1"
-                              ItemsSource="{Binding LotModes}"
-                              SelectedItem="{Binding LotMode}"/>
-
-                    <Label  Grid.Row="2" Grid.Column="3" Content="Sabit Lot:"/>
-                    <TextBox Grid.Row="2" Grid.Column="4"
-                             Text="{Binding FixedLotSize, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <Label  Grid.Row="4" Grid.Column="0" Content="Risk % / İşlem:"/>
-                    <TextBox Grid.Row="4" Grid.Column="1"
-                             Text="{Binding RiskPercent, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <Label  Grid.Row="4" Grid.Column="3" Content="Max Açık Pos:"/>
-                    <TextBox Grid.Row="4" Grid.Column="4"
-                             Text="{Binding MaxOpenPositions, UpdateSourceTrigger=PropertyChanged}"/>
-                </Grid>
-            </GroupBox>
-
-            <GroupBox Header="Risk Yönetimi (Temel)">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="180"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="180"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <Label Grid.Row="0" Grid.Column="0" Content="Günlük Zarar Limiti %:"/>
-                    <TextBox Grid.Row="0" Grid.Column="1"
-                             Text="{Binding DailyLossLimitPct, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Grid.Row="0" Grid.Column="3" Content="Drawdown Limiti %:"/>
-                    <TextBox Grid.Row="0" Grid.Column="4"
-                             Text="{Binding DrawdownLimitPct, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
-                              Content="Breakeven Kullan" IsChecked="{Binding UseBreakeven}"/>
-                    <Label Grid.Row="2" Grid.Column="3" Content="Breakeven Tetik %:"/>
-                    <TextBox Grid.Row="2" Grid.Column="4"
-                             Text="{Binding BreakevenTrigger, UpdateSourceTrigger=PropertyChanged}"/>
-                </Grid>
-            </GroupBox>
-
-            <GroupBox Header="Seans ve Haber Filtresi">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                        <CheckBox Content="Asya Seansı"     IsChecked="{Binding UseAsiaSession}"    Margin="0,0,20,0"/>
-                        <CheckBox Content="Londra Seansı"   IsChecked="{Binding UseLondonSession}"  Margin="0,0,20,0"/>
-                        <CheckBox Content="New York Seansı" IsChecked="{Binding UseNewYorkSession}"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal">
-                        <CheckBox Content="Haber Filtresi Aktif" IsChecked="{Binding UseNewsFilter}" VerticalAlignment="Center"/>
-                        <Label Content="±" Foreground="#888" Margin="15,0,5,0"/>
-                        <TextBox Text="{Binding NewsFilterMinutes, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
-                        <Label Content="dakika" Foreground="#888"/>
-                    </StackPanel>
-                </StackPanel>
+            <GroupBox Header="Durum">
+                <TextBlock Text="İndikatör, strateji ve gelişmiş risk ayarları temizlendi.\nBu ekran artık sadece bağlantı için ana iskelet ayarları içerir."
+                           Foreground="#DDDDDD"
+                           TextWrapping="Wrap"/>
             </GroupBox>
 
             <Button Content="💾  AYARLARI KAYDET VE UYGULA"

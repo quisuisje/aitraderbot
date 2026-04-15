@@ -159,38 +159,8 @@ public partial class MainViewModel : BaseViewModel
                     ActiveSignals.Add(s);
             });
 
-            if (!signal.IsValid || signal.Direction == SignalDirection.None) return;
-            if (!_risk.IsTradingAllowed) return;
-            if (!_session.IsTradingAllowed(Settings.CurrentSettings)) return;
-            if (_news.IsNewsTime(Settings.CurrentSettings)) return;
-            if (!_risk.CanOpenPosition(new AccountInfo { Balance = Balance, Equity = Equity,
-                    Margin = Margin, FreeMargin = FreeMargin },
-                    Settings.CurrentSettings, OpenPositionCount)) return;
-
-            // Send trade command
-            var s2 = Settings.CurrentSettings;
-            var (sl, tp) = (signal.SuggestedSL, signal.SuggestedTP);
-            var price    = CurrentPrice;
-            string comment = $"GSB|{signal.ActiveCount}sig|{signal.StrengthPercent:F0}%";
-
-            if (signal.Direction == SignalDirection.Buy)
-            {
-                double actualSL = price - sl;
-                double actualTP = price + tp;
-                await _tcp.SendBuyAsync(signal.SuggestedLot > 0 ? signal.SuggestedLot : s2.FixedLotSize,
-                                        actualSL, actualTP, comment);
-                Logs.Add(LogLevel.Trade,
-                    $"BUY emri gönderildi @ {price:F2} | SL:{actualSL:F2} TP:{actualTP:F2}", "Strategy");
-            }
-            else
-            {
-                double actualSL = price + sl;
-                double actualTP = price - tp;
-                await _tcp.SendSellAsync(signal.SuggestedLot > 0 ? signal.SuggestedLot : s2.FixedLotSize,
-                                         actualSL, actualTP, comment);
-                Logs.Add(LogLevel.Trade,
-                    $"SELL emri gönderildi @ {price:F2} | SL:{actualSL:F2} TP:{actualTP:F2}", "Strategy");
-            }
+            // Template mode: automatic order execution is intentionally disabled.
+            await Task.CompletedTask;
         });
     }
 
@@ -219,25 +189,7 @@ public partial class MainViewModel : BaseViewModel
             foreach (var p in positions) Positions.Add(p);
             OpenPositionCount = positions.Count;
 
-            // Breakeven check
-            if (Settings.CurrentSettings.UseBreakeven)
-            {
-                foreach (var pos in positions.Where(p => !p.BreakevenSet))
-                {
-                    var priceDiff = pos.Direction == TradeDirection.Buy
-                        ? pos.CurrentPrice - pos.OpenPrice
-                        : pos.OpenPrice - pos.CurrentPrice;
-                    var tpDiff = pos.Direction == TradeDirection.Buy
-                        ? pos.TakeProfit - pos.OpenPrice
-                        : pos.OpenPrice - pos.TakeProfit;
-
-                    if (tpDiff > 0 && priceDiff / tpDiff >= Settings.CurrentSettings.BreakevenTriggerPct / 100)
-                    {
-                        _ = _tcp.SendModifyAsync(pos.Ticket, pos.OpenPrice, pos.TakeProfit);
-                        Logs.Add(LogLevel.Trade, $"Breakeven set: Ticket #{pos.Ticket}", "Risk");
-                    }
-                }
-            }
+            // Template mode: trade management automation intentionally disabled.
         });
     }
 
@@ -255,7 +207,7 @@ public partial class MainViewModel : BaseViewModel
         _strategy.Reinitialize(Settings.CurrentSettings);
         BotState     = BotState.Running;
         BotStateText = "ÇALIŞIYOR";
-        Logs.Add(LogLevel.Info, "Bot başlatıldı — GOLD scalping aktif", "Bot");
+        Logs.Add(LogLevel.Info, "Bot başlatıldı — şablon mod aktif (otomatik strateji kapalı)", "Bot");
     }
 
     [RelayCommand]
@@ -297,7 +249,8 @@ public partial class MainViewModel : BaseViewModel
     [RelayCommand]
     private void SaveSettings()
     {
-        _config.Save(Settings.CurrentSettings);
+        var updated = Settings.BuildSettings();
+        _config.Save(updated);
         _strategy.Reinitialize(Settings.CurrentSettings);
         Logs.Add(LogLevel.Info, "Ayarlar kaydedildi ve uygulandı", "Config");
     }

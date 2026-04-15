@@ -11,8 +11,8 @@ public class SessionFilter
     private static readonly TimeSpan AsiaClose   = TimeSpan.FromHours(9);
     private static readonly TimeSpan LondonOpen  = TimeSpan.FromHours(8);
     private static readonly TimeSpan LondonClose = TimeSpan.FromHours(17);
-    private static readonly TimeSpan NYOpen       = TimeSpan.FromHours(13);
-    private static readonly TimeSpan NYClose      = TimeSpan.FromHours(22);
+    private static readonly TimeSpan NYOpen      = TimeSpan.FromHours(13);
+    private static readonly TimeSpan NYClose     = TimeSpan.FromHours(22);
 
     public TradingSession GetCurrentSession()
     {
@@ -31,15 +31,8 @@ public class SessionFilter
 
     public bool IsTradingAllowed(BotSettings settings)
     {
-        var session = GetCurrentSession();
-        return session switch
-        {
-            TradingSession.Asia          => settings.UseAsiaSession,
-            TradingSession.London        => settings.UseLondonSession,
-            TradingSession.NewYork       => settings.UseNewYorkSession,
-            TradingSession.LondonNewYork => settings.UseLondonSession || settings.UseNewYorkSession,
-            _                            => false
-        };
+        // Template mode: session filters removed from settings.
+        return true;
     }
 
     public string GetSessionName()

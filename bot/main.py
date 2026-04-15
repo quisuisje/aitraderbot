@@ -16,7 +16,10 @@ def main() -> None:
     bot = TraderBot(config)
 
     logger.info("Starting bot in dry_run=%s mode.", config.dry_run)
-    bot.run()
+    try:
+        bot.run()
+    except KeyboardInterrupt:
+        logger.info("Shutdown requested by user (KeyboardInterrupt). Exiting cleanly.")
 
 
 if __name__ == "__main__":

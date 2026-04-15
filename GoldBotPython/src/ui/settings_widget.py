@@ -103,7 +103,6 @@ class SettingsWidget(QWidget):
         self.tabs.addTab(self._build_mt5_tab(), "MT5")
         self.tabs.addTab(self._build_trading_tab(), "Trading")
         self.tabs.addTab(self._build_risk_tab(), "Risk")
-        self.tabs.addTab(self._build_filters_tab(), "Filtreler")
         self.tabs.addTab(self._build_web_tab(), "Web")
         root.addWidget(self.tabs)
 
@@ -161,14 +160,6 @@ class SettingsWidget(QWidget):
         form.addRow("Daily Loss Limit %", self.risk_daily_loss_limit_percent)
         return self._wrap_tab(box)
 
-    def _build_filters_tab(self) -> QWidget:
-        box, form = self._make_group("Filtreler")
-        self.filters_night_start = QLineEdit()
-        self.filters_night_end = QLineEdit()
-        form.addRow("Night Start", self.filters_night_start)
-        form.addRow("Night End", self.filters_night_end)
-        return self._wrap_tab(box)
-
     def _build_web_tab(self) -> QWidget:
         box, form = self._make_group("Web")
         self.web_port = self._make_spin(1, 65535)
@@ -195,9 +186,6 @@ class SettingsWidget(QWidget):
         self.risk_max_positions.setValue(int(self._ensure_path("risk", "max_positions", default=1)))
         self.risk_daily_loss_limit_percent.setValue(float(self._ensure_path("risk", "daily_loss_limit_percent", default=3.0)))
 
-        self.filters_night_start.setText(str(self._ensure_path("filters", "night_filter_start", default="23:00")))
-        self.filters_night_end.setText(str(self._ensure_path("filters", "night_filter_end", default="01:00")))
-
         self.web_port.setValue(int(self._ensure_path("web", "port", default=8080)))
         self.web_password.setText(str(self._ensure_path("web", "password", default="")))
 
@@ -206,7 +194,6 @@ class SettingsWidget(QWidget):
         mt5 = self._ensure_section("mt5")
         trading = self._ensure_section("trading")
         risk = self._ensure_section("risk")
-        filters = self._ensure_section("filters")
         web = self._ensure_section("web")
 
         mt5["login"] = int(self.mt5_login.text().strip() or 0)
@@ -221,9 +208,6 @@ class SettingsWidget(QWidget):
 
         risk["max_positions"] = self.risk_max_positions.value()
         risk["daily_loss_limit_percent"] = self.risk_daily_loss_limit_percent.value()
-
-        filters["night_filter_start"] = self.filters_night_start.text().strip() or "23:00"
-        filters["night_filter_end"] = self.filters_night_end.text().strip() or "01:00"
 
         web["port"] = self.web_port.value()
         web["password"] = self.web_password.text()

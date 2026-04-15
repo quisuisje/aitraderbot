@@ -240,19 +240,30 @@ HTML_PAGE = """
     .brand h1 { margin:0; font-size:28px; }
     .brand p { margin:4px 0 0; color:var(--muted); }
     .badge { border:1px solid var(--line); background:#0e1930; padding:8px 12px; border-radius:12px; color:#8fc4ff; font-weight:600; }
-    .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:14px 0; }
+    .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:14px 0; }
     .card { background:rgba(18,31,56,.85); border:1px solid var(--line); border-radius:14px; padding:12px; box-shadow:0 8px 30px rgba(0,0,0,.25); }
     .k { color:var(--muted); font-size:12px; }
     .v { font-size:28px; font-weight:700; }
-    .layout { display:grid; grid-template-columns:2fr 1fr; gap:12px; }
+    .layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(320px,1fr); gap:12px; }
     .panel-title { margin:0 0 10px; font-size:16px; }
     #chart { height:560px; }
-    .settings { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+    .settings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
     input,select { width:100%; padding:9px; border-radius:10px; border:1px solid #34527c; background:#0f1d34; color:#e8f2ff; }
     button { background:linear-gradient(135deg,#2d6fff,#518fff); color:white; border:none; padding:11px 14px; border-radius:10px; font-weight:700; cursor:pointer; }
     table { width:100%; border-collapse:collapse; }
     th,td { border-bottom:1px solid #2a4468; padding:8px; text-align:left; font-size:13px; }
     .muted { color:var(--muted); font-size:12px; }
+    @media (max-width: 1100px) {
+      .grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .layout { grid-template-columns:1fr; }
+      .settings { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      #chart { height:460px; }
+    }
+    @media (max-width: 680px) {
+      .grid, .settings { grid-template-columns:1fr; }
+      .brand h1 { font-size:22px; }
+      #chart { height:380px; }
+    }
   </style>
 </head>
 <body>
@@ -352,7 +363,11 @@ async function refreshData() {
 
     if (!data.connected) {
       document.getElementById('mConn').innerText = 'BAĞLI DEĞİL';
+      document.getElementById('mRisk').innerText = '-';
+      document.getElementById('mLot').innerText = '-';
+      document.getElementById('mPos').innerText = '-';
       document.getElementById('summary').textContent = data.error || 'MT5 bağlantı hatası';
+      Plotly.purge('chart');
       return;
     }
 
@@ -376,7 +391,12 @@ async function refreshData() {
     ).join('');
     document.querySelector('#posTable tbody').innerHTML = rows || '<tr><td colspan="7">Pozisyon yok</td></tr>';
 
-    const candles = [...data.chart].reverse();
+    const candles = [...(data.chart || [])].reverse();
+    if (candles.length === 0) {
+      document.getElementById('summary').textContent += '\n\nUyarı: Grafik verisi alınamadı.';
+      Plotly.purge('chart');
+      return;
+    }
     const x = candles.map(c => new Date(c.time * 1000));
     const open = candles.map(c => c.open);
     const high = candles.map(c => c.high);
@@ -387,8 +407,10 @@ async function refreshData() {
     const ema = computeEMA(close, emaPeriod);
 
     const hhLookback = Number(s.structure_lookback || 20);
-    const hh = Math.max(...high.slice(-hhLookback));
-    const ll = Math.min(...low.slice(-hhLookback));
+    const rangeHigh = high.slice(-hhLookback);
+    const rangeLow = low.slice(-hhLookback);
+    const hh = rangeHigh.length ? Math.max(...rangeHigh) : null;
+    const ll = rangeLow.length ? Math.min(...rangeLow) : null;
 
     Plotly.react('chart', [
       {type:'candlestick', x, open, high, low, close, name:'Price'},
@@ -399,8 +421,8 @@ async function refreshData() {
       plot_bgcolor:'rgba(0,0,0,0)',
       margin:{l:25,r:20,t:20,b:30},
       shapes:[
-        {type:'line', xref:'paper', x0:0, x1:1, y0:hh, y1:hh, line:{color:'#2ecc71', dash:'dash'}},
-        {type:'line', xref:'paper', x0:0, x1:1, y0:ll, y1:ll, line:{color:'#e74c3c', dash:'dash'}}
+        ...(hh === null ? [] : [{type:'line', xref:'paper', x0:0, x1:1, y0:hh, y1:hh, line:{color:'#2ecc71', dash:'dash'}}]),
+        ...(ll === null ? [] : [{type:'line', xref:'paper', x0:0, x1:1, y0:ll, y1:ll, line:{color:'#e74c3c', dash:'dash'}}])
       ]
     }, {responsive:true});
   } catch (err) {

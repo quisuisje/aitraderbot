@@ -17,55 +17,14 @@
   "strategy": {
     "enabled": false,
     "template_mode": true,
-    "timeframe": "M5",
-    "strategy_interval_seconds": 5,
-    "cooldown_seconds": 0
+    "strategy_interval_seconds": 5
   },
   "risk": {
     "max_positions": 1,
     "daily_loss_limit_enabled": true,
-    "daily_loss_limit_percent": 3.0,
-    "trailing_stop_enabled": true,
-    "trailing_stop_atr_multiplier": 1.0,
-    "breakeven_enabled": true,
-    "breakeven_trigger_percent": 50.0,
-    "partial_close_enabled": true,
-    "partial_close_percent": 50.0,
-    "partial_close_trigger_percent": 50.0,
-    "partial_tp_levels": [
-      33,
-      33,
-      34
-    ],
-    "pyramiding_enabled": true,
-    "pyramiding_max_additions": 2,
-    "time_exit_enabled": true,
-    "time_exit_minutes": 10
+    "daily_loss_limit_percent": 3.0
   },
   "filters": {
-    "london_start": "08:00",
-    "london_end": "09:00",
-    "ny_start": "13:00",
-    "ny_end": "14:00",
-    "asia_start": "00:00",
-    "asia_end": "08:00",
-    "london_ny_session_start": "15:30",
-    "london_ny_session_end": "19:00",
-    "session_boost_enabled": true,
-    "session_boost_multiplier": 1.5,
-    "news_filter_enabled": false,
-    "news_filter_minutes_before": 30,
-    "news_filter_minutes_after": 15,
-    "news_times": [],
-    "session_filter_enabled": true,
-    "london_filter_enabled": true,
-    "london_opening_time": "10:00",
-    "newyork_filter_enabled": true,
-    "newyork_opening_time": "16:30",
-    "news_session_filter_enabled": true,
-    "news_session_time": "15:30",
-    "session_filter_minutes": 15,
-    "night_filter_enabled": true,
     "night_filter_start": "23:00",
     "night_filter_end": "01:00"
   },

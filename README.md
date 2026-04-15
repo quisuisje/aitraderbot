@@ -192,6 +192,34 @@ Dashboard içinde:
 - Hesap login bilgileri `.env` içinde tutulmalı; repo içine yazılmamalı.
 - Botu servis olarak koşturmak için (ileride) NSSM / Task Scheduler / PM2 benzeri çözümler eklenebilir.
 
+## Desktop GUI (EXE Kontrol Merkezi)
+
+Botun tamamı **tek pencereden** kontrol edilebilen modern bir masaüstü uygulama ile gelir.
+
+```bash
+python run_gui.py
+```
+
+### Özellikler
+- **Tek pencere kontrolü**: Bot, Web UI ve Streamlit dashboard'ı aynı arayüzden başlat/durdur
+- **Canlı status göstergesi**: LED + Süreç PID + Mod (Dry Run / Canlı) + Sembol
+- **Dashboard sekmesi**: Süreç durumu, hızlı bakış, mevcut `.env` özeti
+- **Ayarlar sekmesi**: 25+ ayarın tamamını 7 bölüme ayrılmış arayüzden düzenle → tek tıkla `.env` kaydet
+- **Loglar sekmesi**: Alt süreçlerin (bot + web) canlı çıktısı — renkli log, otomatik kaydırma, dosyaya kaydet
+- **Acil Durdur**: Tüm süreçleri tek butonla güvenli kapat
+- **Tarayıcıda Aç**: Flask Web UI'yi varsayılan tarayıcıda aç
+- **.env yöneticisi**: Yükle / Kaydet / Varsayılanlara Sıfırla
+
+### Çalıştırma Modları (run_gui.py)
+
+```bash
+python run_gui.py                   # GUI kontrol merkezi (varsayılan)
+python run_gui.py --mode bot        # Sadece trading bot (headless)
+python run_gui.py --mode web        # Sadece Flask web arayüzü
+python run_gui.py --mode dashboard  # Streamlit dashboard
+python run_gui.py --mode all        # Bot + Web + Dashboard (launcher)
+```
+
 ## EXE Oluşturma (Windows)
 
 Tek dosya EXE üretmek için:
@@ -201,9 +229,20 @@ python build_exe.py
 ```
 
 Çıktı:
-- `dist/TraderBotSuite.exe`
+- `dist/AITraderBot.exe`  (Windows)
+- `dist/AITraderBot`       (Linux)
 
-Bu EXE, `python -m bot.launcher --mode all` ile aynı davranışı sağlar.
+**Kullanım:**
+```bash
+AITraderBot.exe                 # GUI kontrol merkezi
+AITraderBot.exe --mode bot      # Sadece bot (headless)
+AITraderBot.exe --mode web      # Sadece web UI
+AITraderBot.exe --mode all      # Bot + Web + Dashboard
+```
+
+EXE içinde bot, Flask web arayüzü ve masaüstü GUI birlikte paketlenir. GUI penceresinden `Bot Başlat` / `Web UI Başlat` butonlarına basıldığında, EXE kendisini uygun `--mode` argümanıyla alt süreç olarak başlatır.
+
+`.env` dosyası EXE ile **aynı klasörde** aranır — EXE'yi taşıdığınızda `.env` dosyasını da yanına kopyalamayı unutmayın.
 
 ## Sorumluluk Reddi
 

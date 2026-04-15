@@ -40,9 +40,8 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="16">
 
-            <TextBlock Text="BOT AYARLARI" Foreground="#FFD700" FontSize="18" FontWeight="Bold" Margin="0,0,0,16"/>
+            <TextBlock Text="BOT AYARLARI (ŞABLON MOD)" Foreground="#FFD700" FontSize="18" FontWeight="Bold" Margin="0,0,0,16"/>
 
-            <!-- BAĞLANTI -->
             <GroupBox Header="TCP Bağlantı (MT5 Köprü)">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -59,8 +58,7 @@
                 </Grid>
             </GroupBox>
 
-            <!-- SEMBOL + TIMEFRAME -->
-            <GroupBox Header="İşlem Parametreleri">
+            <GroupBox Header="Temel İşlem Parametreleri">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="150"/>
@@ -105,73 +103,7 @@
                 </Grid>
             </GroupBox>
 
-            <!-- İNDİKATÖRLER -->
-            <GroupBox Header="İndikatör Parametreleri">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="160"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="30"/>
-                        <ColumnDefinition Width="160"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <Label Grid.Row="0" Grid.Column="0" Content="BB Periyot:"/>
-                    <TextBox Grid.Row="0" Grid.Column="1"
-                             Text="{Binding BollingerPeriod, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Grid.Row="0" Grid.Column="3" Content="BB Sapma:"/>
-                    <TextBox Grid.Row="0" Grid.Column="4"
-                             Text="{Binding BollingerDeviation, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <Label Grid.Row="2" Grid.Column="0" Content="RSI Periyot:"/>
-                    <TextBox Grid.Row="2" Grid.Column="1"
-                             Text="{Binding RsiPeriod, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Grid.Row="2" Grid.Column="3" Content="RSI OB / OS:"/>
-                    <StackPanel Grid.Row="2" Grid.Column="4" Orientation="Horizontal">
-                        <TextBox Text="{Binding RsiOverbought, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
-                        <Label Content=" / " Foreground="#888"/>
-                        <TextBox Text="{Binding RsiOversold, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
-                    </StackPanel>
-
-                    <Label Grid.Row="4" Grid.Column="0" Content="EMA Periyotlar:"/>
-                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal">
-                        <TextBox Text="{Binding Ema9Period, UpdateSourceTrigger=PropertyChanged}" Width="40"/>
-                        <Label Content=" / " Foreground="#888"/>
-                        <TextBox Text="{Binding Ema21Period, UpdateSourceTrigger=PropertyChanged}" Width="40"/>
-                        <Label Content=" / " Foreground="#888"/>
-                        <TextBox Text="{Binding Ema50Period, UpdateSourceTrigger=PropertyChanged}" Width="40"/>
-                    </StackPanel>
-
-                    <Label Grid.Row="4" Grid.Column="3" Content="ATR Periyot:"/>
-                    <TextBox Grid.Row="4" Grid.Column="4"
-                             Text="{Binding AtrPeriod, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <Label Grid.Row="6" Grid.Column="0" Content="ATR SL Çarpanı:"/>
-                    <TextBox Grid.Row="6" Grid.Column="1"
-                             Text="{Binding AtrSLMultiplier, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Grid.Row="6" Grid.Column="3" Content="ATR TP Çarpanı:"/>
-                    <TextBox Grid.Row="6" Grid.Column="4"
-                             Text="{Binding AtrTPMultiplier, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <Label Grid.Row="8" Grid.Column="0" Content="Min Sinyal Sayısı:"/>
-                    <TextBox Grid.Row="8" Grid.Column="1"
-                             Text="{Binding MinSignalCount, UpdateSourceTrigger=PropertyChanged}"/>
-                </Grid>
-            </GroupBox>
-
-            <!-- RİSK YÖNETİMİ -->
-            <GroupBox Header="Risk Yönetimi">
+            <GroupBox Header="Risk Yönetimi (Temel)">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="180"/>
@@ -181,10 +113,6 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="8"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="8"/>
                         <RowDefinition Height="Auto"/>
@@ -197,28 +125,14 @@
                     <TextBox Grid.Row="0" Grid.Column="4"
                              Text="{Binding DrawdownLimitPct, UpdateSourceTrigger=PropertyChanged}"/>
 
-                    <Label Grid.Row="2" Grid.Column="0" Content="Min SL (pip):"/>
-                    <TextBox Grid.Row="2" Grid.Column="1"
-                             Text="{Binding MinSLPips, UpdateSourceTrigger=PropertyChanged}"/>
-                    <Label Grid.Row="2" Grid.Column="3" Content="Max SL (pip):"/>
-                    <TextBox Grid.Row="2" Grid.Column="4"
-                             Text="{Binding MaxSLPips, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <CheckBox Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2"
+                    <CheckBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
                               Content="Breakeven Kullan" IsChecked="{Binding UseBreakeven}"/>
-                    <Label Grid.Row="4" Grid.Column="3" Content="Breakeven Tetik %:"/>
-                    <TextBox Grid.Row="4" Grid.Column="4"
+                    <Label Grid.Row="2" Grid.Column="3" Content="Breakeven Tetik %:"/>
+                    <TextBox Grid.Row="2" Grid.Column="4"
                              Text="{Binding BreakevenTrigger, UpdateSourceTrigger=PropertyChanged}"/>
-
-                    <CheckBox Grid.Row="6" Grid.Column="0" Content="Trailing Stop" IsChecked="{Binding UseTrailingStop}"/>
-                    <CheckBox Grid.Row="6" Grid.Column="1" Content="Kısmi Kapatma" IsChecked="{Binding UsePartialClose}" Margin="10,0,0,0"/>
-                    <Label Grid.Row="6" Grid.Column="3" Content="Kısmi Kapatma %:"/>
-                    <TextBox Grid.Row="6" Grid.Column="4"
-                             Text="{Binding PartialClosePct, UpdateSourceTrigger=PropertyChanged}"/>
                 </Grid>
             </GroupBox>
 
-            <!-- SEANS + HABER FİLTRESİ -->
             <GroupBox Header="Seans ve Haber Filtresi">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
@@ -229,14 +143,12 @@
                     <StackPanel Orientation="Horizontal">
                         <CheckBox Content="Haber Filtresi Aktif" IsChecked="{Binding UseNewsFilter}" VerticalAlignment="Center"/>
                         <Label Content="±" Foreground="#888" Margin="15,0,5,0"/>
-                        <TextBox Text="{Binding NewsFilterMinutes, UpdateSourceTrigger=PropertyChanged}"
-                                 Width="50"/>
+                        <TextBox Text="{Binding NewsFilterMinutes, UpdateSourceTrigger=PropertyChanged}" Width="50"/>
                         <Label Content="dakika" Foreground="#888"/>
                     </StackPanel>
                 </StackPanel>
             </GroupBox>
 
-            <!-- KAYDET BUTONU -->
             <Button Content="💾  AYARLARI KAYDET VE UYGULA"
                     Command="{Binding DataContext.SaveSettingsCommand,
                               RelativeSource={RelativeSource AncestorType=Window}}"

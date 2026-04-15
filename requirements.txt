@@ -6,3 +6,4 @@ pandas==2.2.3
 plotly==5.24.1
 streamlit==1.39.0
 Flask==3.0.3
+pyinstaller==6.13.0

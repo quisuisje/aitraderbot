@@ -73,7 +73,31 @@ Zaman bazlı işlem yönetimi ayarları:
 - `TIMED_MAX_MINUTES` (varsayılan: `5`)
 - `TIMED_TP_RATIO` (varsayılan: `0.10`, yani TP'nin %10 seviyesi)
 
-## Çalıştırma
+## Tek Komutla Çalıştırma (Bot + 2 Arayüz)
+
+Tüm bileşenleri (trading bot + Flask Web UI + Streamlit dashboard) tek komutla başlatmak için:
+
+```bash
+python -m bot.launcher --mode all
+```
+
+Opsiyonlar:
+
+```bash
+# Sadece trading bot
+python -m bot.launcher --mode bot
+
+# Sadece Flask Web UI
+python -m bot.launcher --mode web
+
+# Sadece Streamlit dashboard
+python -m bot.launcher --mode dashboard
+
+# Web UI'yi otomatik tarayıcıda aç
+python -m bot.launcher --mode all --open-browser
+```
+
+## Çalıştırma (Tekil)
 
 ```bash
 python -m bot.main
@@ -167,6 +191,19 @@ Dashboard içinde:
 - `MT5_TERMINAL_PATH` terminal `terminal64.exe` yoluna işaret etmeli.
 - Hesap login bilgileri `.env` içinde tutulmalı; repo içine yazılmamalı.
 - Botu servis olarak koşturmak için (ileride) NSSM / Task Scheduler / PM2 benzeri çözümler eklenebilir.
+
+## EXE Oluşturma (Windows)
+
+Tek dosya EXE üretmek için:
+
+```bash
+python build_exe.py
+```
+
+Çıktı:
+- `dist/TraderBotSuite.exe`
+
+Bu EXE, `python -m bot.launcher --mode all` ile aynı davranışı sağlar.
 
 ## Sorumluluk Reddi
 

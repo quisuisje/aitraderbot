@@ -1018,22 +1018,6 @@
       </div>
 
       <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Trendbox Strateji Bölümü <span class="chev">▾</span></button>
-        <div class="settings-card-body">
-          <div class="settings-grid">
-            <div class="field"><label>ema_period (EMA34)</label><input type="number" id="cfg-tb-ema_period" step="1"></div>
-            <div class="field"><label>atr_period</label><input type="number" id="cfg-tb-atr_period" step="1"></div>
-            <div class="field"><label>atr_mult (kanal çarpanı)</label><input type="number" id="cfg-tb-atr_mult" step="0.1"></div>
-            <div class="field"><label>rsi_period</label><input type="number" id="cfg-tb-rsi_period" step="1"></div>
-            <div class="field"><label>min_score (güven eşiği %)</label><input type="number" id="cfg-min_score" step="0.1"></div>
-            <div class="field"><label>rr_ratio (TP/SL)</label><input type="number" id="cfg-rr_ratio" step="0.1"></div>
-            <div class="field"><label>atr_sl_multiplier</label><input type="number" id="cfg-atr_sl_multiplier" step="0.1"></div>
-            <div class="field"><label>cooldown_seconds</label><input type="number" id="cfg-cooldown_seconds" step="1"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-card" data-section>
         <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Risk Bölümü <span class="chev">▾</span></button>
         <div class="settings-card-body">
           <div class="settings-grid">
@@ -1043,50 +1027,6 @@
             <div class="field"><label>max_positions</label><input type="number" id="cfg-max_positions" step="1"></div>
             <div class="field"><label>max_lot</label><input type="number" id="cfg-max_lot" step="0.01"></div>
             <div class="field"><label>daily_loss_limit_percent</label><input type="number" id="cfg-daily_loss_limit_percent" step="0.1"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Filtreler Bölümü <span class="chev">▾</span></button>
-        <div class="settings-card-body">
-          <div class="settings-grid">
-            <div class="field"><div class="inline-row"><label>max_spread_points</label><label class="switch"><input type="checkbox" id="cfg-max_spread_points-enabled"><span class="slider"></span></label></div><input type="number" id="cfg-max_spread_points" step="1" style="margin-top:8px"></div>
-            <div class="field"><div class="inline-row"><label>volatility_filter</label><label class="switch"><input type="checkbox" id="cfg-volatility_filter_enabled"><span class="slider"></span></label></div></div>
-            <div class="field"><label>atr_max_multiplier</label><input type="number" id="cfg-atr_max_multiplier" step="0.1"></div>
-            <div class="field"><label>atr_min_multiplier</label><input type="number" id="cfg-atr_min_multiplier" step="0.1"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Seans Bölümü <span class="chev">▾</span></button>
-        <div class="settings-card-body">
-          <div class="settings-grid">
-            <div class="field"><div class="inline-row"><label>session_filter</label><label class="switch"><input type="checkbox" id="cfg-session_filter"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>london_filter</label><label class="switch"><input type="checkbox" id="cfg-london_filter"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>newyork_filter</label><label class="switch"><input type="checkbox" id="cfg-newyork_filter"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>news_filter</label><label class="switch"><input type="checkbox" id="cfg-news_filter"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>night_filter</label><label class="switch"><input type="checkbox" id="cfg-night_filter"><span class="slider"></span></label></div></div>
-            <div class="field"><label>night_start</label><input type="text" id="cfg-night_start" placeholder="23:00"></div>
-            <div class="field"><label>night_end</label><input type="text" id="cfg-night_end" placeholder="01:00"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Pozisyon Yönetimi Bölümü <span class="chev">▾</span></button>
-        <div class="settings-card-body">
-          <div class="settings-grid">
-            <div class="field"><div class="inline-row"><label>trailing_stop</label><label class="switch"><input type="checkbox" id="cfg-trailing_stop"><span class="slider"></span></label></div></div>
-            <div class="field"><div class="inline-row"><label>breakeven</label><label class="switch"><input type="checkbox" id="cfg-breakeven"><span class="slider"></span></label></div></div>
-            <div class="field"><label>breakeven_pct</label><input type="number" id="cfg-breakeven_pct" step="0.1"></div>
-            <div class="field"><div class="inline-row"><label>partial_tp</label><label class="switch"><input type="checkbox" id="cfg-partial_tp"><span class="slider"></span></label></div></div>
-            <div class="field"><label>tp1_pct</label><input type="number" id="cfg-tp1_pct" step="0.1"></div>
-            <div class="field"><label>tp2_pct</label><input type="number" id="cfg-tp2_pct" step="0.1"></div>
-            <div class="field"><label>tp3_pct</label><input type="number" id="cfg-tp3_pct" step="0.1"></div>
-            <div class="field"><div class="inline-row"><label>time_exit</label><label class="switch"><input type="checkbox" id="cfg-time_exit"><span class="slider"></span></label></div></div>
-            <div class="field"><label>time_exit_minutes</label><input type="number" id="cfg-time_exit_minutes" step="1"></div>
           </div>
         </div>
       </div>
@@ -2071,44 +2011,11 @@ var CFG_MAP = {
   'cfg-symbol': ['trading', 'symbol'],
   'cfg-magic_number': ['trading', 'magic_number'],
 
-  'cfg-tb-ema_period': ['strategy', 'trendbox', 'ema_period'],
-  'cfg-tb-atr_period': ['strategy', 'trendbox', 'atr_period'],
-  'cfg-tb-atr_mult':   ['strategy', 'trendbox', 'atr_mult'],
-  'cfg-tb-rsi_period': ['strategy', 'trendbox', 'rsi_period'],
-  'cfg-min_score': ['strategy', 'min_score'],
-  'cfg-rr_ratio': ['strategy', 'min_rr'],
-  'cfg-atr_sl_multiplier': ['strategy', 'atr', 'sl_multiplier'],
-  'cfg-cooldown_seconds': ['strategy', 'cooldown_seconds'],
-
   'cfg-fixed_lot': ['trading', 'fixed_lot'],
   'cfg-risk_pct': ['trading', 'risk_percent'],
   'cfg-max_positions': ['risk', 'max_positions'],
   'cfg-max_lot': ['trading', 'max_lot'],
   'cfg-daily_loss_limit_percent': ['risk', 'daily_loss_limit_percent'],
-
-  'cfg-max_spread_points-enabled': ['strategy', 'spread_filter', 'enabled'],
-  'cfg-max_spread_points': ['strategy', 'spread_filter', 'max_spread_points'],
-  'cfg-volatility_filter_enabled': ['strategy', 'volatility_filter', 'enabled'],
-  'cfg-atr_max_multiplier': ['strategy', 'volatility_filter', 'atr_max_multiplier'],
-  'cfg-atr_min_multiplier': ['strategy', 'volatility_filter', 'atr_min_multiplier'],
-
-  'cfg-session_filter': ['filters', 'session_filter_enabled'],
-  'cfg-london_filter': ['filters', 'london_filter_enabled'],
-  'cfg-newyork_filter': ['filters', 'newyork_filter_enabled'],
-  'cfg-news_filter': ['filters', 'news_session_filter_enabled'],
-  'cfg-night_filter': ['filters', 'night_filter_enabled'],
-  'cfg-night_start': ['filters', 'night_filter_start'],
-  'cfg-night_end': ['filters', 'night_filter_end'],
-
-  'cfg-trailing_stop': ['risk', 'trailing_stop_enabled'],
-  'cfg-breakeven': ['risk', 'breakeven_enabled'],
-  'cfg-breakeven_pct': ['risk', 'breakeven_trigger_percent'],
-  'cfg-partial_tp': ['risk', 'partial_close_enabled'],
-  'cfg-tp1_pct': ['risk', 'partial_tp_levels', 0],
-  'cfg-tp2_pct': ['risk', 'partial_tp_levels', 1],
-  'cfg-tp3_pct': ['risk', 'partial_tp_levels', 2],
-  'cfg-time_exit': ['risk', 'time_exit_enabled'],
-  'cfg-time_exit_minutes': ['risk', 'time_exit_minutes'],
 
   'cfg-port': ['web', 'port'],
   'cfg-web_password': ['web', 'password']

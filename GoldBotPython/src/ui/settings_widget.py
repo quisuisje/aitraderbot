@@ -1,13 +1,12 @@
-"""Settings widget for GoldBotPython."""
+"""Settings widget for GoldBotPython (template skeleton mode)."""
 from __future__ import annotations
 
 import json
 import os
 from typing import Any, Dict
 
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QTimer, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox,
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
@@ -62,6 +61,11 @@ class SettingsWidget(QWidget):
             node[leaf] = default
         return node[leaf]
 
+    def _ensure_section(self, key: str) -> Dict[str, Any]:
+        if key not in self._config or not isinstance(self._config[key], dict):
+            self._config[key] = {}
+        return self._config[key]
+
     def _make_spin(self, minv: int, maxv: int, step: int = 1) -> QSpinBox:
         w = QSpinBox()
         w.setRange(minv, maxv)
@@ -97,10 +101,9 @@ class SettingsWidget(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_mt5_tab(), "MT5")
-        self.tabs.addTab(self._build_strategy_tab(), "Strateji")
+        self.tabs.addTab(self._build_trading_tab(), "Trading")
         self.tabs.addTab(self._build_risk_tab(), "Risk")
         self.tabs.addTab(self._build_filters_tab(), "Filtreler")
-        self.tabs.addTab(self._build_position_tab(), "Pozisyon Yönetimi")
         self.tabs.addTab(self._build_web_tab(), "Web")
         root.addWidget(self.tabs)
 
@@ -118,141 +121,60 @@ class SettingsWidget(QWidget):
 
     def _build_mt5_tab(self) -> QWidget:
         box, form = self._make_group("MT5 Ayarları")
-
         self.mt5_login = QLineEdit()
         self.mt5_server = QLineEdit()
+        form.addRow("Login", self.mt5_login)
+        form.addRow("Server", self.mt5_server)
+        return self._wrap_tab(box)
+
+    def _build_trading_tab(self) -> QWidget:
+        box, form = self._make_group("Temel Trading")
         self.mt5_symbol = QLineEdit()
         self.mt5_magic = self._make_spin(1, 999999999)
 
-        form.addRow("Login", self.mt5_login)
-        form.addRow("Server", self.mt5_server)
-        form.addRow("Symbol", self.mt5_symbol)
-        form.addRow("Magic Number", self.mt5_magic)
-
-        return self._wrap_tab(box)
-
-    def _build_strategy_tab(self) -> QWidget:
-        box, form = self._make_group("Dominant Strategy - TRENDBOX")
-
-        # Trendbox parametreleri
-        self.tb_ema_period  = self._make_spin(1, 500)
-        self.tb_atr_period  = self._make_spin(1, 500)
-        self.tb_atr_mult    = self._make_dspin(0.1, 20.0, 0.1)
-        self.tb_rsi_period  = self._make_spin(1, 200)
-
-        # SL / TP / Genel
-        self.strategy_min_score         = self._make_dspin(0.0, 100.0, 0.1)
-        self.strategy_rr_ratio          = self._make_dspin(0.1, 20.0, 0.1)
-        self.strategy_atr_sl_multiplier = self._make_dspin(0.1, 20.0, 0.1)
-        self.strategy_sl_lookback       = self._make_spin(1, 500)
-        self.strategy_cooldown_seconds  = self._make_spin(0, 86400)
-
-        form.addRow("── TRENDBOX Parametreleri ──", QLabel(""))
-        form.addRow("EMA Period",        self.tb_ema_period)
-        form.addRow("ATR Period",        self.tb_atr_period)
-        form.addRow("ATR Multiplier",    self.tb_atr_mult)
-        form.addRow("RSI Period",        self.tb_rsi_period)
-        form.addRow("── SL / TP ──",    QLabel(""))
-        form.addRow("Min Güven (%)",     self.strategy_min_score)
-        form.addRow("RR Oranı",          self.strategy_rr_ratio)
-        form.addRow("ATR SL Çarpanı",    self.strategy_atr_sl_multiplier)
-        form.addRow("SL Lookback",       self.strategy_sl_lookback)
-        form.addRow("Cooldown (saniye)", self.strategy_cooldown_seconds)
-
-        return self._wrap_tab(box)
-
-    def _build_risk_tab(self) -> QWidget:
-        box, form = self._make_group("Risk")
-
-        self.risk_lot_fixed = QRadioButton("Fixed")
-        self.risk_lot_risk = QRadioButton("Risk")
+        self.trading_lot_fixed = QRadioButton("Fixed")
+        self.trading_lot_risk = QRadioButton("Risk")
         lot_row = QWidget()
         lot_lay = QHBoxLayout(lot_row)
         lot_lay.setContentsMargins(0, 0, 0, 0)
-        lot_lay.addWidget(self.risk_lot_fixed)
-        lot_lay.addWidget(self.risk_lot_risk)
+        lot_lay.addWidget(self.trading_lot_fixed)
+        lot_lay.addWidget(self.trading_lot_risk)
         lot_lay.addStretch()
 
-        self.risk_fixed_lot = self._make_dspin(0.01, 100.0, 0.01, 2)
-        self.risk_pct = self._make_dspin(0.01, 100.0, 0.1)
-        self.risk_max_positions = self._make_spin(1, 100)
-        self.risk_max_lot = self._make_dspin(0.01, 100.0, 0.01, 2)
-        self.risk_daily_loss_limit_percent = self._make_dspin(0.1, 100.0, 0.1)
+        self.trading_fixed_lot = self._make_dspin(0.01, 100.0, 0.01, 2)
+        self.trading_risk_pct = self._make_dspin(0.01, 100.0, 0.1)
+        self.trading_max_lot = self._make_dspin(0.01, 100.0, 0.01, 2)
 
+        form.addRow("Symbol", self.mt5_symbol)
+        form.addRow("Magic Number", self.mt5_magic)
         form.addRow("Lot Mode", lot_row)
-        form.addRow("Fixed Lot", self.risk_fixed_lot)
-        form.addRow("Risk %", self.risk_pct)
-        form.addRow("Max Positions", self.risk_max_positions)
-        form.addRow("Max Lot", self.risk_max_lot)
-        form.addRow("Daily Loss Limit %", self.risk_daily_loss_limit_percent)
+        form.addRow("Fixed Lot", self.trading_fixed_lot)
+        form.addRow("Risk %", self.trading_risk_pct)
+        form.addRow("Max Lot", self.trading_max_lot)
+        return self._wrap_tab(box)
 
+    def _build_risk_tab(self) -> QWidget:
+        box, form = self._make_group("Temel Risk")
+        self.risk_max_positions = self._make_spin(1, 100)
+        self.risk_daily_loss_limit_percent = self._make_dspin(0.1, 100.0, 0.1)
+        form.addRow("Max Positions", self.risk_max_positions)
+        form.addRow("Daily Loss Limit %", self.risk_daily_loss_limit_percent)
         return self._wrap_tab(box)
 
     def _build_filters_tab(self) -> QWidget:
         box, form = self._make_group("Filtreler")
-
-        self.filters_max_spread_enabled = QCheckBox("Max Spread Filter Enabled")
-        self.filters_max_spread_points = self._make_spin(0, 10000)
-        self.filters_volatility_filter = QCheckBox("Volatility Filter")
-        self.filters_atr_max_multiplier = self._make_dspin(0.1, 100.0, 0.1)
-        self.filters_atr_min_multiplier = self._make_dspin(0.0, 100.0, 0.1)
-        self.filters_session_filter = QCheckBox("Session Filter")
-        self.filters_london_filter = QCheckBox("London Filter")
-        self.filters_newyork_filter = QCheckBox("New York Filter")
-        self.filters_news_filter = QCheckBox("News Filter")
-        self.filters_night_filter = QCheckBox("Night Filter")
         self.filters_night_start = QLineEdit()
         self.filters_night_end = QLineEdit()
-
-        form.addRow("Max Spread", self.filters_max_spread_points)
-        form.addRow("Max Spread Filter", self.filters_max_spread_enabled)
-        form.addRow("Volatility Filter", self.filters_volatility_filter)
-        form.addRow("ATR Max Multiplier", self.filters_atr_max_multiplier)
-        form.addRow("ATR Min Multiplier", self.filters_atr_min_multiplier)
-        form.addRow("Session Filter", self.filters_session_filter)
-        form.addRow("London", self.filters_london_filter)
-        form.addRow("New York", self.filters_newyork_filter)
-        form.addRow("News", self.filters_news_filter)
-        form.addRow("Night", self.filters_night_filter)
         form.addRow("Night Start", self.filters_night_start)
         form.addRow("Night End", self.filters_night_end)
-
-        return self._wrap_tab(box)
-
-    def _build_position_tab(self) -> QWidget:
-        box, form = self._make_group("Pozisyon Yönetimi")
-
-        self.pos_trailing_stop = QCheckBox("Trailing Stop")
-        self.pos_breakeven = QCheckBox("Breakeven")
-        self.pos_breakeven_pct = self._make_dspin(0.1, 100.0, 0.1)
-        self.pos_partial_tp = QCheckBox("Partial TP")
-        self.pos_tp1 = self._make_spin(1, 100)
-        self.pos_tp2 = self._make_spin(1, 100)
-        self.pos_tp3 = self._make_spin(1, 100)
-        self.pos_time_exit = QCheckBox("Time Exit")
-        self.pos_time_exit_minutes = self._make_spin(1, 100000)
-
-        form.addRow("Trailing Stop", self.pos_trailing_stop)
-        form.addRow("Breakeven", self.pos_breakeven)
-        form.addRow("Breakeven %", self.pos_breakeven_pct)
-        form.addRow("Partial TP", self.pos_partial_tp)
-        form.addRow("TP1 %", self.pos_tp1)
-        form.addRow("TP2 %", self.pos_tp2)
-        form.addRow("TP3 %", self.pos_tp3)
-        form.addRow("Time Exit", self.pos_time_exit)
-        form.addRow("Time Exit Minutes", self.pos_time_exit_minutes)
-
         return self._wrap_tab(box)
 
     def _build_web_tab(self) -> QWidget:
         box, form = self._make_group("Web")
-
         self.web_port = self._make_spin(1, 65535)
         self.web_password = QLineEdit()
-
         form.addRow("Port", self.web_port)
         form.addRow("Password", self.web_password)
-
         return self._wrap_tab(box)
 
     def _load_to_form(self) -> None:
@@ -261,113 +183,50 @@ class SettingsWidget(QWidget):
         self.mt5_symbol.setText(str(self._ensure_path("trading", "symbol", default="GOLD")))
         self.mt5_magic.setValue(int(self._ensure_path("trading", "magic_number", default=20240101)))
 
-        # Trendbox parametreleri
-        self.tb_ema_period.setValue(int(self._ensure_path("strategy", "trendbox", "ema_period", default=34)))
-        self.tb_atr_period.setValue(int(self._ensure_path("strategy", "trendbox", "atr_period", default=14)))
-        self.tb_atr_mult.setValue(float(self._ensure_path("strategy", "trendbox", "atr_mult", default=1.6)))
-        self.tb_rsi_period.setValue(int(self._ensure_path("strategy", "trendbox", "rsi_period", default=14)))
-        self.strategy_min_score.setValue(float(self._ensure_path("strategy", "min_score", default=33.0)))
-        self.strategy_rr_ratio.setValue(float(self._ensure_path("strategy", "min_rr", default=2.0)))
-        self.strategy_atr_sl_multiplier.setValue(float(self._ensure_path("strategy", "atr", "sl_multiplier", default=2.2)))
-        self.strategy_sl_lookback.setValue(int(self._ensure_path("strategy", "smart_sl", "lookback", default=20)))
-        self.strategy_cooldown_seconds.setValue(int(self._ensure_path("strategy", "cooldown_seconds", default=180)))
-
         lot_mode = str(self._ensure_path("trading", "lot_mode", default="risk")).lower()
         if lot_mode == "fixed":
-            self.risk_lot_fixed.setChecked(True)
+            self.trading_lot_fixed.setChecked(True)
         else:
-            self.risk_lot_risk.setChecked(True)
+            self.trading_lot_risk.setChecked(True)
+        self.trading_fixed_lot.setValue(float(self._ensure_path("trading", "fixed_lot", default=0.01)))
+        self.trading_risk_pct.setValue(float(self._ensure_path("trading", "risk_percent", default=1.0)))
+        self.trading_max_lot.setValue(float(self._ensure_path("trading", "max_lot", default=5.0)))
 
-        self.risk_fixed_lot.setValue(float(self._ensure_path("trading", "fixed_lot", default=0.01)))
-        self.risk_pct.setValue(float(self._ensure_path("trading", "risk_percent", default=1.0)))
         self.risk_max_positions.setValue(int(self._ensure_path("risk", "max_positions", default=1)))
-        self.risk_max_lot.setValue(float(self._ensure_path("trading", "max_lot", default=5.0)))
         self.risk_daily_loss_limit_percent.setValue(float(self._ensure_path("risk", "daily_loss_limit_percent", default=3.0)))
 
-        self.filters_max_spread_points.setValue(int(self._ensure_path("strategy", "spread_filter", "max_spread_points", default=80)))
-        self.filters_max_spread_enabled.setChecked(bool(self._ensure_path("strategy", "spread_filter", "enabled", default=True)))
-        self.filters_volatility_filter.setChecked(bool(self._ensure_path("strategy", "volatility_filter", "enabled", default=True)))
-        self.filters_atr_max_multiplier.setValue(float(self._ensure_path("strategy", "volatility_filter", "atr_max_multiplier", default=2.0)))
-        self.filters_atr_min_multiplier.setValue(float(self._ensure_path("strategy", "volatility_filter", "atr_min_multiplier", default=0.5)))
-        self.filters_session_filter.setChecked(bool(self._ensure_path("filters", "session_filter_enabled", default=True)))
-        self.filters_london_filter.setChecked(bool(self._ensure_path("filters", "london_filter_enabled", default=True)))
-        self.filters_newyork_filter.setChecked(bool(self._ensure_path("filters", "newyork_filter_enabled", default=True)))
-        self.filters_news_filter.setChecked(bool(self._ensure_path("filters", "news_filter_enabled", default=False)))
-        self.filters_night_filter.setChecked(bool(self._ensure_path("filters", "night_filter_enabled", default=True)))
         self.filters_night_start.setText(str(self._ensure_path("filters", "night_filter_start", default="23:00")))
         self.filters_night_end.setText(str(self._ensure_path("filters", "night_filter_end", default="01:00")))
-
-        self.pos_trailing_stop.setChecked(bool(self._ensure_path("risk", "trailing_stop_enabled", default=True)))
-        self.pos_breakeven.setChecked(bool(self._ensure_path("risk", "breakeven_enabled", default=True)))
-        self.pos_breakeven_pct.setValue(float(self._ensure_path("risk", "breakeven_trigger_percent", default=50.0)))
-        self.pos_partial_tp.setChecked(bool(self._ensure_path("risk", "partial_close_enabled", default=True)))
-        tp_levels = self._ensure_path("risk", "partial_tp_levels", default=[33, 33, 34])
-        if not isinstance(tp_levels, list) or len(tp_levels) < 3:
-            tp_levels = [33, 33, 34]
-        self.pos_tp1.setValue(int(tp_levels[0]))
-        self.pos_tp2.setValue(int(tp_levels[1]))
-        self.pos_tp3.setValue(int(tp_levels[2]))
-        self.pos_time_exit.setChecked(bool(self._ensure_path("risk", "time_exit_enabled", default=True)))
-        self.pos_time_exit_minutes.setValue(int(self._ensure_path("risk", "time_exit_minutes", default=10)))
 
         self.web_port.setValue(int(self._ensure_path("web", "port", default=8080)))
         self.web_password.setText(str(self._ensure_path("web", "password", default="")))
 
     def _save(self) -> None:
         cfg = self._config
+        mt5 = self._ensure_section("mt5")
+        trading = self._ensure_section("trading")
+        risk = self._ensure_section("risk")
+        filters = self._ensure_section("filters")
+        web = self._ensure_section("web")
 
-        cfg["mt5"]["login"] = int(self.mt5_login.text().strip() or 0)
-        cfg["mt5"]["server"] = self.mt5_server.text().strip()
-        cfg["trading"]["symbol"] = self.mt5_symbol.text().strip() or "GOLD"
-        cfg["trading"]["magic_number"] = self.mt5_magic.value()
+        mt5["login"] = int(self.mt5_login.text().strip() or 0)
+        mt5["server"] = self.mt5_server.text().strip()
 
-        # Trendbox parametreleri
-        if "trendbox" not in cfg["strategy"]:
-            cfg["strategy"]["trendbox"] = {}
-        cfg["strategy"]["trendbox"]["ema_period"] = self.tb_ema_period.value()
-        cfg["strategy"]["trendbox"]["atr_period"] = self.tb_atr_period.value()
-        cfg["strategy"]["trendbox"]["atr_mult"]   = self.tb_atr_mult.value()
-        cfg["strategy"]["trendbox"]["rsi_period"] = self.tb_rsi_period.value()
-        cfg["strategy"]["min_score"]              = self.strategy_min_score.value()
-        cfg["strategy"]["min_rr"]                 = self.strategy_rr_ratio.value()
-        if "atr" not in cfg["strategy"]:
-            cfg["strategy"]["atr"] = {}
-        cfg["strategy"]["atr"]["sl_multiplier"]   = self.strategy_atr_sl_multiplier.value()
-        if "smart_sl" not in cfg["strategy"]:
-            cfg["strategy"]["smart_sl"] = {}
-        cfg["strategy"]["smart_sl"]["lookback"]   = self.strategy_sl_lookback.value()
-        cfg["strategy"]["cooldown_seconds"]       = self.strategy_cooldown_seconds.value()
+        trading["symbol"] = self.mt5_symbol.text().strip() or "GOLD"
+        trading["magic_number"] = self.mt5_magic.value()
+        trading["lot_mode"] = "fixed" if self.trading_lot_fixed.isChecked() else "risk"
+        trading["fixed_lot"] = self.trading_fixed_lot.value()
+        trading["risk_percent"] = self.trading_risk_pct.value()
+        trading["max_lot"] = self.trading_max_lot.value()
 
-        cfg["trading"]["lot_mode"] = "fixed" if self.risk_lot_fixed.isChecked() else "risk"
-        cfg["trading"]["fixed_lot"] = self.risk_fixed_lot.value()
-        cfg["trading"]["risk_percent"] = self.risk_pct.value()
-        cfg["risk"]["max_positions"] = self.risk_max_positions.value()
-        cfg["trading"]["max_lot"] = self.risk_max_lot.value()
-        cfg["risk"]["daily_loss_limit_percent"] = self.risk_daily_loss_limit_percent.value()
+        risk["max_positions"] = self.risk_max_positions.value()
+        risk["daily_loss_limit_percent"] = self.risk_daily_loss_limit_percent.value()
 
-        cfg["strategy"]["spread_filter"]["max_spread_points"] = self.filters_max_spread_points.value()
-        cfg["strategy"]["spread_filter"]["enabled"] = self.filters_max_spread_enabled.isChecked()
-        cfg["strategy"]["volatility_filter"]["enabled"] = self.filters_volatility_filter.isChecked()
-        cfg["strategy"]["volatility_filter"]["atr_max_multiplier"] = self.filters_atr_max_multiplier.value()
-        cfg["strategy"]["volatility_filter"]["atr_min_multiplier"] = self.filters_atr_min_multiplier.value()
-        cfg["filters"]["session_filter_enabled"] = self.filters_session_filter.isChecked()
-        cfg["filters"]["london_filter_enabled"] = self.filters_london_filter.isChecked()
-        cfg["filters"]["newyork_filter_enabled"] = self.filters_newyork_filter.isChecked()
-        cfg["filters"]["news_filter_enabled"] = self.filters_news_filter.isChecked()
-        cfg["filters"]["night_filter_enabled"] = self.filters_night_filter.isChecked()
-        cfg["filters"]["night_filter_start"] = self.filters_night_start.text().strip() or "23:00"
-        cfg["filters"]["night_filter_end"] = self.filters_night_end.text().strip() or "01:00"
+        filters["night_filter_start"] = self.filters_night_start.text().strip() or "23:00"
+        filters["night_filter_end"] = self.filters_night_end.text().strip() or "01:00"
 
-        cfg["risk"]["trailing_stop_enabled"] = self.pos_trailing_stop.isChecked()
-        cfg["risk"]["breakeven_enabled"] = self.pos_breakeven.isChecked()
-        cfg["risk"]["breakeven_trigger_percent"] = self.pos_breakeven_pct.value()
-        cfg["risk"]["partial_close_enabled"] = self.pos_partial_tp.isChecked()
-        cfg["risk"]["partial_tp_levels"] = [self.pos_tp1.value(), self.pos_tp2.value(), self.pos_tp3.value()]
-        cfg["risk"]["time_exit_enabled"] = self.pos_time_exit.isChecked()
-        cfg["risk"]["time_exit_minutes"] = self.pos_time_exit_minutes.value()
-
-        cfg["web"]["port"] = self.web_port.value()
-        cfg["web"]["password"] = self.web_password.text()
+        web["port"] = self.web_port.value()
+        web["password"] = self.web_password.text()
 
         try:
             _save_config(cfg)

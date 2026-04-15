@@ -15,32 +15,11 @@
     "magic_number": 20240101
   },
   "strategy": {
+    "enabled": false,
+    "template_mode": true,
     "timeframe": "M5",
     "strategy_interval_seconds": 5,
-    "trendbox": {
-      "ema_period": 34,
-      "atr_period": 14,
-      "atr_mult": 2.5,
-      "rsi_period": 14
-    },
-    "atr": {
-      "period": 14,
-      "sl_multiplier": 1.5
-    },
-    "min_rr": 2.0,
-    "min_score": 66.0,
-    "smart_sl": {
-      "enabled": true,
-      "lookback": 20
-    },
-    "spread_filter": {
-      "max_spread_points": 80
-    },
-    "volatility_filter": {
-      "atr_max_multiplier": 3.0,
-      "atr_min_multiplier": 0.3
-    },
-    "cooldown_seconds": 300
+    "cooldown_seconds": 0
   },
   "risk": {
     "max_positions": 1,
@@ -53,10 +32,13 @@
     "partial_close_enabled": true,
     "partial_close_percent": 50.0,
     "partial_close_trigger_percent": 50.0,
-    "partial_tp_levels": [33, 33, 34],
+    "partial_tp_levels": [
+      33,
+      33,
+      34
+    ],
     "pyramiding_enabled": true,
     "pyramiding_max_additions": 2,
-    "pyramiding_min_score": 70.0,
     "time_exit_enabled": true,
     "time_exit_minutes": 10
   },

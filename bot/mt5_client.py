@@ -100,6 +100,15 @@ class MT5Client:
             return 0
         return int(total)
 
+    def positions_get(self, symbol: str | None = None):
+        if symbol:
+            positions = mt5.positions_get(symbol=symbol)
+        else:
+            positions = mt5.positions_get()
+        if positions is None:
+            return []
+        return list(positions)
+
     def rates_from_pos(self, symbol: str, timeframe: int, start_pos: int, count: int):
         rates = mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)
         if rates is None or len(rates) == 0:

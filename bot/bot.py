@@ -24,6 +24,8 @@ class TraderBot:
         self._last_entry_bar_time: int | None = None
         self._last_risk_block_reason: str | None = None
         self._risk_block_count = 0
+        self._known_open_tickets: set[int] = set()
+        self._bot_closed_tickets_recent: set[int] = set()
 
     def run(self) -> None:
         self.mt5.connect()
@@ -46,7 +48,9 @@ class TraderBot:
             logger.exception("Unhandled exception in trading loop — skipping this cycle.")
 
     def _loop_body(self) -> None:
-        self.execution.manage_open_positions(self.config.symbol)
+        self._track_open_positions()
+        closed_by_bot = self.execution.manage_open_positions(self.config.symbol)
+        self._bot_closed_tickets_recent.update(closed_by_bot)
 
         risk_result = self.risk.check_trade_permission()
         if not risk_result.allowed:
@@ -99,6 +103,31 @@ class TraderBot:
             return
 
         self._execute_decision(decision, suggested_lot)
+
+    def _track_open_positions(self) -> None:
+        positions = self.mt5.positions_get(symbol=self.config.symbol)
+        tracked_positions = [
+            pos for pos in positions if getattr(pos, "magic", 0) == self.config.magic_number
+        ]
+        active_tickets = {int(pos.ticket) for pos in tracked_positions}
+
+        closed_tickets = self._known_open_tickets - active_tickets
+        for ticket in sorted(closed_tickets):
+            if ticket in self._bot_closed_tickets_recent:
+                logger.info("Pozisyon kapandı (bot yönetimi) ticket=%s", ticket)
+                self._bot_closed_tickets_recent.discard(ticket)
+            else:
+                logger.warning("Pozisyon kapandı (manuel/dış müdahale algılandı) ticket=%s", ticket)
+
+        logger.info(
+            "Açık işlem takibi: symbol=%s magic=%s aktif_pozisyon=%s ticketler=%s",
+            self.config.symbol,
+            self.config.magic_number,
+            len(active_tickets),
+            sorted(active_tickets),
+        )
+
+        self._known_open_tickets = active_tickets
 
     def _execute_decision(self, decision: StrategyDecision, suggested_lot: float) -> None:
         if self._last_entry_bar_time == decision.entry_bar_time:

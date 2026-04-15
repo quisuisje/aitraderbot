@@ -236,10 +236,12 @@ class ExecutionService:
             return open_price + ((tp - open_price) * ratio)
         return open_price - ((open_price - tp) * ratio)
 
-    def manage_open_positions(self, symbol: str) -> None:
+    def manage_open_positions(self, symbol: str) -> set[int]:
         positions = mt5.positions_get(symbol=symbol)
         if positions is None:
-            return
+            return set()
+
+        closed_by_bot: set[int] = set()
 
         for pos in positions:
             if getattr(pos, "magic", 0) != self.config.magic_number:
@@ -270,6 +272,9 @@ class ExecutionService:
             if reached:
                 if self._close_position(pos):
                     logger.info("Timed TP10 close executed ticket=%s target=%.5f", pos.ticket, tp10)
+                    closed_by_bot.add(int(pos.ticket))
+
+        return closed_by_bot
 
     def place_market_order(
         self,

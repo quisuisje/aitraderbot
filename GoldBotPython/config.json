@@ -8,21 +8,46 @@
   "trading": {
     "symbol": "GOLD",
     "lot_mode": "risk",
-    "fixed_lot": 0.01,
+    "fixed_lot": 0.02,
     "risk_percent": 1.0,
-    "max_open_positions": 3,
-    "max_lot": 5.0,
+    "max_open_positions": 1,
+    "max_lot": 0.07,
     "magic_number": 20240101
   },
   "strategy": {
-    "enabled": false,
-    "template_mode": true,
-    "strategy_interval_seconds": 5
+    "enabled": true,
+    "template_mode": false,
+    "strategy_interval_seconds": 3,
+    "cooldown_seconds": 30,
+    "ema50_period": 50,
+    "atr_period": 14,
+    "swing_left": 2,
+    "swing_right": 2,
+    "swing_lookback": 5,
+    "pullback_bars": 3,
+    "tp_atr_mult": 0.5,
+    "sl_atr_mult": 0.8,
+    "volume_ma_period": 20,
+    "volume_min_multiplier": 0.8
   },
   "risk": {
     "max_positions": 1,
     "daily_loss_limit_enabled": true,
-    "daily_loss_limit_percent": 3.0
+    "daily_loss_limit_percent": 3.0,
+    "time_exit_enabled": true,
+    "time_exit_minutes": 5,
+    "time_exit_tp_percent": 30.0,
+    "dynamic_lot_enabled": true,
+    "dynamic_lot_min": 0.02,
+    "dynamic_lot_max": 0.07,
+    "dynamic_lot_atr_min": 0.3,
+    "dynamic_lot_atr_max": 3.0,
+    "trailing_stop_enabled": true,
+    "trailing_stop_atr_multiplier": 1.0,
+    "breakeven_enabled": true,
+    "breakeven_trigger_percent": 50.0,
+    "partial_close_enabled": false,
+    "pyramiding_enabled": false
   },
   "filters": {
     "night_filter_start": "23:00",

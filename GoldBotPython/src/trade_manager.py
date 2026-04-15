@@ -124,7 +124,10 @@ class TradeManager(QThread):
         self._open_times: Dict[int, datetime] = {}           # ticket → open datetime
         self._time_exit_applied: Set[int] = set()            # tickets that have had TP reduced
         self._time_exit_enabled = bool(risk_cfg.get("time_exit_enabled", True))
-        self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 10))
+        self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 5))
+        # After time_exit_minutes, close the position as soon as price has moved
+        # at least `time_exit_tp_percent` of the TP distance in our favour.
+        self._time_exit_tp_pct  = float(risk_cfg.get("time_exit_tp_percent", 30.0))
         # Emergency close flag — set from main thread, consumed in run loop
         self._emergency_event = threading.Event()
         # Strategy timing
@@ -241,7 +244,8 @@ class TradeManager(QThread):
             self._pyramid_score_min  = float(risk_cfg.get("pyramiding_min_score", 70.0))
 
             self._time_exit_enabled = bool(risk_cfg.get("time_exit_enabled", True))
-            self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 10))
+            self._time_exit_minutes = int(risk_cfg.get("time_exit_minutes", 5))
+            self._time_exit_tp_pct  = float(risk_cfg.get("time_exit_tp_percent", 30.0))
 
             # Sistem parametrelerini de güncelle
             self.POLL_SECONDS              = int(sys_cfg.get("poll_seconds", self.POLL_SECONDS))
@@ -623,13 +627,29 @@ class TradeManager(QThread):
             f"point={point:.5f} → pip_value={pip_value:.4f} volume_min={volume_min:.2f}"
         )
 
-        lots = self.risk.calculate_lot_size(
-            balance=balance,
-            sl_distance_price=signal.sl_distance,
-            contract_size=contract_size,
-            pip_value=pip_value,
-        )
-        lots = max(0.01, lots)  # enforce minimum lot
+        # Dynamic ATR-based lot from strategy takes precedence when enabled.
+        _risk_cfg = self.config.get("risk", {}) or {}
+        dyn_enabled = bool(_risk_cfg.get("dynamic_lot_enabled", True))
+        dyn_min = float(_risk_cfg.get("dynamic_lot_min", 0.02))
+        dyn_max = float(_risk_cfg.get("dynamic_lot_max", 0.07))
+
+        if dyn_enabled and signal.dynamic_lot and signal.dynamic_lot > 0:
+            # Clamp to the configured band in case strategy used a wider one.
+            lots = max(dyn_min, min(dyn_max, float(signal.dynamic_lot)))
+            lots = round(lots / 0.01) * 0.01
+            lots = round(lots, 2)
+            log.info(
+                f"[Trade] Dinamik ATR lot: {lots:.2f} "
+                f"(atr={signal.atr:.3f} range=[{dyn_min:.2f}, {dyn_max:.2f}])"
+            )
+        else:
+            lots = self.risk.calculate_lot_size(
+                balance=balance,
+                sl_distance_price=signal.sl_distance,
+                contract_size=contract_size,
+                pip_value=pip_value,
+            )
+            lots = max(0.01, lots)  # enforce minimum lot
         # Use TP1 as the MT5 order TP (partial TP management handled in risk manager)
         use_tp = signal.tp1_price if signal.tp1_price > 0 else signal.tp_price
 
@@ -955,7 +975,10 @@ class TradeManager(QThread):
             except Exception as exc:
                 log.debug(f"Partial TP error ticket={ticket}: {exc}")
 
-            # Time exit: after time_exit_minutes, reduce TP to 50% of original
+            # Time exit: after `time_exit_minutes`, close the position as soon
+            # as price has travelled at least `time_exit_tp_percent` of the TP
+            # distance in our favour. Spec: "5 dakikayı geçen işlemler mevcut
+            # TP'nin %30'unu geçtiği an kapatılacak".
             if self._time_exit_enabled and ticket not in self._time_exit_applied:
                 try:
                     open_time = self._open_times.get(ticket)
@@ -963,19 +986,39 @@ class TradeManager(QThread):
                         elapsed_minutes = (datetime.now() - open_time).total_seconds() / 60.0
                         if elapsed_minutes >= self._time_exit_minutes:
                             entry_price = float(pos.get("price_open", 0.0) or 0.0)
-                            original_tp = float(meta.get("original_mt5_tp", 0.0) or 0.0)
-                            if entry_price > 0 and original_tp > 0:
-                                new_tp = entry_price + (original_tp - entry_price) * 0.5
-                                new_tp = round(new_tp, 2)
-                                current_sl = float(pos.get("sl", 0.0) or 0.0)
-                                ok_te, _ = self.mt5.modify_position(ticket, sl=current_sl, tp=new_tp)
-                                if ok_te:
-                                    self._time_exit_applied.add(ticket)
-                                    self._emit_log(
-                                        "INFO",
-                                        f"TIME EXIT: ticket={ticket} {self._time_exit_minutes}dk doldu, "
-                                        f"TP %50ye düşürüldü: yeni_tp={new_tp:.2f}"
+                            tp_price    = float(pos.get("tp", 0.0) or 0.0)
+                            if tp_price <= 0:
+                                tp_price = float(meta.get("original_mt5_tp", 0.0) or 0.0)
+                            pos_type = int(pos.get("type", -1) or -1)  # 0=BUY, 1=SELL
+
+                            if entry_price > 0 and tp_price > 0 and pos_type in (0, 1):
+                                tp_dist      = abs(tp_price - entry_price)
+                                trigger_dist = tp_dist * (self._time_exit_tp_pct / 100.0)
+                                traveled = (
+                                    (current_price - entry_price)
+                                    if pos_type == 0
+                                    else (entry_price - current_price)
+                                )
+                                if tp_dist > 0 and traveled >= trigger_dist:
+                                    ok_te, _ = self.mt5.close_position(
+                                        ticket,
+                                        comment=f"GoldBot TIME_{int(self._time_exit_tp_pct)}PCT",
                                     )
+                                    if ok_te:
+                                        self._time_exit_applied.add(ticket)
+                                        self._emit_log(
+                                            "WARNING",
+                                            f"TIME EXIT: ticket={ticket} "
+                                            f"{elapsed_minutes:.1f}dk > {self._time_exit_minutes}dk "
+                                            f"ve TP'nin %{self._time_exit_tp_pct:.0f}'i geçildi "
+                                            f"(traveled={traveled:.2f} >= {trigger_dist:.2f}) "
+                                            f"→ pozisyon kapatıldı"
+                                        )
+                                    else:
+                                        log.debug(
+                                            f"Time exit close failed ticket={ticket} "
+                                            f"— sonraki tickte tekrar denenecek"
+                                        )
                 except Exception as exc:
                     log.debug(f"Time exit error ticket={ticket}: {exc}")
 

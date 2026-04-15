@@ -39,6 +39,19 @@ class ExecutionService:
             raise ValueError(f"Unsupported timeframe for lot sizing: {timeframe}")
         return self._TIMEFRAME_MAP[tf]
 
+    @staticmethod
+    def _timeframe_minutes(timeframe: str) -> int:
+        mapping = {
+            "M1": 1,
+            "M5": 5,
+            "M15": 15,
+            "M30": 30,
+            "H1": 60,
+            "H4": 240,
+            "D1": 1440,
+        }
+        return mapping.get(timeframe.strip().upper(), 15)
+
     def _compute_atr(self, symbol: str) -> float | None:
         timeframe = self._mt5_timeframe(self.config.lot_atr_timeframe)
         count = self.config.lot_atr_period + 1
@@ -100,6 +113,40 @@ class ExecutionService:
         rounded = self._round_to_step(clamped, symbol_step)
         final_lot = min(max(rounded, self.LOT_MIN), self.LOT_MAX)
         return round(final_lot, 2)
+
+    def dynamic_sl_tp_for_max_5m(self, symbol: str, side: OrderSide) -> tuple[float, float]:
+        """
+        Build dynamic SL/TP around current price so trade logic is aligned with a max 5-minute management window.
+
+        Uses ATR as volatility source and scales expected move to 5 minutes relative to LOT_ATR_TIMEFRAME.
+        """
+        tick = mt5.symbol_info_tick(symbol)
+        symbol_info = mt5.symbol_info(symbol)
+        atr = self._compute_atr(symbol)
+        if tick is None or symbol_info is None or atr is None or atr <= 0:
+            return 0.0, 0.0
+
+        price = float(tick.ask if side == "buy" else tick.bid)
+        digits = int(getattr(symbol_info, "digits", 5) or 5)
+        point = float(getattr(symbol_info, "point", 0.00001) or 0.00001)
+        stop_level_points = float(getattr(symbol_info, "trade_stops_level", 0) or 0)
+        min_stop_distance = max(stop_level_points * point, point * 5)
+
+        atr_tf_minutes = self._timeframe_minutes(self.config.lot_atr_timeframe)
+        scale_5m = min(5.0 / float(max(atr_tf_minutes, 1)), 1.0)
+        move_5m = max(atr * scale_5m, min_stop_distance)
+
+        sl_distance = move_5m
+        tp_distance = max(move_5m * 1.5, min_stop_distance)
+
+        if side == "buy":
+            sl = round(price - sl_distance, digits)
+            tp = round(price + tp_distance, digits)
+        else:
+            sl = round(price + sl_distance, digits)
+            tp = round(price - tp_distance, digits)
+
+        return sl, tp
 
     def _modify_position_sl(self, position, sl: float) -> bool:
         request = {
@@ -169,7 +216,8 @@ class ExecutionService:
 
     def _is_timed_rule_active(self, position) -> bool:
         age_seconds = time.time() - float(position.time)
-        return age_seconds >= float(self.config.timed_max_minutes * 60)
+        max_minutes = min(int(self.config.timed_max_minutes), 5)
+        return age_seconds >= float(max_minutes * 60)
 
     def _tp10_target_price(self, position) -> float | None:
         tp = float(position.tp or 0.0)

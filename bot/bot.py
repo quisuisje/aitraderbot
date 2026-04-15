@@ -106,10 +106,21 @@ class TraderBot:
             return
 
         side = "buy" if decision.side == "buy" else "sell"
+        sl, tp = self.execution.dynamic_sl_tp_for_max_5m(self.config.symbol, side)
         result = self.execution.place_market_order(
             symbol=self.config.symbol,
             side=side,
             lot=suggested_lot,
+            sl=sl,
+            tp=tp,
         )
         self._last_entry_bar_time = decision.entry_bar_time
-        logger.info("Order sent side=%s lot=%.2f reason=%s result=%s", side, suggested_lot, decision.reason, result)
+        logger.info(
+            "Order sent side=%s lot=%.2f sl=%.5f tp=%.5f reason=%s result=%s",
+            side,
+            suggested_lot,
+            sl,
+            tp,
+            decision.reason,
+            result,
+        )

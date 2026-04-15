@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -9,6 +10,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from dotenv import set_key
+
+if __package__ is None or __package__ == "":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from bot.config import BotConfig, load_config
 from bot.execution import ExecutionService

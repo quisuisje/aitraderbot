@@ -868,7 +868,7 @@ class TradeManager(QThread):
             meta   = self._open_trades.get(ticket, {})
 
             # --- Potansiyel Tepe / Dip: tek seferlik breakeven sıkıştırma ---
-            if ticket not in self._peak_be_tickets:
+            if getattr(self.risk, "breakeven_enabled", True) and ticket not in self._peak_be_tickets:
                 try:
                     _pos_type = int(pos.get("type", -1))   # 0=BUY, 1=SELL
                     _entry    = float(pos.get("price_open", 0) or 0)

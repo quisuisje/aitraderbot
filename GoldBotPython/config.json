@@ -28,7 +28,17 @@
     "tp_atr_mult": 0.5,
     "sl_atr_mult": 0.8,
     "volume_ma_period": 20,
-    "volume_min_multiplier": 0.8
+    "volume_min_multiplier": 0.8,
+    "trendbox": {
+      "ema_period": 34,
+      "atr_period": 14,
+      "atr_mult": 1.6,
+      "rsi_period": 14
+    },
+    "volatility_filter": {
+      "atr_max_multiplier": 2.0,
+      "atr_min_multiplier": 0.5
+    }
   },
   "risk": {
     "max_positions": 1,
@@ -47,11 +57,20 @@
     "breakeven_enabled": true,
     "breakeven_trigger_percent": 50.0,
     "partial_close_enabled": false,
-    "pyramiding_enabled": false
+    "partial_close_percent": 50.0,
+    "partial_close_trigger_percent": 50.0,
+    "partial_tp_levels": [33, 33, 34],
+    "pyramiding_enabled": false,
+    "pyramiding_max_additions": 2,
+    "pyramiding_min_score": 70.0
   },
   "filters": {
     "night_filter_start": "23:00",
-    "night_filter_end": "01:00"
+    "night_filter_end": "01:00",
+    "london_start": "08:00",
+    "london_end": "09:00",
+    "ny_start": "13:00",
+    "ny_end": "14:00"
   },
   "logging": {
     "level": "INFO",

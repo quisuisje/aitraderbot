@@ -26,9 +26,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 
 from src.ui.main_window import MainWindow
-from src.logger import setup_logger
-
-log = setup_logger("Main")
+from src.logger import setup_logger, configure_logging
 
 CONFIG_PATH = os.path.join(ROOT, "config.json")
 
@@ -39,6 +37,12 @@ def _load_config() -> dict:
             return json.load(f)
     except Exception:
         return {}
+
+
+# Apply logging config (level/file/max_size_mb) BEFORE any setup_logger() call
+# so every module picks up the configured level and rotating file handler.
+configure_logging(_load_config())
+log = setup_logger("Main")
 
 
 def _start_web_server(config: dict, db):
@@ -69,6 +73,8 @@ def main():
     log.info("=" * 60)
 
     config = _load_config()
+    # Re-apply in case the file changed since import time
+    configure_logging(config)
 
     # Initialize database (shared between UI and web server)
     from src.database import Database

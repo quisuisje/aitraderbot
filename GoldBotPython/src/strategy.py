@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import traceback
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -179,6 +180,10 @@ class GoldStrategy:
     def _load_params(self):
         strat = (self.config.get("strategy") or {})
         risk = (self.config.get("risk") or {})
+        filters = (self.config.get("filters") or {})
+
+        # Master on/off switch
+        self.enabled: bool = bool(strat.get("enabled", True))
 
         # Strategy / indicator parameters
         self.ema_period: int = int(strat.get("ema50_period", 50))
@@ -196,6 +201,16 @@ class GoldStrategy:
         self.vol_ma_period: int = int(strat.get("volume_ma_period", 20))
         self.vol_min_mult: float = float(strat.get("volume_min_multiplier", 0.8))
 
+        # Volatility filter: reject signals when current ATR is too extreme
+        # compared to its rolling average.
+        volf = strat.get("volatility_filter") or {}
+        self.atr_max_mult: float = float(volf.get("atr_max_multiplier", 2.0))
+        self.atr_min_mult: float = float(volf.get("atr_min_multiplier", 0.5))
+
+        # Night filter: skip signals during the configured quiet window.
+        self.night_start: str = str(filters.get("night_filter_start", "") or "")
+        self.night_end: str = str(filters.get("night_filter_end", "") or "")
+
         # Dynamic ATR → lot mapping
         self.lot_min: float = float(risk.get("dynamic_lot_min", 0.02))
         self.lot_max: float = float(risk.get("dynamic_lot_max", 0.07))
@@ -205,6 +220,38 @@ class GoldStrategy:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    def _in_night_window(self, now: Optional[datetime] = None) -> bool:
+        """True if local time falls inside [night_filter_start, night_filter_end].
+
+        The window may wrap midnight (e.g. 23:00 → 01:00).
+        Empty/invalid values disable the filter.
+        """
+        start_s = self.night_start
+        end_s = self.night_end
+        if not start_s or not end_s:
+            return False
+
+        def _to_min(val: str) -> int:
+            try:
+                hh, mm = str(val).split(":")
+                return int(hh) * 60 + int(mm)
+            except Exception:
+                return -1
+
+        start = _to_min(start_s)
+        end = _to_min(end_s)
+        if start < 0 or end < 0:
+            return False
+
+        n = now or datetime.now()
+        cur = n.hour * 60 + n.minute
+        if start == end:
+            return False
+        if start < end:
+            return start <= cur <= end
+        # Wrap past midnight
+        return cur >= start or cur <= end
+
     def analyze(
         self,
         df_m5: pd.DataFrame,
@@ -219,6 +266,18 @@ class GoldStrategy:
         result = SignalResult()
         result.timeframe_scores = {"H1": 0.0, "M15": 0.0, "M5": 0.0, "M1": 0.0}
         result.details["spread"] = float(spread)
+
+        # Master switch — if strategy disabled, return empty signal.
+        if not self.enabled:
+            result.details["filter_reason"] = "Strateji devre dışı (strategy.enabled=false)"
+            return result
+
+        # Night filter — no new signals during the configured quiet window.
+        if self._in_night_window():
+            result.details["filter_reason"] = (
+                f"Gece filtresi aktif ({self.night_start}-{self.night_end})"
+            )
+            return result
 
         try:
             # ---- Data sanity ------------------------------------------------
@@ -249,6 +308,33 @@ class GoldStrategy:
             if atr_m5 <= 0:
                 result.details["filter_reason"] = "ATR geçersiz"
                 return result
+
+            # Volatility filter: skip signal when current ATR is wildly out of
+            # range relative to its recent average. Protects against flash moves
+            # (too high) and dead market (too low).
+            try:
+                atr_tail = atr_m5_series.tail(max(self.vol_ma_period, 20)).dropna()
+                atr_avg = float(atr_tail.mean()) if len(atr_tail) > 0 else 0.0
+                if atr_avg > 0:
+                    upper = atr_avg * self.atr_max_mult
+                    lower = atr_avg * self.atr_min_mult
+                    result.details["atr_avg"] = atr_avg
+                    result.details["atr_upper_limit"] = upper
+                    result.details["atr_lower_limit"] = lower
+                    if atr_m5 > upper:
+                        result.details["filter_reason"] = (
+                            f"Volatilite yüksek: ATR={atr_m5:.3f} > {upper:.3f} "
+                            f"(avg*{self.atr_max_mult:.2f})"
+                        )
+                        return result
+                    if atr_m5 < lower:
+                        result.details["filter_reason"] = (
+                            f"Volatilite düşük: ATR={atr_m5:.3f} < {lower:.3f} "
+                            f"(avg*{self.atr_min_mult:.2f})"
+                        )
+                        return result
+            except Exception as _volf_exc:
+                log.debug(f"[Strategy] volatility_filter hatası: {_volf_exc}")
 
             # ---- Volume data (M1 / M5 / M15) --------------------------------
             vol_m1 = _volume_series(df_m1)

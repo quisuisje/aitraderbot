@@ -9,7 +9,7 @@ Bug fixes:
 - WinError 121 (semaphore timeout) handled gracefully
 """
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Tuple
 
 import numpy as np
@@ -333,6 +333,8 @@ class MT5Connector:
                         break
                     log.warning(f"Filling mode {fill_mode} rejected (10030), trying next…")
 
+                if result is None:
+                    return False, "No filling mode available for this symbol", None
                 msg = f"Order failed: retcode={result.retcode} comment={result.comment}"
                 log.error(msg)
                 return False, msg, None
@@ -411,6 +413,8 @@ class MT5Connector:
                         break
                     log.warning(f"Filling mode {fill_mode} rejected (10030), trying next…")
 
+                if result is None:
+                    return False, "No filling mode available for this symbol"
                 msg = f"Close failed: retcode={result.retcode} comment={result.comment}"
                 log.error(msg)
                 return False, msg
@@ -487,8 +491,9 @@ class MT5Connector:
         if not self.is_connected:
             return []
         try:
-            from_date = datetime.now().timestamp() - days * 86400
-            deals = mt5.history_deals_get(from_date, datetime.now().timestamp(),
+            now_ts = datetime.now(tz=timezone.utc).timestamp()
+            from_date = now_ts - days * 86400
+            deals = mt5.history_deals_get(from_date, now_ts,
                                           group=f"*{self.symbol}*")
             if deals is None:
                 return []
@@ -502,9 +507,8 @@ class MT5Connector:
         if not self.is_connected:
             return []
         try:
-            import datetime as _dt
-            now = _dt.datetime.utcnow()
-            day_start = _dt.datetime(now.year, now.month, now.day)
+            now = datetime.now(tz=timezone.utc)
+            day_start = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
             from_ts = day_start.timestamp()
             to_ts   = now.timestamp() + 1
             deals = mt5.history_deals_get(from_ts, to_ts)

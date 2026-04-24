@@ -55,7 +55,10 @@ def _alog(message: str) -> None:
 def _collect_recent_logs(minutes: int = 15) -> str:
     """LOG_DIR içindeki tüm .log dosyalarından son <minutes> dakikanın satırlarını döner."""
     _ensure_log_dir()
-    cutoff = datetime.now(tz=timezone.utc) - timedelta(minutes=minutes)
+    # Log timestamps are written in local time by the stdlib logger, so the
+    # cutoff must use naive local time too – otherwise UTC/local skew would
+    # silently drop or include the wrong lines.
+    cutoff = datetime.now() - timedelta(minutes=minutes)
     lines: list[str] = []
 
     log_files = [
@@ -73,9 +76,7 @@ def _collect_recent_logs(minutes: int = 15) -> str:
                     m = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", raw)
                     if m:
                         try:
-                            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(
-                                tzinfo=timezone.utc
-                            )
+                            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
                             if ts >= cutoff:
                                 lines.append(raw)
                         except ValueError:
@@ -157,6 +158,7 @@ def analyze_once(client: Groq) -> None:
         completion = client.chat.completions.create(
             model=MODEL,
             max_tokens=2048,
+            timeout=60.0,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {

@@ -180,7 +180,7 @@ class BotState:
             return False
 
     def set_chart_timeframe(self, tf: str):
-        valid = {"M1", "M5", "M15", "H1"}
+        valid = {"M1", "M5", "M15", "M30", "H1", "H4", "D1"}
         with self._lock:
             self.chart_timeframe = tf if tf in valid else "M5"
 

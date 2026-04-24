@@ -25,6 +25,7 @@ import math
 import os
 import threading
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 def sanitize(obj):
@@ -101,7 +102,17 @@ _VALID_TF = {"M1", "M5", "M15", "M30", "H1"}
 
 # ── Extended status cache (TTL config'den okunur: system.web_cache_ttl_seconds) ──
 _ext_cache: Dict[str, Any] = {"data": {}, "ts": 0.0}
+_ext_cache_lock = threading.Lock()
 _EXT_TTL = 5.0  # default; start_web_server() tarafından config'den override edilir
+
+
+def _resolve_symbol(bot_state: BotState) -> str:
+    """Return the configured trading symbol, falling back to GOLD."""
+    try:
+        cfg = bot_state.get_config()
+        return str(cfg.get("trading", {}).get("symbol", "GOLD") or "GOLD")
+    except Exception:
+        return "GOLD"
 
 
 def _compute_ext_status_sync(bot_state, db, mt5_connector) -> Dict[str, Any]:
@@ -120,8 +131,9 @@ def _compute_ext_status_sync(bot_state, db, mt5_connector) -> Dict[str, Any]:
 
         # ── ATR status (M5) — Trendbox volatilite filtresi ───────────────────
         try:
-            _mt5e.symbol_select("GOLD", True)
-            _m5r = _mt5e.copy_rates_from_pos("GOLD", _mt5e.TIMEFRAME_M5, 0, 50)
+            _sym = _resolve_symbol(bot_state)
+            _mt5e.symbol_select(_sym, True)
+            _m5r = _mt5e.copy_rates_from_pos(_sym, _mt5e.TIMEFRAME_M5, 0, 50)
             if _m5r is not None and len(_m5r) >= 20:
                 _dfm5 = _pde.DataFrame(_m5r)
                 _c5 = _dfm5["close"]; _h5 = _dfm5["high"]; _l5 = _dfm5["low"]
@@ -180,11 +192,22 @@ def _compute_ext_status_sync(bot_state, db, mt5_connector) -> Dict[str, Any]:
     try:
         _sig     = bot_state.get_signal()
         _last_ts = _sig.get("timestamp") or _sig.get("time")
-        if _last_ts:
+        _ts_val  = 0.0
+        if _last_ts is not None:
             _cfg3  = bot_state.get_config()
             _cd    = float(_cfg3.get("strategy", {}).get("cooldown_seconds", 30))
-            import re as _re
-            _ts_val = float(_re.sub(r"[^0-9.]", "", str(_last_ts)[:10])) if _last_ts else 0
+            if isinstance(_last_ts, (int, float)):
+                _ts_val = float(_last_ts)
+            else:
+                _s = str(_last_ts)
+                try:
+                    # ISO-8601 (datetime.isoformat())
+                    _ts_val = datetime.fromisoformat(_s.replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    try:
+                        _ts_val = float(_s)
+                    except ValueError:
+                        _ts_val = 0.0
             result["cooldown_active"] = (time.time() - _ts_val) < _cd if _ts_val > 0 else False
     except Exception:
         result["cooldown_active"] = False
@@ -311,13 +334,14 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
         try:
             st = bot_state.get_status()
             signal = bot_state.get_signal()
+            loop = asyncio.get_running_loop()
+            sym = _resolve_symbol(bot_state)
 
             # Positions: her istek geldiğinde MT5'ten taze veri çek
             try:
                 import MetaTrader5 as _mt5_status
-                loop = asyncio.get_running_loop()
                 def _fetch_positions_status():
-                    pos_list = _mt5_status.positions_get(symbol='GOLD')
+                    pos_list = _mt5_status.positions_get(symbol=sym)
                     if pos_list is None:
                         return []
                     return [p._asdict() for p in pos_list]
@@ -332,7 +356,6 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             if mt5_connector is not None and mt5_connector.is_connected:
                 try:
                     import MetaTrader5 as _mt5_acc
-                    loop = asyncio.get_running_loop()
                     def _get_account_info():
                         info = _mt5_acc.account_info()
                         if info:
@@ -354,21 +377,28 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             scores = {**_DEFAULT_SCORES, **{k: v for k, v in raw_scores.items()
                                              if k in _DEFAULT_SCORES}}
 
-            # ── Extended indicators (cached 5 s) ──────────────────────────
+            # ── Extended indicators (cached 5 s, thread-safe) ──────────────
             now_ts = time.time()
-            if now_ts - _ext_cache["ts"] >= _EXT_TTL or not _ext_cache["data"]:
+            with _ext_cache_lock:
+                _cache_stale = (
+                    now_ts - _ext_cache["ts"] >= _EXT_TTL
+                    or not _ext_cache["data"]
+                )
+                _cached_ext = _ext_cache.get("data", {})
+            if _cache_stale:
                 try:
                     ext = await loop.run_in_executor(
                         None,
                         lambda: _compute_ext_status_sync(bot_state, db, mt5_connector)
                     )
-                    _ext_cache["data"] = ext
-                    _ext_cache["ts"]   = now_ts
+                    with _ext_cache_lock:
+                        _ext_cache["data"] = ext
+                        _ext_cache["ts"]   = now_ts
                 except Exception as _ext_exc:
                     log.warning(f"Extended status compute error: {_ext_exc}")
-                    ext = _ext_cache.get("data", {})
+                    ext = _cached_ext
             else:
-                ext = _ext_cache["data"]
+                ext = _cached_ext
 
             return sanitize({
                 "price":                st.get("current_price", 0),
@@ -420,9 +450,10 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
             # Her istek geldiğinde MT5'ten taze veri çek
             import MetaTrader5 as _mt5_pos
             loop = asyncio.get_running_loop()
+            sym = _resolve_symbol(bot_state)
             def _fetch_positions():
                 try:
-                    pos_list = _mt5_pos.positions_get(symbol='GOLD')
+                    pos_list = _mt5_pos.positions_get(symbol=sym)
                     if pos_list is None:
                         return []
                     result = []
@@ -487,8 +518,9 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                 'H1': mt5.TIMEFRAME_H1,
             }
             tf_val = timeframes.get(tf, mt5.TIMEFRAME_M5)
-            mt5.symbol_select('GOLD', True)
-            rates = mt5.copy_rates_from_pos('GOLD', tf_val, 0, 200)
+            sym = _resolve_symbol(bot_state)
+            mt5.symbol_select(sym, True)
+            rates = mt5.copy_rates_from_pos(sym, tf_val, 0, 200)
             if rates is None or len(rates) == 0:
                 return {'candles': [], 'error': 'Veri yok'}
             df = pd.DataFrame(rates)
@@ -529,6 +561,8 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
 
             loop = asyncio.get_running_loop()
 
+            sym = _resolve_symbol(bot_state)
+
             def _compute():
                 """Dominant Strategy - TRENDBOX: EMA(34) + ATR kanalı + RSI(14)."""
                 out = {
@@ -542,8 +576,8 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
 
                 # ── 1. M5 candles + Trendbox indikatörleri ───────────────────
                 try:
-                    _mt5v.symbol_select("GOLD", True)
-                    rates_m5 = _mt5v.copy_rates_from_pos("GOLD", _mt5v.TIMEFRAME_M5, 0, 150)
+                    _mt5v.symbol_select(sym, True)
+                    rates_m5 = _mt5v.copy_rates_from_pos(sym, _mt5v.TIMEFRAME_M5, 0, 150)
                     df_m5 = _pd.DataFrame(rates_m5) if rates_m5 is not None and len(rates_m5) > 0 else _pd.DataFrame()
                 except Exception as _e:
                     df_m5 = _pd.DataFrame()
@@ -608,9 +642,15 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
                     if out["candles"] and out["avg_atr"] > 0:
                         _cur_atr = out["candles"][-1]["atr"]
                         _avg     = out["avg_atr"]
-                        if _cur_atr > _avg * 2.0:
+                        try:
+                            _vf_cfg = bot_state.get_config().get("strategy", {}).get("volatility_filter", {}) or {}
+                            _max_m  = float(_vf_cfg.get("atr_max_multiplier", 2.0))
+                            _min_m  = float(_vf_cfg.get("atr_min_multiplier", 0.5))
+                        except Exception:
+                            _max_m, _min_m = 2.0, 0.5
+                        if _cur_atr > _avg * _max_m:
                             atr_status = "HIGH"
-                        elif _cur_atr < _avg * 0.5:
+                        elif _cur_atr < _avg * _min_m:
                             atr_status = "LOW"
                 except Exception:
                     pass
@@ -641,7 +681,7 @@ def create_app(bot_state: BotState, db, mt5_connector=None) -> "FastAPI":
 
                 # ── 4. Open positions ──────────────────────────────────────────
                 try:
-                    _pos_list = _mt5v.positions_get(symbol="GOLD")
+                    _pos_list = _mt5v.positions_get(symbol=sym)
                     if _pos_list:
                         for _p in _pos_list:
                             out["open_positions"].append({

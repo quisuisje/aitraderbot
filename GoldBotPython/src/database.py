@@ -320,7 +320,11 @@ class Database:
         gross_loss = abs(sum(losses))
         net_profit = sum(profits)
         win_rate = len(wins) / total * 100 if total else 0.0
-        profit_factor = (gross_profit / gross_loss) if gross_loss else float("inf")
+        # JSON does not support Infinity; cap when there are no losing trades.
+        if gross_loss > 0:
+            profit_factor = gross_profit / gross_loss
+        else:
+            profit_factor = 999.99 if gross_profit > 0 else 0.0
 
         # Equity curve for drawdown and Sharpe
         equity = 0.0

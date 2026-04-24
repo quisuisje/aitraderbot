@@ -71,7 +71,12 @@ def _rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return 100 - (100 / (1 + rs))
+    rsi = 100 - (100 / (1 + rs))
+    # Bars with no losses (strictly rising) → RSI = 100.
+    rsi = rsi.where(~((avg_loss == 0) & (avg_gain > 0)), 100.0)
+    # Bars with no movement at all → neutral 50 rather than NaN.
+    rsi = rsi.where(~((avg_loss == 0) & (avg_gain == 0)), 50.0)
+    return rsi
 
 
 def _atr(df: pd.DataFrame, period: int = 14) -> pd.Series:

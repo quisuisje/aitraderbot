@@ -1128,13 +1128,15 @@ class TradeManager(QThread):
             except Exception as exc:
                 log.debug(f"remove_ticket_tracking error ticket={ticket}: {exc}")
 
-            # mt5.history_deals_get ile son 1 saatteki işlemleri çek, kapanma fiyatı ve karı bul
+            # mt5.history_deals_get ile son 24 saatteki işlemleri çek, kapanma fiyatı ve karı bul
             try:
                 if _MT5_LIB_AVAILABLE and _mt5_lib is not None:
-                    import datetime as _dt_mod
-                    _now_ts = _dt_mod.datetime.now().timestamp()
-                    _from_ts = _now_ts - 3600  # son 1 saat
-                    _raw_deals = _mt5_lib.history_deals_get(_from_ts, _now_ts)
+                    from datetime import datetime as _dt_mod, timezone as _tz_mod
+                    _now_ts = _dt_mod.now(tz=_tz_mod.utc).timestamp()
+                    _from_ts = _now_ts - 86400  # son 24 saat — yavaş tick'lerde de kapanış yakalansın
+                    _raw_deals = _mt5_lib.history_deals_get(
+                        _from_ts, _now_ts, group=f"*{self._symbol}*"
+                    )
                     deals = [d._asdict() for d in _raw_deals] if _raw_deals else []
                 else:
                     deals = self.mt5.get_deal_history(days=1) or []
@@ -1176,7 +1178,13 @@ class TradeManager(QThread):
             # Yön bilgisi: bot meta'sından al, yoksa MT5 type'ından çıkar (0=BUY, 1=SELL)
             direction = meta.get("direction", "")
             if not direction:
-                direction = "BUY" if prev_pos.get("type", 1) == 0 else "SELL"
+                _raw_type = prev_pos.get("type")
+                if _raw_type == 0:
+                    direction = "BUY"
+                elif _raw_type == 1:
+                    direction = "SELL"
+                else:
+                    direction = "UNKNOWN"
 
             # Açılış zamanı: bot meta'sından al, yoksa MT5 pozisyon time'ından çıkar
             open_time_val = meta.get("open_time", "")

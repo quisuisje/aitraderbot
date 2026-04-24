@@ -1005,41 +1005,199 @@
   <!-- ─ SETTINGS ─ -->
   <div id="tab-settings" class="tab-pane">
     <div class="settings-accordion">
+
+      <!-- MT5 -->
       <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">MT5 Bölümü <span class="chev">▾</span></button>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">MT5 Bağlantısı <span class="chev">▾</span></button>
         <div class="settings-card-body">
           <div class="settings-grid">
             <div class="field"><label>login</label><input type="number" id="cfg-mt5-login" step="1"></div>
+            <div class="field"><label>password</label><input type="password" id="cfg-mt5-password"></div>
             <div class="field"><label>server</label><input type="text" id="cfg-mt5-server"></div>
+            <div class="field"><label>timeout (ms)</label><input type="number" id="cfg-mt5-timeout" step="100"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Trading -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Trading <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
             <div class="field"><label>symbol</label><input type="text" id="cfg-symbol"></div>
+            <div class="field"><label>lot_mode</label><div class="radio-row"><label><input type="radio" name="cfg-lot_mode" value="fixed"> fixed</label><label><input type="radio" name="cfg-lot_mode" value="risk"> risk</label></div></div>
+            <div class="field"><label>fixed_lot</label><input type="number" id="cfg-fixed_lot" step="0.01"></div>
+            <div class="field"><label>risk_percent</label><input type="number" id="cfg-risk_pct" step="0.1"></div>
+            <div class="field"><label>max_open_positions</label><input type="number" id="cfg-max_open_positions" step="1"></div>
+            <div class="field"><label>max_lot</label><input type="number" id="cfg-max_lot" step="0.01"></div>
             <div class="field"><label>magic_number</label><input type="number" id="cfg-magic_number" step="1"></div>
           </div>
         </div>
       </div>
 
+      <!-- Strategy -->
       <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Risk Bölümü <span class="chev">▾</span></button>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Strateji <span class="chev">▾</span></button>
         <div class="settings-card-body">
           <div class="settings-grid">
-            <div class="field"><label>lot_mode</label><div class="radio-row"><label><input type="radio" name="cfg-lot_mode" value="fixed"> fixed</label><label><input type="radio" name="cfg-lot_mode" value="risk"> risk</label></div></div>
-            <div class="field"><label>fixed_lot</label><input type="number" id="cfg-fixed_lot" step="0.01"></div>
-            <div class="field"><label>risk_pct</label><input type="number" id="cfg-risk_pct" step="0.1"></div>
-            <div class="field"><label>max_positions</label><input type="number" id="cfg-max_positions" step="1"></div>
-            <div class="field"><label>max_lot</label><input type="number" id="cfg-max_lot" step="0.01"></div>
-            <div class="field"><label>daily_loss_limit_percent</label><input type="number" id="cfg-daily_loss_limit_percent" step="0.1"></div>
+            <div class="field"><label>enabled</label><label class="switch"><input type="checkbox" id="cfg-strategy-enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>template_mode</label><label class="switch"><input type="checkbox" id="cfg-strategy-template_mode"><span class="slider"></span></label></div>
+            <div class="field"><label>strategy_interval_seconds</label><input type="number" id="cfg-strategy-interval" step="1"></div>
+            <div class="field"><label>cooldown_seconds</label><input type="number" id="cfg-strategy-cooldown" step="1"></div>
+            <div class="field"><label>ema50_period</label><input type="number" id="cfg-strategy-ema50_period" step="1"></div>
+            <div class="field"><label>atr_period</label><input type="number" id="cfg-strategy-atr_period" step="1"></div>
+            <div class="field"><label>swing_left</label><input type="number" id="cfg-strategy-swing_left" step="1"></div>
+            <div class="field"><label>swing_right</label><input type="number" id="cfg-strategy-swing_right" step="1"></div>
+            <div class="field"><label>swing_lookback</label><input type="number" id="cfg-strategy-swing_lookback" step="1"></div>
+            <div class="field"><label>pullback_bars</label><input type="number" id="cfg-strategy-pullback_bars" step="1"></div>
+            <div class="field"><label>tp_atr_mult</label><input type="number" id="cfg-strategy-tp_atr_mult" step="0.1"></div>
+            <div class="field"><label>sl_atr_mult</label><input type="number" id="cfg-strategy-sl_atr_mult" step="0.1"></div>
+            <div class="field"><label>volume_ma_period</label><input type="number" id="cfg-strategy-volume_ma_period" step="1"></div>
+            <div class="field"><label>volume_min_multiplier</label><input type="number" id="cfg-strategy-volume_min_multiplier" step="0.1"></div>
           </div>
         </div>
       </div>
 
+      <!-- Strategy → Trendbox -->
       <div class="settings-card" data-section>
-        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Web Bölümü <span class="chev">▾</span></button>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Strateji · Trendbox <span class="chev">▾</span></button>
         <div class="settings-card-body">
           <div class="settings-grid">
-            <div class="field"><label>port</label><input type="number" id="cfg-port" step="1"></div>
-            <div class="field"><label>password</label><input type="password" id="cfg-web_password"></div>
+            <div class="field"><label>ema_period</label><input type="number" id="cfg-trendbox-ema_period" step="1"></div>
+            <div class="field"><label>atr_period</label><input type="number" id="cfg-trendbox-atr_period" step="1"></div>
+            <div class="field"><label>atr_mult</label><input type="number" id="cfg-trendbox-atr_mult" step="0.1"></div>
+            <div class="field"><label>rsi_period</label><input type="number" id="cfg-trendbox-rsi_period" step="1"></div>
           </div>
         </div>
       </div>
+
+      <!-- Strategy → Volatility Filter -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Strateji · Volatilite Filtresi <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>atr_max_multiplier</label><input type="number" id="cfg-volfilter-atr_max" step="0.1"></div>
+            <div class="field"><label>atr_min_multiplier</label><input type="number" id="cfg-volfilter-atr_min" step="0.1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Risk -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Risk Yönetimi <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>max_positions</label><input type="number" id="cfg-max_positions" step="1"></div>
+            <div class="field"><label>daily_loss_limit_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-daily_loss_limit_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>daily_loss_limit_percent</label><input type="number" id="cfg-daily_loss_limit_percent" step="0.1"></div>
+            <div class="field"><label>time_exit_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-time_exit_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>time_exit_minutes</label><input type="number" id="cfg-risk-time_exit_minutes" step="1"></div>
+            <div class="field"><label>time_exit_tp_percent</label><input type="number" id="cfg-risk-time_exit_tp_percent" step="0.1"></div>
+            <div class="field"><label>dynamic_lot_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-dynamic_lot_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>dynamic_lot_min</label><input type="number" id="cfg-risk-dynamic_lot_min" step="0.01"></div>
+            <div class="field"><label>dynamic_lot_max</label><input type="number" id="cfg-risk-dynamic_lot_max" step="0.01"></div>
+            <div class="field"><label>dynamic_lot_atr_min</label><input type="number" id="cfg-risk-dynamic_lot_atr_min" step="0.1"></div>
+            <div class="field"><label>dynamic_lot_atr_max</label><input type="number" id="cfg-risk-dynamic_lot_atr_max" step="0.1"></div>
+            <div class="field"><label>trailing_stop_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-trailing_stop_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>trailing_stop_atr_multiplier</label><input type="number" id="cfg-risk-trailing_stop_atr_multiplier" step="0.1"></div>
+            <div class="field"><label>breakeven_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-breakeven_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>breakeven_trigger_percent</label><input type="number" id="cfg-risk-breakeven_trigger_percent" step="0.1"></div>
+            <div class="field"><label>partial_close_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-partial_close_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>partial_close_percent</label><input type="number" id="cfg-risk-partial_close_percent" step="0.1"></div>
+            <div class="field"><label>partial_close_trigger_percent</label><input type="number" id="cfg-risk-partial_close_trigger_percent" step="0.1"></div>
+            <div class="field"><label>partial_tp_levels (virgülle)</label><input type="text" id="cfg-risk-partial_tp_levels" data-type="csv-int" placeholder="33, 33, 34"></div>
+            <div class="field"><label>pyramiding_enabled</label><label class="switch"><input type="checkbox" id="cfg-risk-pyramiding_enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>pyramiding_max_additions</label><input type="number" id="cfg-risk-pyramiding_max_additions" step="1"></div>
+            <div class="field"><label>pyramiding_min_score</label><input type="number" id="cfg-risk-pyramiding_min_score" step="0.1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filters / Sessions -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Seans / Zaman Filtreleri <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>night_filter_start</label><input type="time" id="cfg-filters-night_start"></div>
+            <div class="field"><label>night_filter_end</label><input type="time" id="cfg-filters-night_end"></div>
+            <div class="field"><label>london_start</label><input type="time" id="cfg-filters-london_start"></div>
+            <div class="field"><label>london_end</label><input type="time" id="cfg-filters-london_end"></div>
+            <div class="field"><label>ny_start</label><input type="time" id="cfg-filters-ny_start"></div>
+            <div class="field"><label>ny_end</label><input type="time" id="cfg-filters-ny_end"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Logging -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Loglama <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>level</label>
+              <select id="cfg-logging-level">
+                <option value="DEBUG">DEBUG</option>
+                <option value="INFO">INFO</option>
+                <option value="WARNING">WARNING</option>
+                <option value="ERROR">ERROR</option>
+                <option value="CRITICAL">CRITICAL</option>
+              </select>
+            </div>
+            <div class="field"><label>file</label><input type="text" id="cfg-logging-file"></div>
+            <div class="field"><label>max_size_mb</label><input type="number" id="cfg-logging-max_size_mb" step="1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Web -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Web Arayüzü <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>enabled</label><label class="switch"><input type="checkbox" id="cfg-web-enabled"><span class="slider"></span></label></div>
+            <div class="field"><label>port</label><input type="number" id="cfg-port" step="1"></div>
+            <div class="field"><label>password</label><input type="password" id="cfg-web_password"></div>
+            <div class="field"><label>jwt_secret</label><input type="password" id="cfg-web-jwt_secret"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- System -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Sistem <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>poll_seconds</label><input type="number" id="cfg-system-poll_seconds" step="0.1"></div>
+            <div class="field"><label>history_sync_interval_seconds</label><input type="number" id="cfg-system-history_sync_interval_seconds" step="1"></div>
+            <div class="field"><label>web_cache_ttl_seconds</label><input type="number" id="cfg-system-web_cache_ttl_seconds" step="0.1"></div>
+            <div class="field"><label>db_connection_timeout</label><input type="number" id="cfg-system-db_connection_timeout" step="1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Analyzer -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">AI Analyzer <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>interval_minutes</label><input type="number" id="cfg-analyzer-interval_minutes" step="1"></div>
+            <div class="field"><label>model</label><input type="text" id="cfg-analyzer-model"></div>
+            <div class="field"><label>max_prompt_length</label><input type="number" id="cfg-analyzer-max_prompt_length" step="100"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Updater -->
+      <div class="settings-card" data-section>
+        <button class="settings-card-header" type="button" onclick="toggleSettingsCard(this)">Otomatik Güncelleme <span class="chev">▾</span></button>
+        <div class="settings-card-body">
+          <div class="settings-grid">
+            <div class="field"><label>interval_minutes</label><input type="number" id="cfg-updater-interval_minutes" step="1"></div>
+            <div class="field"><label>remote</label><input type="text" id="cfg-updater-remote"></div>
+            <div class="field"><label>branch</label><input type="text" id="cfg-updater-branch"></div>
+          </div>
+        </div>
+      </div>
+
     </div>
 
     <div style="display:flex;align-items:center;margin-top:8px;">
@@ -2006,19 +2164,104 @@ updateHistory();
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 var CFG_MAP = {
-  'cfg-mt5-login': ['mt5', 'login'],
-  'cfg-mt5-server': ['mt5', 'server'],
-  'cfg-symbol': ['trading', 'symbol'],
-  'cfg-magic_number': ['trading', 'magic_number'],
+  // MT5
+  'cfg-mt5-login':    ['mt5', 'login'],
+  'cfg-mt5-password': ['mt5', 'password'],
+  'cfg-mt5-server':   ['mt5', 'server'],
+  'cfg-mt5-timeout':  ['mt5', 'timeout'],
 
-  'cfg-fixed_lot': ['trading', 'fixed_lot'],
-  'cfg-risk_pct': ['trading', 'risk_percent'],
-  'cfg-max_positions': ['risk', 'max_positions'],
-  'cfg-max_lot': ['trading', 'max_lot'],
-  'cfg-daily_loss_limit_percent': ['risk', 'daily_loss_limit_percent'],
+  // Trading
+  'cfg-symbol':             ['trading', 'symbol'],
+  'cfg-fixed_lot':          ['trading', 'fixed_lot'],
+  'cfg-risk_pct':           ['trading', 'risk_percent'],
+  'cfg-max_open_positions': ['trading', 'max_open_positions'],
+  'cfg-max_lot':            ['trading', 'max_lot'],
+  'cfg-magic_number':       ['trading', 'magic_number'],
 
-  'cfg-port': ['web', 'port'],
-  'cfg-web_password': ['web', 'password']
+  // Strategy
+  'cfg-strategy-enabled':               ['strategy', 'enabled'],
+  'cfg-strategy-template_mode':         ['strategy', 'template_mode'],
+  'cfg-strategy-interval':              ['strategy', 'strategy_interval_seconds'],
+  'cfg-strategy-cooldown':              ['strategy', 'cooldown_seconds'],
+  'cfg-strategy-ema50_period':          ['strategy', 'ema50_period'],
+  'cfg-strategy-atr_period':            ['strategy', 'atr_period'],
+  'cfg-strategy-swing_left':            ['strategy', 'swing_left'],
+  'cfg-strategy-swing_right':           ['strategy', 'swing_right'],
+  'cfg-strategy-swing_lookback':        ['strategy', 'swing_lookback'],
+  'cfg-strategy-pullback_bars':         ['strategy', 'pullback_bars'],
+  'cfg-strategy-tp_atr_mult':           ['strategy', 'tp_atr_mult'],
+  'cfg-strategy-sl_atr_mult':           ['strategy', 'sl_atr_mult'],
+  'cfg-strategy-volume_ma_period':      ['strategy', 'volume_ma_period'],
+  'cfg-strategy-volume_min_multiplier': ['strategy', 'volume_min_multiplier'],
+
+  // Trendbox
+  'cfg-trendbox-ema_period': ['strategy', 'trendbox', 'ema_period'],
+  'cfg-trendbox-atr_period': ['strategy', 'trendbox', 'atr_period'],
+  'cfg-trendbox-atr_mult':   ['strategy', 'trendbox', 'atr_mult'],
+  'cfg-trendbox-rsi_period': ['strategy', 'trendbox', 'rsi_period'],
+
+  // Volatility filter
+  'cfg-volfilter-atr_max': ['strategy', 'volatility_filter', 'atr_max_multiplier'],
+  'cfg-volfilter-atr_min': ['strategy', 'volatility_filter', 'atr_min_multiplier'],
+
+  // Risk
+  'cfg-max_positions':                    ['risk', 'max_positions'],
+  'cfg-risk-daily_loss_limit_enabled':    ['risk', 'daily_loss_limit_enabled'],
+  'cfg-daily_loss_limit_percent':         ['risk', 'daily_loss_limit_percent'],
+  'cfg-risk-time_exit_enabled':           ['risk', 'time_exit_enabled'],
+  'cfg-risk-time_exit_minutes':           ['risk', 'time_exit_minutes'],
+  'cfg-risk-time_exit_tp_percent':        ['risk', 'time_exit_tp_percent'],
+  'cfg-risk-dynamic_lot_enabled':         ['risk', 'dynamic_lot_enabled'],
+  'cfg-risk-dynamic_lot_min':             ['risk', 'dynamic_lot_min'],
+  'cfg-risk-dynamic_lot_max':             ['risk', 'dynamic_lot_max'],
+  'cfg-risk-dynamic_lot_atr_min':         ['risk', 'dynamic_lot_atr_min'],
+  'cfg-risk-dynamic_lot_atr_max':         ['risk', 'dynamic_lot_atr_max'],
+  'cfg-risk-trailing_stop_enabled':       ['risk', 'trailing_stop_enabled'],
+  'cfg-risk-trailing_stop_atr_multiplier':['risk', 'trailing_stop_atr_multiplier'],
+  'cfg-risk-breakeven_enabled':           ['risk', 'breakeven_enabled'],
+  'cfg-risk-breakeven_trigger_percent':   ['risk', 'breakeven_trigger_percent'],
+  'cfg-risk-partial_close_enabled':       ['risk', 'partial_close_enabled'],
+  'cfg-risk-partial_close_percent':       ['risk', 'partial_close_percent'],
+  'cfg-risk-partial_close_trigger_percent':['risk', 'partial_close_trigger_percent'],
+  'cfg-risk-partial_tp_levels':           ['risk', 'partial_tp_levels'],
+  'cfg-risk-pyramiding_enabled':          ['risk', 'pyramiding_enabled'],
+  'cfg-risk-pyramiding_max_additions':    ['risk', 'pyramiding_max_additions'],
+  'cfg-risk-pyramiding_min_score':        ['risk', 'pyramiding_min_score'],
+
+  // Filters / sessions
+  'cfg-filters-night_start':  ['filters', 'night_filter_start'],
+  'cfg-filters-night_end':    ['filters', 'night_filter_end'],
+  'cfg-filters-london_start': ['filters', 'london_start'],
+  'cfg-filters-london_end':   ['filters', 'london_end'],
+  'cfg-filters-ny_start':     ['filters', 'ny_start'],
+  'cfg-filters-ny_end':       ['filters', 'ny_end'],
+
+  // Logging
+  'cfg-logging-level':       ['logging', 'level'],
+  'cfg-logging-file':        ['logging', 'file'],
+  'cfg-logging-max_size_mb': ['logging', 'max_size_mb'],
+
+  // Web
+  'cfg-web-enabled':    ['web', 'enabled'],
+  'cfg-port':           ['web', 'port'],
+  'cfg-web_password':   ['web', 'password'],
+  'cfg-web-jwt_secret': ['web', 'jwt_secret'],
+
+  // System
+  'cfg-system-poll_seconds':                  ['system', 'poll_seconds'],
+  'cfg-system-history_sync_interval_seconds': ['system', 'history_sync_interval_seconds'],
+  'cfg-system-web_cache_ttl_seconds':         ['system', 'web_cache_ttl_seconds'],
+  'cfg-system-db_connection_timeout':         ['system', 'db_connection_timeout'],
+
+  // Analyzer
+  'cfg-analyzer-interval_minutes':  ['analyzer', 'interval_minutes'],
+  'cfg-analyzer-model':             ['analyzer', 'model'],
+  'cfg-analyzer-max_prompt_length': ['analyzer', 'max_prompt_length'],
+
+  // Updater
+  'cfg-updater-interval_minutes': ['updater', 'interval_minutes'],
+  'cfg-updater-remote':           ['updater', 'remote'],
+  'cfg-updater-branch':           ['updater', 'branch']
 };
 
 function deepGet(obj, keys) {
@@ -2059,8 +2302,13 @@ function loadConfig() {
       var el = document.getElementById(id);
       if (!el) return;
       var v = deepGet(_loadedCfg, CFG_MAP[id]);
-      if (el.type === 'checkbox') el.checked = !!v;
-      else el.value = v;
+      if (el.type === 'checkbox') {
+        el.checked = !!v;
+      } else if (el.getAttribute('data-type') === 'csv-int') {
+        el.value = Array.isArray(v) ? v.join(', ') : (v == null ? '' : String(v));
+      } else {
+        el.value = (v == null) ? '' : v;
+      }
     });
 
     var lotMode = deepGet(_loadedCfg, ['trading', 'lot_mode']) || 'risk';
@@ -2091,6 +2339,11 @@ function saveConfig() {
         var val;
         if (el.type === 'checkbox') {
           val = !!el.checked;
+        } else if (el.getAttribute('data-type') === 'csv-int') {
+          val = String(el.value || '')
+            .split(',')
+            .map(function(s) { return parseInt(s.trim(), 10); })
+            .filter(function(n) { return !Number.isNaN(n); });
         } else if (el.type === 'number') {
           var n = parseFloat(el.value);
           val = Number.isNaN(n) ? 0 : n;

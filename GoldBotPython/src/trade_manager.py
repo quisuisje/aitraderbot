@@ -140,9 +140,6 @@ class TradeManager(QThread):
         self._history_sync_interval = float(_sys_cfg.get("history_sync_interval_seconds", 300.0))
         # Cached symbol info (refreshed each tick) — used by _manage_positions
         self._sym_info: Dict[str, Any] = {}
-        # Peak/Bottom breakeven tightening — her ticket için bir kez uygula
-        self._peak_be_tickets: Set[int] = set()
-
         # Register this instance's log_message signal as the UI log callback
         # so that log.warning()/log.error() from any module also appear in the UI
         set_ui_log_callback(self._ui_log_callback)
@@ -845,19 +842,10 @@ class TradeManager(QThread):
     # ------------------------------------------------------------------
 
     def _manage_positions(self, positions: list, current_price: float):
-        """Apply trailing stop, breakeven, and partial-TP for each position."""
+        """Apply trailing stop and partial-TP for each position."""
         atr = float(self.config.get("_last_atr", 0.0) or 0.0)
         # Get volume_min from cached symbol info
         volume_min = float(self._sym_info.get("volume_min", 0.01) or 0.01)
-
-        # Potansiyel Tepe / Dip: mevcut pozisyonlarda breakeven'ı sıkıştır
-        try:
-            _bs = BotState.get()
-            _peak_top    = _bs.potential_top
-            _peak_bottom = _bs.potential_bottom
-        except Exception:
-            _peak_top = False
-            _peak_bottom = False
 
         for pos in positions:
             if not pos:
@@ -866,40 +854,6 @@ class TradeManager(QThread):
             if ticket is None:
                 continue
             meta   = self._open_trades.get(ticket, {})
-
-            # --- Potansiyel Tepe / Dip: tek seferlik breakeven sıkıştırma ---
-            if ticket not in self._peak_be_tickets:
-                try:
-                    _pos_type = int(pos.get("type", -1))   # 0=BUY, 1=SELL
-                    _entry    = float(pos.get("price_open", 0) or 0)
-                    _cur_sl   = float(pos.get("sl", 0) or 0)
-                    _cur_tp   = float(pos.get("tp", 0) or 0)
-
-                    _do_tighten = False
-                    if _peak_top and _pos_type == 0 and _entry > 0:
-                        # BUY pozisyonunda potansiyel tepe: SL'yi entry'e çek
-                        if _cur_sl < _entry:
-                            _do_tighten = True
-                            _new_sl = _entry
-                            _dir_label = "BUY/TEPE"
-                    elif _peak_bottom and _pos_type == 1 and _entry > 0:
-                        # SELL pozisyonunda potansiyel dip: SL'yi entry'e çek
-                        if _cur_sl == 0 or _cur_sl > _entry:
-                            _do_tighten = True
-                            _new_sl = _entry
-                            _dir_label = "SELL/DİP"
-
-                    if _do_tighten:
-                        ok, _ = self.mt5.modify_position(ticket, sl=_new_sl, tp=_cur_tp)
-                        if ok:
-                            self._peak_be_tickets.add(ticket)
-                            self._emit_log(
-                                "WARNING",
-                                f"[PeakDetect] {_dir_label} — Breakeven sıkıştırıldı: "
-                                f"ticket={ticket} entry={_entry:.5f} yeni_sl={_new_sl:.5f}"
-                            )
-                except Exception as _be_exc:
-                    log.debug(f"Peak breakeven error ticket={ticket}: {_be_exc}")
 
             # Trailing stop
             try:
@@ -912,28 +866,6 @@ class TradeManager(QThread):
                                        f"Trailing SL: ticket={ticket} sl={new_sl:.2f}")
             except Exception as exc:
                 log.debug(f"Trailing stop error ticket={ticket}: {exc}")
-
-            # Breakeven (TP %80 tetik, SL -> TP'nin %30'u)
-            try:
-                be_sl = self._calculate_breakeven_sl(pos, current_price)
-                if be_sl is not None:
-                    ok, _ = self.mt5.modify_position(
-                        ticket,
-                        sl=be_sl,
-                        tp=float(pos.get("tp", 0) or 0)
-                    )
-                    if ok:
-                        # RiskManager iç state'i ile uyumlu olsun diye ticket'ı işaretle
-                        try:
-                            self.risk._breakevenned_tickets.add(ticket)
-                        except Exception:
-                            pass
-                        self._emit_log(
-                            "INFO",
-                            f"Breakeven güncellendi: ticket={ticket} yeni_sl={be_sl:.5f} TP30=%"
-                        )
-            except Exception as exc:
-                log.debug(f"Breakeven error ticket={ticket}: {exc}")
 
             # Partial TP (33 / 33 / 34 stages) — tracked per ticket to prevent double-apply
             try:
@@ -1021,58 +953,6 @@ class TradeManager(QThread):
                                         )
                 except Exception as exc:
                     log.debug(f"Time exit error ticket={ticket}: {exc}")
-
-    def _calculate_breakeven_sl(self, position: Dict[str, Any], current_price: float) -> Optional[float]:
-        """
-        Breakeven güncellemesi:
-          - Tetik: fiyat TP mesafesinin config.risk.breakeven_trigger_percent'ine ulaşmalı
-          - Yeni SL: TP mesafesinin %30'u (kâr kilidi)
-              BUY  -> entry + (tp - entry) * 0.30
-              SELL -> entry - (entry - tp) * 0.30
-          - Yeni SL, mevcut SL'den daha kârlı tarafta olmalı.
-        """
-        if not bool(getattr(self.risk, "breakeven_enabled", True)):
-            return None
-
-        ticket = position.get("ticket")
-        if ticket is None:
-            return None
-        if ticket in getattr(self.risk, "_breakevenned_tickets", set()):
-            return None
-
-        entry = float(position.get("price_open", 0.0) or 0.0)
-        tp = float(position.get("tp", 0.0) or 0.0)
-        current_sl = float(position.get("sl", 0.0) or 0.0)
-        pos_type = int(position.get("type", -1) or -1)  # 0=BUY, 1=SELL
-
-        if entry <= 0 or tp <= 0 or current_sl <= 0 or pos_type not in (0, 1):
-            return None
-
-        tp_dist = abs(tp - entry)
-        if tp_dist <= 0:
-            return None
-
-        # Tetik yüzdesi: config'den oku (risk.breakeven_trigger_percent, varsayılan %50)
-        be_trigger_pct = float(getattr(self.risk, "breakeven_trigger_pct", 50.0)) / 100.0
-        trigger_dist = tp_dist * be_trigger_pct
-
-        if pos_type == 0:  # BUY
-            if current_price < entry + trigger_dist:
-                return None
-            new_sl = entry + (tp - entry) * 0.30
-            # Daha kârlı SL kontrolü: BUY'da SL yukarı taşınmalı
-            if new_sl <= current_sl:
-                return None
-            return round(new_sl, 5)
-
-        # SELL
-        if current_price > entry - trigger_dist:
-            return None
-        new_sl = entry - (entry - tp) * 0.30
-        # Daha kârlı SL kontrolü: SELL'de SL aşağı çekilmeli
-        if new_sl >= current_sl:
-            return None
-        return round(new_sl, 5)
 
     def _detect_closed_positions(self, current_positions: list):
         """
@@ -1266,10 +1146,6 @@ class TradeManager(QThread):
 
         # _open_positions'ı bu tick'in gerçek MT5 pozisyonlarıyla güncelle
         self._open_positions = current_dict
-
-        # Kapanan pozisyonların peak_be takibini temizle
-        active_tickets = set(current_dict.keys())
-        self._peak_be_tickets &= active_tickets
 
     # ------------------------------------------------------------------
     # MT5 History Sync

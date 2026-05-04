@@ -5,7 +5,6 @@ Handles:
 - Position sizing (fixed lot / risk-based)
 - Daily loss limit check
 - Trailing stop updates  (ATR-based)
-- Breakeven logic
 - Partial close logic  (original 50 % single level)
 - Partial TP logic     (new 33 / 33 / 34 % three-level system)
 """
@@ -29,7 +28,6 @@ class RiskManager:
         self._day_start_balance:     float = 0.0
         self._peak_equity:           float = 0.0
         self._daily_loss_hit:        bool  = False
-        self._breakevenned_tickets:  set   = set()
         self._partial_closed_tickets: set  = set()   # legacy single-level tracking
         self._tp1_done_tickets:       set  = set()   # TP1 33 % done
         self._tp2_done_tickets:       set  = set()   # TP2 33 % done
@@ -55,9 +53,6 @@ class RiskManager:
 
         self.trailing_enabled:      bool  = bool(risk.get("trailing_stop_enabled", True))
         self.trailing_atr_mult:     float = float(risk.get("trailing_stop_atr_multiplier", 1.0))
-
-        self.breakeven_enabled:       bool  = bool(risk.get("breakeven_enabled", True))
-        self.breakeven_trigger_pct:   float = float(risk.get("breakeven_trigger_percent", 50.0))
 
         # Legacy single-level partial close (kept for backward compat)
         self.partial_close_enabled:       bool  = bool(risk.get("partial_close_enabled", True))
@@ -214,40 +209,6 @@ class RiskManager:
     # ------------------------------------------------------------------
     # Position management helpers  (called by TradeManager each tick)
     # ------------------------------------------------------------------
-
-    def check_breakeven(self, position: Dict[str, Any],
-                        current_price: float) -> Optional[float]:
-        """
-        If position has reached the breakeven trigger level, return new SL = entry.
-        """
-        if not self.breakeven_enabled:
-            return None
-        ticket = position["ticket"]
-        if ticket in self._breakevenned_tickets:
-            return None
-
-        entry    = position["price_open"]
-        tp       = position["tp"]
-        sl       = position["sl"]
-        pos_type = position["type"]  # 0=BUY, 1=SELL
-
-        if tp == 0 or sl == 0:
-            return None
-
-        tp_dist      = abs(tp - entry)
-        trigger_dist = tp_dist * (self.breakeven_trigger_pct / 100.0)
-
-        if pos_type == 0:  # BUY
-            if current_price >= entry + trigger_dist and sl < entry:
-                self._breakevenned_tickets.add(ticket)
-                log.info(f"Breakeven triggered: ticket={ticket} new_sl={entry:.5f}")
-                return entry
-        else:  # SELL
-            if current_price <= entry - trigger_dist and sl > entry:
-                self._breakevenned_tickets.add(ticket)
-                log.info(f"Breakeven triggered: ticket={ticket} new_sl={entry:.5f}")
-                return entry
-        return None
 
     def check_partial_close(self, position: Dict[str, Any],
                             current_price: float,
@@ -406,7 +367,6 @@ class RiskManager:
 
     def remove_ticket_tracking(self, ticket: int):
         """Clean up all internal state when a position is closed."""
-        self._breakevenned_tickets.discard(ticket)
         self._partial_closed_tickets.discard(ticket)
         self._tp1_done_tickets.discard(ticket)
         self._tp2_done_tickets.discard(ticket)

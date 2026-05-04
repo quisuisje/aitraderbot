@@ -344,14 +344,6 @@ class SettingsWidget(QWidget):
             self._dspin(0.0, 100.0, 0.05, 2), default=1.0,
         ))
 
-        box_be, form_be = self._group("Breakeven")
-        form_be.addRow("Aktif", self._register(("risk", "breakeven_enabled"),
-                                               QCheckBox(), default=True))
-        form_be.addRow("Tetik Yüzdesi (%)", self._register(
-            ("risk", "breakeven_trigger_percent"),
-            self._dspin(0.0, 100.0, 1.0, 2), default=50.0,
-        ))
-
         box_pc, form_pc = self._group("Kısmi Kapatma (legacy)")
         form_pc.addRow("Aktif", self._register(("risk", "partial_close_enabled"),
                                                QCheckBox(), default=False))
@@ -386,7 +378,7 @@ class SettingsWidget(QWidget):
             ("risk", "pyramiding_min_score"),
             self._dspin(0.0, 100.0, 1.0, 2), default=70.0,
         ))
-        return self._wrap_tab(box_main, box_te, box_dl, box_ts, box_be,
+        return self._wrap_tab(box_main, box_te, box_dl, box_ts,
                               box_pc, box_ptp, box_py)
 
     def _build_filters_tab(self) -> QWidget:
